@@ -14,7 +14,7 @@ export const Route = createFileRoute("/_authenticated/edit/$id")({
   component: Editor,
 });
 
-const units: Unit[] = ["ml", "dash", "pc", "leaf", "top"];
+const units: Unit[] = ["ml", "dash", "pc", "leaf", "top", "barspoon", "slice", "pinch", "tbc"];
 
 function Editor() {
   const { id } = Route.useParams();
@@ -46,7 +46,7 @@ function Editor() {
     let newId = existing?.id ?? slug(c.name);
     if (!existing) while (s.cocktails.some((x) => x.id === newId)) newId += "-1";
     const final: Cocktail = { ...c, id: newId, ingredients: ings, tags: tags.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean) };
-    const newIngs = ings.filter((r) => !s.ingredients.some((x) => x.name === r.name)).map((r) => ({ name: r.name, category: "Other", abv: 0, price: 0, bottleMl: 700 }));
+    const newIngs = ings.filter((r) => !s.ingredients.some((x) => x.name === r.name)).map((r) => ({ name: r.name, category: "Other", abv: null, price: null, bottleMl: null }));
     setState((st) => ({
       cocktails: existing ? st.cocktails.map((x) => (x.id === id ? final : x)) : [...st.cocktails, final],
       ingredients: [...st.ingredients, ...newIngs],

@@ -3,7 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { PageTitle } from "@/components/AppNav";
 import { meta } from "@/lib/meta";
-import { abvOf, costOf, missingFor, money, setState, useAccess, useStore } from "@/lib/store";
+import { abvOf, costKnown, costOf, missingFor, money, pct, setState, useAccess, useStore } from "@/lib/store";
 
 export const Route = createFileRoute("/_authenticated/cocktails/")({
   head: () => meta("Cocktails", "Your cocktail recipe library: search, filter by what's on your shelf, rate and organise."),
@@ -45,8 +45,8 @@ function Index() {
   });
   list = [...list].sort((a, b) =>
     sort === "rating" ? (s.ratings[b.id] ?? 0) - (s.ratings[a.id] ?? 0)
-    : sort === "abv" ? abvOf(b, s) - abvOf(a, s)
-    : sort === "cost" ? costOf(a, s) - costOf(b, s)
+    : sort === "abv" ? (abvOf(b, s) ?? -1) - (abvOf(a, s) ?? -1)
+    : sort === "cost" ? (costKnown(a, s) ? costOf(a, s) : Infinity) - (costKnown(b, s) ? costOf(b, s) : Infinity)
     : a.name.localeCompare(b.name));
   const makeable = s.cocktails.filter((c) => !missingFor(c, s).length).length;
 
@@ -104,7 +104,7 @@ function Index() {
                 <h2 className="font-display text-2xl">{c.name}</h2>
                 {s.favs.includes(c.id) && <span className="text-primary">★</span>}
               </div>
-              <p className="label mt-1">{c.method} · {c.glass} · {abvOf(c, s).toFixed(0)}% · {money(costOf(c, s), s)}</p>
+              <p className="label mt-1">{[c.method, c.glass, pct(abvOf(c, s)), money(costKnown(c, s) ? costOf(c, s) : null, s)].filter(Boolean).join(" · ")}</p>
               <p className="mt-3 text-sm text-muted-foreground">{c.ingredients.map((x) => x.name).join(", ")}</p>
               <div className="mt-3 flex items-center justify-between text-xs">
                 <span className={miss.length ? "text-muted-foreground" : "text-primary"}>{miss.length ? `Missing ${miss.length}` : "Ready to mix"}</span>

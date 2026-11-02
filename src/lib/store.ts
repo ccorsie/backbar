@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { defaultCocktails, defaultIngredients, unitMl, type Cocktail, type Ingredient } from "./cocktails";
+import { unitMl, type Cocktail, type Ingredient } from "./cocktails";
+import { initialState } from "./initial-state";
 
 export type Collection = { id: string; name: string; cocktailIds: string[] };
 export type MenuItem = { cocktailId: string; price: number };
@@ -21,20 +22,7 @@ export type State = {
 };
 
 const KEY = "backbar-state-v1";
-export const initialState: State = {
-  cocktails: defaultCocktails.map((c) => ({ ...c, section: "Classics" })),
-  ingredients: defaultIngredients,
-  shelf: ["Gin", "Campari", "Sweet Vermouth", "Lime Juice", "Simple Syrup", "Bourbon"],
-  shopping: [],
-  favs: [],
-  ratings: {},
-  notes: {},
-  collections: [{ id: "party", name: "Party favourites", cocktailIds: ["margarita", "mojito", "aperol-spritz"] }],
-  menu: [],
-  menuName: "House Menu",
-  currency: "£",
-  sections: ["Classics"],
-};
+export { initialState };
 
 let state: State = initialState;
 let canEdit = false;
@@ -51,7 +39,7 @@ export function normalize(raw: Partial<State>): State {
   return { ...merged, cocktails, sections: sections.length ? sections : ["Classics"] };
 }
 
-/** Load the shared bar from Lovable Cloud. The admin seeds it on first run. */
+/** Load the shared bar from the backend. The admin seeds it on first run. */
 export type VenueInfo = { id: string; name: string } | null;
 let venue: VenueInfo = null;
 export async function loadBar(admin: boolean) {
@@ -114,21 +102,33 @@ export function missingFor(c: Cocktail, s: State) {
 export function costOf(c: Cocktail, s: State, scale = 1) {
   return c.ingredients.reduce((sum, r) => {
     const ing = s.ingredients.find((x) => x.name === r.name);
-    if (!ing || !ing.bottleMl) return sum;
+    if (!ing || !ing.bottleMl || ing.price == null) return sum;
     return sum + (ing.price / ing.bottleMl) * r.amount * unitMl[r.unit] * scale;
   }, 0);
 }
-export function abvOf(c: Cocktail, s: State) {
+/** True only when every required line has a measure and a priced, sized ingredient. */
+export function costKnown(c: Cocktail, s: State) {
+  return c.ingredients.every((r) => {
+    if (r.optional) return true;
+    if (r.unit === "tbc") return false;
+    const ing = s.ingredients.find((x) => x.name === r.name);
+    return !!ing && ing.price != null && !!ing.bottleMl;
+  });
+}
+/** Estimated strength, or null when a measure or an ingredient's ABV is unknown. */
+export function abvOf(c: Cocktail, s: State): number | null {
   let vol = 0, alc = 0;
   for (const r of c.ingredients) {
-    const ml = r.amount * unitMl[r.unit];
     const ing = s.ingredients.find((x) => x.name === r.name);
+    if (r.unit === "tbc" || ing?.abv == null) return null;
+    const ml = r.amount * unitMl[r.unit];
     vol += ml;
-    alc += ml * ((ing?.abv ?? 0) / 100);
+    alc += ml * (ing.abv / 100);
   }
   const dilution = c.method === "Shake" ? 1.25 : c.method === "Stir" ? 1.2 : 1.1;
   return vol ? (alc / (vol * dilution)) * 100 : 0;
 }
+export const hasTbc = (c: Cocktail) => c.ingredients.some((r) => r.unit === "tbc");
 export function volumeOf(c: Cocktail) {
   return c.ingredients.reduce((s, r) => s + r.amount * unitMl[r.unit], 0);
 }
@@ -137,6 +137,7 @@ export type Serving = { kind: "servings"; n: number } | { kind: "batch"; litres:
 /** How many times to multiply the recipe: servings as-is, or enough to fill a 1/5/10 L batch (undiluted). */
 export function servingScale(c: Cocktail, s: Serving) {
   if (s.kind === "servings") return Math.max(1, s.n);
+  if (hasTbc(c)) return 0;
   const vol = volumeOf(c);
   return vol ? (s.litres * 1000) / vol : 0;
 }
@@ -148,9 +149,10 @@ export function recommendations(s: State) {
   }
   return Object.entries(counts).sort((a, b) => b[1].length - a[1].length);
 }
-export const money = (n: number, s: State) => `${s.currency}${n.toFixed(2)}`;
+export const money = (n: number | null | undefined, s: State) => (n == null ? "—" : `${s.currency}${n.toFixed(2)}`);
+export const pct = (n: number | null, digits = 0) => (n == null ? "—" : `${n.toFixed(digits)}%`);
 export const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "cocktail";
 
 export function toMarkdown(c: Cocktail) {
-  return `# ${c.name}\n\n*${c.method} · ${c.glass}*\n\n${c.ingredients.map((r) => `- ${r.unit === "top" ? "Top" : r.amount + " " + r.unit} ${r.name}${r.optional ? " (optional)" : ""}`).join("\n")}\n\n${c.steps}${c.garnish ? `\n\nGarnish: ${c.garnish}` : ""}\n`;
+  return `# ${c.name}\n\n*${c.method} · ${c.glass}*\n\n${c.ingredients.map((r) => `- ${r.unit === "top" ? "Top" : r.unit === "tbc" ? "TBC" : r.amount + " " + r.unit} ${r.name}${r.optional ? " (optional)" : ""}`).join("\n")}\n\n${c.steps}${c.garnish ? `\n\nGarnish: ${c.garnish}` : ""}\n`;
 }

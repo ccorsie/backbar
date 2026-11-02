@@ -43,6 +43,13 @@
       "when": 1793582281007,
       "tag": "0005_harden_function_execute_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1793627000000,
+      "tag": "0006_cocktail_images_bucket",
+      "breakpoints": true
     }
   ]
 }

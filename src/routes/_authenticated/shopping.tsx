@@ -10,11 +10,12 @@ export const Route = createFileRoute("/_authenticated/shopping")({
 
 function Shopping() {
   const s = useStore();
-  const items = s.shopping.map((n) => s.ingredients.find((i) => i.name === n) ?? { name: n, price: 0, category: "Other" });
-  const total = items.reduce((t, i) => t + i.price, 0);
+  const items = s.shopping.map((n) => s.ingredients.find((i) => i.name === n) ?? { name: n, price: null, category: "Other" });
+  const total = items.reduce((t, i) => t + (i.price ?? 0), 0);
+  const unpriced = items.filter((i) => i.price == null).length;
   return (
     <main className="mx-auto max-w-3xl px-5 py-10">
-      <PageTitle title="Shopping list" sub={`${items.length} items · about ${money(total, s)}`}>
+      <PageTitle title="Shopping list" sub={`${items.length} items · about ${money(total, s)}${unpriced ? ` + ${unpriced} unpriced` : ""}`}>
         {items.length > 0 && <button className="btn-ghost" onClick={() => setState(() => ({ shopping: [] }))}>Clear</button>}
       </PageTitle>
       {items.length === 0 ? <p className="text-muted-foreground">Nothing to buy. Add items from a recipe or the ingredients page.</p> : (

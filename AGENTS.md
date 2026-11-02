@@ -1,20 +1,17 @@
-<!-- LOVABLE:BEGIN -->
-> [!IMPORTANT]
-> This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
-> published git history — force pushing, or rebasing/amending/squashing commits
-> that are already pushed — as it rewrites history on Lovable's side and the
-> user will likely lose their project history.
->
-> Commits you push to the connected branch sync back to Lovable and show up in
-> the editor, so keep the branch in a working state.
-<!-- LOVABLE:END -->
+# Back Bar 2.0
+
+Independent continuation of the Lovable project: never push or sync to Lovable.
+Code changes happen in this folder; documentation and work logs go in Notion
+("Ai bar app" → "Back Bar 2.0 — Work log"). Backend: Supabase project back-bar-2 (eu-west-2).
 
 ## Architecture
 - The whole bar is one shared JSON document in bar_state, loaded/saved by src/lib/store.ts; admin-only RLS protects it and venue users receive scoped server projections.
+- Venue menu specs (e.g. Six by Nico) are seeded into bar_state from supabase/seed, never imported into src/, because src/ ships to every browser including the public QR menu.
+- Ingredient abv/price/bottleMl and recipe measures may be unknown (null / unit "tbc"); costKnown/abvOf return unknown rather than inventing zeros. Never invent menu items, measures or prices.
 - The auth.users trigger assigns the first account admin and subsequent accounts viewer; hosted auth settings close public signup because admin metadata arrives after insertion.
 - App pages live under src/routes/_authenticated (client-only gate redirecting to /auth).
 - Recipe maths (missing ingredients, substitutes, cost, ABV) live as pure helpers in the store module so they can be unit tested.
-- Self-hosting is supported through `NITRO_PRESET=node-server` builds (see SELF_HOSTING.md and deploy/); keep vite.config.ts free of a `nitro` preset so Lovable's own Cloudflare build stays the default.
+- Self-hosting is supported through `NITRO_PRESET=node-server` builds (see SELF_HOSTING.md and deploy/); vite.config.ts still uses the Lovable Vite preset package (pending replacement with an explicit config once the npm registry is reachable).
 - Venue accounts never read bar_state directly (RLS is admin-only); getVenueBar in src/lib/venues.functions.ts returns venueView() of their assigned menus, so venue isolation is enforced server-side.
 - Venue supply requests store a snapshot of item names/details (snapshotBasket) plus a unique client_key, so menu edits don't rewrite history and retries can't create duplicates.
 - Customer QR menus are served by the public getPublicMenu server fn keyed on venues.public_token (unguessable uuid); it returns only customerMenu() fields (no prices) for active, non-deleted venues.

@@ -33,7 +33,7 @@ export function snapshotBasket(view: State, lines: BasketLine[]): RequestItem[] 
     }
     const i = view.ingredients.find((x) => x.name === l.id);
     if (!i) throw new Error("An item in your basket is no longer available to your venue.");
-    return { kind: "ingredient", id: i.name, name: i.name, qty, detail: `${i.category} · ${i.bottleMl}ml` };
+    return { kind: "ingredient", id: i.name, name: i.name, qty, detail: i.bottleMl ? `${i.category} · ${i.bottleMl}ml` : i.category };
   });
 }
 

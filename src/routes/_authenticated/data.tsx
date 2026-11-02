@@ -19,7 +19,9 @@ function download(name: string, text: string, type: string) {
 export function parseIngredientCsv(text: string): Ingredient[] {
   return text.trim().split(/\r?\n/).slice(1).map((line) => {
     const [name, category, abv, price, bottleMl] = line.split(",").map((x) => x.trim());
-    return { name: name ?? "", category: category || "Other", abv: Number(abv) || 0, price: Number(price) || 0, bottleMl: Number(bottleMl) || 700 };
+    // A blank cell means "unknown", not zero.
+    const num = (v?: string) => (!v || !Number.isFinite(Number(v)) ? null : Number(v));
+    return { name: name ?? "", category: category || "Other", abv: num(abv), price: num(price), bottleMl: num(bottleMl) };
   }).filter((i) => i.name);
 }
 

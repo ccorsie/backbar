@@ -10,6 +10,9 @@ export const Route = createFileRoute("/_authenticated/ingredients")({
   component: Ingredients,
 });
 
+/** Empty box = unknown (null), never zero. */
+const num = (v: string) => (v.trim() === "" || !Number.isFinite(+v) ? null : +v);
+
 function Ingredients() {
   const s = useStore();
   const [q, setQ] = useState("");
@@ -20,7 +23,7 @@ function Ingredients() {
 
   const list = s.ingredients.filter((i) => i.name.toLowerCase().includes(q.toLowerCase()) && (!onlyShelf || s.shelf.includes(i.name)));
   const groups = list.reduce<Record<string, Ingredient[]>>((g, i) => ((g[i.category.split(" / ")[0]!] ??= []).push(i), g), {});
-  const shelfValue = s.ingredients.filter((i) => s.shelf.includes(i.name)).reduce((t, i) => t + i.price, 0);
+  const shelfValue = s.ingredients.filter((i) => s.shelf.includes(i.name)).reduce((t, i) => t + (i.price ?? 0), 0);
   const upd = (name: string, p: Partial<Ingredient>) => setState((st) => ({ ingredients: st.ingredients.map((x) => (x.name === name ? { ...x, ...p } : x)) }));
 
   return (
@@ -48,7 +51,7 @@ function Ingredients() {
         <div className="flex gap-2">
           <input className="field" placeholder="New ingredient" value={newName} onChange={(e) => setNewName(e.target.value)} />
           <button className="btn" disabled={!newName.trim() || s.ingredients.some((i) => i.name === newName.trim())}
-            onClick={() => { setState((st) => ({ ingredients: [...st.ingredients, { name: newName.trim(), category: "Other", abv: 0, price: 0, bottleMl: 700 }] })); setEditing(newName.trim()); setNewName(""); }}>Add</button>
+            onClick={() => { setState((st) => ({ ingredients: [...st.ingredients, { name: newName.trim(), category: "Other", abv: null, price: null, bottleMl: null }] })); setEditing(newName.trim()); setNewName(""); }}>Add</button>
         </div>
       </div>
 
@@ -65,7 +68,7 @@ function Ingredients() {
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <p className="font-medium">{i.name}</p>
-                        <p className="text-xs text-muted-foreground">{i.category} · {i.abv}% · {money(i.price, s)}/{i.bottleMl}ml · in {uses} recipes</p>
+                        <p className="text-xs text-muted-foreground">{i.category} · {i.abv ?? "—"}% · {money(i.price, s)}/{i.bottleMl ?? "—"}ml · in {uses} recipes</p>
                       </div>
                       <button className={`chip ${on ? "chip-on" : ""}`} onClick={() => setState((st) => ({ shelf: toggleIn(st.shelf, i.name) }))}>{on ? "✓ Have" : "Add"}</button>
                     </div>
@@ -76,9 +79,9 @@ function Ingredients() {
                     {editing === i.name && (
                       <div className="mt-3 grid grid-cols-2 gap-2">
                         <label className="col-span-2"><span className="label">Category (use / for subcategory)</span><input className="field mt-1 w-full" value={i.category} onChange={(e) => upd(i.name, { category: e.target.value })} /></label>
-                        <label><span className="label">Price</span><input type="number" className="field mt-1 w-full" value={i.price} onChange={(e) => upd(i.name, { price: +e.target.value })} /></label>
-                        <label><span className="label">Bottle ml</span><input type="number" className="field mt-1 w-full" value={i.bottleMl} onChange={(e) => upd(i.name, { bottleMl: +e.target.value })} /></label>
-                        <label><span className="label">ABV %</span><input type="number" className="field mt-1 w-full" value={i.abv} onChange={(e) => upd(i.name, { abv: +e.target.value })} /></label>
+                        <label><span className="label">Price</span><input type="number" className="field mt-1 w-full" value={i.price ?? ""} onChange={(e) => upd(i.name, { price: num(e.target.value) })} /></label>
+                        <label><span className="label">Bottle ml</span><input type="number" className="field mt-1 w-full" value={i.bottleMl ?? ""} onChange={(e) => upd(i.name, { bottleMl: num(e.target.value) })} /></label>
+                        <label><span className="label">ABV %</span><input type="number" className="field mt-1 w-full" value={i.abv ?? ""} onChange={(e) => upd(i.name, { abv: num(e.target.value) })} /></label>
                         <label><span className="label">Substitutes</span><input className="field mt-1 w-full" value={(i.substitutes ?? []).join(", ")} onChange={(e) => upd(i.name, { substitutes: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} /></label>
                       </div>
                     )}

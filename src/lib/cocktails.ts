@@ -1,5 +1,14 @@
-export type Unit = "ml" | "dash" | "pc" | "top" | "leaf";
-export type RecipeIngredient = { name: string; amount: number; unit: Unit; optional?: boolean };
+/** "tbc" = the source names the ingredient but not its measure. */
+export type Unit = "ml" | "dash" | "pc" | "top" | "leaf" | "barspoon" | "slice" | "pinch" | "tbc";
+export type RecipeIngredient = {
+  name: string;
+  amount: number;
+  unit: Unit;
+  optional?: boolean;
+  /** Where the venue gets it, e.g. "Tan&ns Orders", "Site make". */
+  supplier?: string;
+  note?: string;
+};
 export type Cocktail = {
   id: string;
   name: string;
@@ -15,15 +24,22 @@ export type Cocktail = {
   image?: string | undefined;
   /** Short-lived signed link, added by the server for venue/customer views. */
   imageUrl?: string | undefined;
+  /** Allergens as recorded in the source. Missing = not recorded; [] = recorded as none. */
+  allergens?: string[];
+  /** Where this spec came from (workbook sheet/row or menu page). */
+  source?: string;
+  /** What the source leaves out, shown to staff on the recipe page. */
+  specNote?: string;
 };
 
-export const GLASSES = ["Highball", "Collins", "Coupe", "Rocks", "Martini", "Nick & Nora", "Wine", "Flute", "Hurricane", "Copper mug", "Tiki", "Shot"];
+export const GLASSES = ["Highball", "Collins", "Coupe", "Rocks", "Martini", "Nick & Nora", "Wine", "Flute", "Hurricane", "Copper mug", "Tiki", "Shot", "Teacup and saucer"];
 export type Ingredient = {
   name: string;
   category: string;
-  abv: number;
-  price: number; // per bottle
-  bottleMl: number;
+  /** null = not known yet. Unknown values are shown as "—", never as zero. */
+  abv: number | null;
+  price: number | null; // per bottle
+  bottleMl: number | null;
   substitutes?: string[];
 };
 
@@ -96,10 +112,13 @@ export const defaultCocktails: Cocktail[] = [
 ];
 
 // ml-equivalent of a unit, used for price, ABV and planner maths
-export const unitMl: Record<Unit, number> = { ml: 1, dash: 0.8, top: 60, pc: 1, leaf: 0.1 };
+export const unitMl: Record<Unit, number> = { ml: 1, dash: 0.8, top: 60, pc: 1, leaf: 0.1, barspoon: 5, slice: 0, pinch: 0, tbc: 0 };
 
+const plural: Partial<Record<Unit, string>> = { dash: "dashes", pinch: "pinches", barspoon: "barspoons", slice: "slices", leaf: "leaves" };
 export function fmtAmount(r: RecipeIngredient, scale = 1) {
   if (r.unit === "top") return "Top up";
+  if (r.unit === "tbc") return "Amount TBC";
   const n = Math.round(r.amount * scale * 10) / 10;
-  return r.unit === "ml" ? `${n} ml` : `${n} ${r.unit}${n === 1 ? "" : r.unit === "dash" ? "es" : "s"}`;
+  if (r.unit === "ml") return `${n} ml`;
+  return `${n} ${n === 1 ? r.unit : plural[r.unit] ?? `${r.unit}s`}`;
 }

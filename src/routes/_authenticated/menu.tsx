@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { PageTitle } from "@/components/AppNav";
 import { meta } from "@/lib/meta";
-import { costOf, money, setState, useStore } from "@/lib/store";
+import { costKnown, costOf, money, setState, useStore } from "@/lib/store";
 
 export const Route = createFileRoute("/_authenticated/menu")({
   head: () => meta("Menu", "Build a cocktail menu with prices and pour cost."),
@@ -16,7 +16,7 @@ function Menu() {
   const items = s.menu.map((m) => ({ ...m, c: s.cocktails.find((x) => x.id === m.cocktailId)! })).filter((m) => m.c);
 
   const csv = () => {
-    const text = "Cocktail,Price,Cost,Pour cost %\n" + items.map((m) => { const cost = costOf(m.c, s); return `${m.c.name},${m.price},${cost.toFixed(2)},${((cost / m.price) * 100).toFixed(0)}`; }).join("\n");
+    const text = "Cocktail,Price,Cost,Pour cost %\n" + items.map((m) => { const known = costKnown(m.c, s); const cost = costOf(m.c, s); return `${m.c.name},${m.price},${known ? cost.toFixed(2) : ""},${known && m.price ? ((cost / m.price) * 100).toFixed(0) : ""}`; }).join("\n");
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" })); a.download = "menu.csv"; a.click();
   };
 
@@ -51,16 +51,17 @@ function Menu() {
           <table className="w-full text-sm">
             <thead><tr className="label text-left"><th className="p-4">Cocktail</th><th>Cost</th><th>Price</th><th>Pour %</th><th>Suggested</th><th /></tr></thead>
             <tbody>{items.map((m) => {
+              const known = costKnown(m.c, s);
               const cost = costOf(m.c, s);
               const sugg = Math.ceil(cost / (target / 100));
-              const pct = m.price ? (cost / m.price) * 100 : 0;
+              const pct = known && m.price ? (cost / m.price) * 100 : null;
               const setPrice = (p: number) => setState((st) => ({ menu: st.menu.map((x) => x.cocktailId === m.cocktailId ? { ...x, price: p } : x) }));
               return (
                 <tr key={m.cocktailId} className="border-t border-border">
-                  <td className="p-4">{m.c.name}</td><td>{money(cost, s)}</td>
+                  <td className="p-4">{m.c.name}</td><td>{money(known ? cost : null, s)}</td>
                   <td><input type="number" className="field w-20" value={m.price} onChange={(e) => setPrice(+e.target.value)} /></td>
-                  <td className={pct > target ? "text-destructive" : "text-primary"}>{pct.toFixed(0)}%</td>
-                  <td><button className="chip" onClick={() => setPrice(sugg)}>Use {s.currency}{sugg}</button></td>
+                  <td className={pct != null && pct > target ? "text-destructive" : "text-primary"}>{pct == null ? "—" : `${pct.toFixed(0)}%`}</td>
+                  <td>{known ? <button className="chip" onClick={() => setPrice(sugg)}>Use {s.currency}{sugg}</button> : <span className="text-xs text-muted-foreground">Needs ingredient prices</span>}</td>
                   <td><button className="px-3 text-muted-foreground hover:text-primary" onClick={() => setState((st) => ({ menu: st.menu.filter((x) => x.cocktailId !== m.cocktailId) }))}>×</button></td>
                 </tr>
               );

@@ -26,11 +26,13 @@ function Planner() {
   const totals = planTotals(counts, s);
   const rows = Object.entries(totals).map(([name, ml]) => {
     const ing = s.ingredients.find((i) => i.name === name);
-    const bottles = ing?.bottleMl ? Math.ceil(ml / ing.bottleMl) : 0;
-    return { name, ml, bottles, cost: bottles * (ing?.price ?? 0), have: s.shelf.includes(name) };
+    const bottles = ing?.bottleMl ? Math.ceil(ml / ing.bottleMl) : null;
+    const cost = bottles != null && ing?.price != null ? bottles * ing.price : null;
+    return { name, ml, bottles, cost, have: s.shelf.includes(name) };
   }).sort((a, b) => b.ml - a.ml);
   const drinks = Object.values(counts).reduce((a, b) => a + b, 0);
-  const total = rows.reduce((t, r) => t + r.cost, 0);
+  const total = rows.reduce((t, r) => t + (r.cost ?? 0), 0);
+  const unknown = rows.filter((r) => r.cost == null).length;
 
   return (
     <main className="mx-auto max-w-6xl px-5 py-10">
@@ -46,14 +48,14 @@ function Planner() {
         </section>
         <section className="panel">
           <h2 className="font-display text-2xl">{drinks} drinks</h2>
-          <p className="text-sm text-muted-foreground">Bottles to buy cost about <span className="text-primary">{money(total, s)}</span></p>
+          <p className="text-sm text-muted-foreground">Bottles to buy cost about <span className="text-primary">{money(total, s)}</span>{unknown > 0 && ` (${unknown} item${unknown === 1 ? "" : "s"} without a bottle size or price)`}</p>
           {rows.length === 0 ? <p className="mt-4 text-muted-foreground">Add some drinks to see what you need.</p> : (
             <>
               <table className="mt-4 w-full text-sm">
                 <thead><tr className="label text-left"><th className="py-2">Ingredient</th><th>Amount</th><th>Bottles</th><th>Cost</th></tr></thead>
                 <tbody>{rows.map((r) => (
                   <tr key={r.name} className="border-t border-border">
-                    <td className="py-2">{r.have ? "✓ " : ""}{r.name}</td><td>{Math.round(r.ml)} ml</td><td>{r.bottles}</td><td>{money(r.cost, s)}</td>
+                    <td className="py-2">{r.have ? "✓ " : ""}{r.name}</td><td>{Math.round(r.ml)} ml</td><td>{r.bottles ?? "—"}</td><td>{money(r.cost, s)}</td>
                   </tr>))}
                 </tbody>
               </table>
