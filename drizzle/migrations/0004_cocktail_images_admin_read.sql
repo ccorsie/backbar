@@ -1,0 +1,2 @@
+DROP POLICY IF EXISTS "Anyone reads cocktail images" ON storage.objects;
+CREATE POLICY "Admins read cocktail images" ON storage.objects FOR SELECT TO authenticated USING (bucket_id = 'cocktail-images' AND public.has_role(auth.uid(),'admin'));

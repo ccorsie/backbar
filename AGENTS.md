@@ -1,0 +1,25 @@
+<!-- LOVABLE:BEGIN -->
+> [!IMPORTANT]
+> This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
+> published git history — force pushing, or rebasing/amending/squashing commits
+> that are already pushed — as it rewrites history on Lovable's side and the
+> user will likely lose their project history.
+>
+> Commits you push to the connected branch sync back to Lovable and show up in
+> the editor, so keep the branch in a working state.
+<!-- LOVABLE:END -->
+
+## Architecture
+- The whole bar is one shared JSON document in bar_state, loaded/saved by src/lib/store.ts; admin-only RLS protects it and venue users receive scoped server projections.
+- The auth.users trigger assigns the first account admin and subsequent accounts viewer; hosted auth settings close public signup because admin metadata arrives after insertion.
+- App pages live under src/routes/_authenticated (client-only gate redirecting to /auth).
+- Recipe maths (missing ingredients, substitutes, cost, ABV) live as pure helpers in the store module so they can be unit tested.
+- Self-hosting is supported through `NITRO_PRESET=node-server` builds (see SELF_HOSTING.md and deploy/); keep vite.config.ts free of a `nitro` preset so Lovable's own Cloudflare build stays the default.
+- Venue accounts never read bar_state directly (RLS is admin-only); getVenueBar in src/lib/venues.functions.ts returns venueView() of their assigned menus, so venue isolation is enforced server-side.
+- Venue supply requests store a snapshot of item names/details (snapshotBasket) plus a unique client_key, so menu edits don't rewrite history and retries can't create duplicates.
+- Customer QR menus are served by the public getPublicMenu server fn keyed on venues.public_token (unguessable uuid); it returns only customerMenu() fields (no prices) for active, non-deleted venues.
+- Venue delete archives (deleted_at + new public_token) when requests exist, else hard-deletes, so request history is never lost.
+- Cocktail photos live in the private cocktail-images bucket (workspace blocks public buckets); cocktails store the path, admin signs links client-side, server fns sign links for venues/customers.
+- Use Bun 1.4.4 with bun.lock and frozen installs for every deployment; Node 22 runs the standalone server so dependency resolution cannot diverge between installation workflows.
+- QR print pages use DOM textContent and validated PNG sources, never document.write, because venue names are untrusted.
+- /api/public/health is database-free liveness only; restore tools operate on isolated local Docker targets and self-hosted backups, never the managed live database.

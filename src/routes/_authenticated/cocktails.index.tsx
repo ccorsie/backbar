@@ -1,0 +1,119 @@
+import { CocktailImage } from "@/components/CocktailImage";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useState } from "react";
+import { PageTitle } from "@/components/AppNav";
+import { meta } from "@/lib/meta";
+import { abvOf, costOf, missingFor, money, setState, useAccess, useStore } from "@/lib/store";
+
+export const Route = createFileRoute("/_authenticated/cocktails/")({
+  head: () => meta("Cocktails", "Your cocktail recipe library: search, filter by what's on your shelf, rate and organise."),
+  component: Index,
+});
+
+function Index() {
+  const s = useStore();
+  const access = useAccess();
+  const [section, setSection] = useState("");
+  const [newMenu, setNewMenu] = useState("");
+  const [q, setQ] = useState("");
+  const [tag, setTag] = useState("");
+  const [glass, setGlass] = useState("");
+  const [method, setMethod] = useState("");
+  const [minRating, setMinRating] = useState(0);
+  const [canMake, setCanMake] = useState(false);
+  const [onlyFavs, setOnlyFavs] = useState(false);
+  const [coll, setColl] = useState("");
+  const [sort, setSort] = useState("name");
+
+  const tags = [...new Set(s.cocktails.flatMap((c) => c.tags))].sort();
+  const glasses = [...new Set(s.cocktails.map((c) => c.glass))].sort();
+  const methods = [...new Set(s.cocktails.map((c) => c.method))].sort();
+  const collIds = s.collections.find((c) => c.id === coll)?.cocktailIds;
+
+  let list = s.cocktails.filter((c) => {
+    const t = q.toLowerCase();
+    if (t && !(c.name.toLowerCase().includes(t) || c.ingredients.some((r) => r.name.toLowerCase().includes(t)))) return false;
+    if (section && c.section !== section) return false;
+    if (tag && !c.tags.includes(tag)) return false;
+    if (glass && c.glass !== glass) return false;
+    if (method && c.method !== method) return false;
+    if (minRating && (s.ratings[c.id] ?? 0) < minRating) return false;
+    if (canMake && missingFor(c, s).length) return false;
+    if (onlyFavs && !s.favs.includes(c.id)) return false;
+    if (collIds && !collIds.includes(c.id)) return false;
+    return true;
+  });
+  list = [...list].sort((a, b) =>
+    sort === "rating" ? (s.ratings[b.id] ?? 0) - (s.ratings[a.id] ?? 0)
+    : sort === "abv" ? abvOf(b, s) - abvOf(a, s)
+    : sort === "cost" ? costOf(a, s) - costOf(b, s)
+    : a.name.localeCompare(b.name));
+  const makeable = s.cocktails.filter((c) => !missingFor(c, s).length).length;
+
+  return (
+    <main className="mx-auto max-w-6xl px-5 py-10">
+      <PageTitle title="Cocktails" sub={`${s.cocktails.length} recipes · ${makeable} you can make right now`}>
+        {access === "admin" && <Link to="/edit/$id" params={{ id: "new" }} search={section ? { section } : {}} className="btn">+ New cocktail</Link>}
+      </PageTitle>
+
+      <div className="mb-6 flex flex-wrap items-center gap-2">
+        <span className="label mr-1">Menus</span>
+        <button className={`chip ${section === "" ? "chip-on" : ""}`} onClick={() => setSection("")}>All ({s.cocktails.length})</button>
+        {s.sections.map((m) => (
+          <button key={m} className={`chip ${section === m ? "chip-on" : ""}`} onClick={() => setSection(m)}>
+            {m} ({s.cocktails.filter((c) => c.section === m).length})
+          </button>
+        ))}
+        {access === "admin" && (
+          <form className="flex gap-1" onSubmit={(e) => { e.preventDefault(); const n = newMenu.trim(); if (!n || s.sections.includes(n)) return; setState((st) => ({ sections: [...st.sections, n] })); setSection(n); setNewMenu(""); }}>
+            <input className="field py-1 text-xs" placeholder="New menu…" value={newMenu} onChange={(e) => setNewMenu(e.target.value)} />
+            <button className="chip" disabled={!newMenu.trim()}>+ Add</button>
+          </form>
+        )}
+        {access === "admin" && section && s.cocktails.every((c) => c.section !== section) && (
+          <button className="chip" onClick={() => { setState((st) => ({ sections: st.sections.filter((x) => x !== section) })); setSection(""); }}>Delete empty menu</button>
+        )}
+      </div>
+
+      <div className="panel mb-6 space-y-4">
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name or ingredient…" className="field w-full" />
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
+          <select className="field" value={tag} onChange={(e) => setTag(e.target.value)}><option value="">All tags</option>{tags.map((t) => <option key={t}>{t}</option>)}</select>
+          <select className="field" value={glass} onChange={(e) => setGlass(e.target.value)}><option value="">All glasses</option>{glasses.map((t) => <option key={t}>{t}</option>)}</select>
+          <select className="field" value={method} onChange={(e) => setMethod(e.target.value)}><option value="">All methods</option>{methods.map((t) => <option key={t}>{t}</option>)}</select>
+          <select className="field" value={minRating} onChange={(e) => setMinRating(+e.target.value)}><option value={0}>Any rating</option>{[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}★ and up</option>)}</select>
+          <select className="field" value={coll} onChange={(e) => setColl(e.target.value)}><option value="">All collections</option>{s.collections.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+          <select className="field" value={sort} onChange={(e) => setSort(e.target.value)}><option value="name">Sort: Name</option><option value="rating">Sort: Rating</option><option value="abv">Sort: Strength</option><option value="cost">Sort: Cost</option></select>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button className={`chip ${canMake ? "chip-on" : ""}`} onClick={() => setCanMake(!canMake)}>Can make now</button>
+          <button className={`chip ${onlyFavs ? "chip-on" : ""}`} onClick={() => setOnlyFavs(!onlyFavs)}>★ Favorites</button>
+        </div>
+      </div>
+
+      {list.length === 0 && <p className="text-muted-foreground">No cocktails match those filters.</p>}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {list.map((c) => {
+          const miss = missingFor(c, s);
+          const r = s.ratings[c.id];
+          return (
+            <Link key={c.id} to="/cocktails/$id" params={{ id: c.id }}
+              className="rounded-lg border border-border bg-card p-5 transition hover:border-primary/60 hover:shadow-glow">
+              <CocktailImage c={c} className="-mx-5 -mt-5 mb-4 aspect-[16/9] rounded-b-none" />
+              <div className="flex items-start justify-between gap-2">
+                <h2 className="font-display text-2xl">{c.name}</h2>
+                {s.favs.includes(c.id) && <span className="text-primary">★</span>}
+              </div>
+              <p className="label mt-1">{c.method} · {c.glass} · {abvOf(c, s).toFixed(0)}% · {money(costOf(c, s), s)}</p>
+              <p className="mt-3 text-sm text-muted-foreground">{c.ingredients.map((x) => x.name).join(", ")}</p>
+              <div className="mt-3 flex items-center justify-between text-xs">
+                <span className={miss.length ? "text-muted-foreground" : "text-primary"}>{miss.length ? `Missing ${miss.length}` : "Ready to mix"}</span>
+                {r ? <span className="text-primary">{"★".repeat(r)}</span> : null}
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+    </main>
+  );
+}

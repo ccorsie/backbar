@@ -1,0 +1,38 @@
+# Keeps Back Bar running all day, and starts it again after a reboot.
+#
+#   sudo mkdir -p /opt/backbar
+#   sudo cp -r .output .env /opt/backbar/
+#   sudo cp deploy/backbar.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now backbar
+#
+# Check the paths, the user and PORT below match your machine before enabling.
+# Log: journalctl -u backbar -f
+
+[Unit]
+Description=Back Bar (bar assistant)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+WorkingDirectory=/opt/backbar
+
+# The server's own address. Keep PORT in step with the proxy config.
+Environment=PORT=3000
+Environment=HOST=127.0.0.1
+
+# Read the backend addresses from the settings file (SUPABASE_URL, ...).
+EnvironmentFile=/opt/backbar/.env
+
+ExecStart=/usr/bin/node .output/server/index.mjs
+Restart=always
+RestartSec=5
+
+# Small safety rails.
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

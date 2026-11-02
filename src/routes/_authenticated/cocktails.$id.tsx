@@ -1,0 +1,128 @@
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
+import { meta } from "@/lib/meta";
+import { fmtAmount } from "@/lib/cocktails";
+import { CocktailImage } from "@/components/CocktailImage";
+import { deleteCocktailImage } from "@/lib/images";
+import { BATCH_LITRES, servingScale, type Serving, useAccess, abvOf, costOf, hasIngredient, missingFor, money, setState, toggleIn, toMarkdown, useStore, volumeOf } from "@/lib/store";
+
+export const Route = createFileRoute("/_authenticated/cocktails/$id")({
+  head: () => meta("Recipe", "Cocktail recipe with scaling, price, strength, rating and notes."),
+  component: Detail,
+});
+
+function Detail() {
+  const { id } = Route.useParams();
+  const s = useStore();
+  const nav = useNavigate();
+  const [serving, setServing] = useState<Serving>({ kind: "servings", n: 1 });
+  const admin = useAccess() === "admin";
+  const [copied, setCopied] = useState(false);
+  const c = s.cocktails.find((x) => x.id === id);
+  if (!c) return <main className="mx-auto max-w-3xl px-5 py-10"><p>Cocktail not found. <Link to="/cocktails" className="text-primary">Back</Link></p></main>;
+
+  const miss = missingFor(c, s);
+  const fav = s.favs.includes(c.id);
+  const rating = s.ratings[c.id] ?? 0;
+  const inMenu = s.menu.some((m) => m.cocktailId === c.id);
+  const cost = costOf(c, s);
+  const scale = servingScale(c, serving);
+  const servings = serving.kind === "servings" ? serving.n : 1;
+  const label = serving.kind === "servings" ? `${serving.n} serving${serving.n > 1 ? "s" : ""}` : `${serving.litres} L batch ≈ ${Math.floor(scale)} serves`;
+
+  const share = async () => {
+    await navigator.clipboard.writeText(toMarkdown(c));
+    setCopied(true); setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <main className="mx-auto max-w-4xl px-5 py-10">
+      <Link to="/cocktails" className="no-print text-sm text-muted-foreground hover:text-primary">← All cocktails</Link>
+      <div className="mt-4 flex flex-wrap items-start justify-between gap-4">
+        <CocktailImage c={c} className="aspect-square w-full max-w-56" />
+        <div className="flex-1">
+          <h1 className="font-display text-5xl md:text-6xl">{c.name}</h1>
+          <p className="label mt-2">{c.section} menu · {c.method} · {c.glass} · {c.tags.join(", ")}</p>
+        </div>
+        <div className="no-print flex gap-1 text-2xl">
+          {[1, 2, 3, 4, 5].map((n) => (
+            <button key={n} aria-label={`Rate ${n}`} className={n <= rating ? "text-primary" : "text-muted-foreground"}
+              onClick={() => setState((st) => ({ ratings: { ...st.ratings, [c.id]: n === rating ? 0 : n } }))}>★</button>
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-6 grid grid-cols-3 gap-3">
+        <Stat label="Strength" value={`${abvOf(c, s).toFixed(1)}%`} />
+        <Stat label="Cost / drink" value={money(cost, s)} />
+        <Stat label="Volume" value={`${Math.round(volumeOf(c))} ml`} />
+      </div>
+
+      <div className="mt-6 grid gap-6 md:grid-cols-[1.2fr_1fr]">
+        <section className="panel">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="font-display text-2xl">Ingredients</h2>
+            <div className="no-print flex items-center gap-2 text-sm">
+              <button className="btn-ghost px-2 py-1" aria-label="Fewer servings" onClick={() => setServing({ kind: "servings", n: Math.max(1, servings - 1) })}>−</button>
+              <span className={serving.kind === "servings" ? "text-primary" : ""}>{servings} serving{servings > 1 ? "s" : ""}</span>
+              <button className="btn-ghost px-2 py-1" aria-label="More servings" onClick={() => setServing({ kind: "servings", n: serving.kind === "servings" ? servings + 1 : 2 })}>+</button>
+            </div>
+          </div>
+          <div className="no-print mb-3 flex flex-wrap items-center gap-2 text-sm">
+            <span className="label">Or batch</span>
+            {BATCH_LITRES.map((l) => <button key={l} className={`chip ${serving.kind === "batch" && serving.litres === l ? "chip-on" : ""}`} onClick={() => setServing({ kind: "batch", litres: l })}>{l} L</button>)}
+          </div>
+          <p className="mb-2 text-sm text-muted-foreground">Showing: <strong className="text-foreground">{label}</strong>{serving.kind === "batch" && " (undiluted — add water to taste for stirred/shaken drinks)"}</p>
+          <ul className="divide-y divide-border">
+            {c.ingredients.map((r) => {
+              const have = hasIngredient(r.name, s);
+              return (
+                <li key={r.name} className="flex justify-between py-2.5">
+                  <span className={have ? "" : "text-muted-foreground"}>{have ? "✓" : "○"} {r.name}{r.optional && <span className="text-xs text-muted-foreground"> (optional)</span>}</span>
+                  <span className="text-primary">{fmtAmount(r, scale)}</span>
+                </li>
+              );
+            })}
+          </ul>
+          {scale > 1 && <p className="mt-3 text-sm text-muted-foreground">Batch cost: {money(cost * scale, s)}</p>}
+          {miss.length > 0 && (
+            <button className="btn-ghost no-print mt-4 w-full" onClick={() => setState((st) => ({ shopping: [...new Set([...st.shopping, ...miss])] }))}>
+              Add {miss.length} missing to shopping list
+            </button>
+          )}
+        </section>
+
+        <section className="space-y-6">
+          <div className="panel">
+            <h2 className="font-display text-2xl">Method</h2>
+            <p className="mt-2 leading-relaxed">{c.steps}</p>
+            {c.garnish && <p className="mt-3 text-sm text-muted-foreground">Garnish: {c.garnish}</p>}
+            <p className="mt-4 border-t border-border pt-3"><span className="label">Glassware</span> <span className="ml-2 font-display text-lg text-primary">{c.glass || "—"}</span></p>
+          </div>
+          <div className="panel no-print">
+            <h2 className="font-display text-2xl">My notes</h2>
+            <textarea className="field mt-2 h-24 w-full" placeholder="Tweaks, thoughts, who loved it…" value={s.notes[c.id] ?? ""}
+              onChange={(e) => setState((st) => ({ notes: { ...st.notes, [c.id]: e.target.value } }))} />
+          </div>
+        </section>
+      </div>
+
+      <div className="no-print mt-6 flex flex-wrap gap-2">
+        <button className="btn" onClick={() => setState((st) => ({ favs: toggleIn(st.favs, c.id) }))}>{fav ? "★ Favorited" : "☆ Favorite"}</button>
+        <select className="field" value="" onChange={(e) => e.target.value && setState((st) => ({ collections: st.collections.map((col) => col.id === e.target.value ? { ...col, cocktailIds: toggleIn(col.cocktailIds, c.id) } : col) }))}>
+          <option value="">Collections…</option>
+          {s.collections.map((col) => <option key={col.id} value={col.id}>{col.cocktailIds.includes(c.id) ? "✓ " : ""}{col.name}</option>)}
+        </select>
+        <button className="btn-ghost" onClick={() => setState((st) => ({ menu: inMenu ? st.menu.filter((m) => m.cocktailId !== c.id) : [...st.menu, { cocktailId: c.id, price: Math.ceil(cost / 0.2) }] }))}>{inMenu ? "Remove from price list" : "Add to price list"}</button>
+        <button className="btn-ghost" onClick={share}>{copied ? "Copied!" : "Copy recipe"}</button>
+        <button className="btn-ghost" onClick={() => window.print()}>Print</button>
+        {admin && <Link to="/edit/$id" params={{ id: c.id }} className="btn-ghost">Edit</Link>}
+        {admin && <button className="btn-ghost" onClick={() => { if (confirm(`Delete ${c.name}?`)) { setState((st) => ({ cocktails: st.cocktails.filter((x) => x.id !== c.id) })); deleteCocktailImage(c.image); nav({ to: "/cocktails" }); } }}>Delete</button>}
+      </div>
+    </main>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return <div className="panel p-4"><p className="label">{label}</p><p className="mt-1 font-display text-2xl text-primary">{value}</p></div>;
+}

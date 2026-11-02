@@ -1,0 +1,51 @@
+import type { State } from "./store";
+
+export type BasketLine = { kind: "cocktail" | "ingredient"; id: string; qty: number };
+export type RequestItem = { kind: "cocktail" | "ingredient"; id: string; name: string; qty: number; detail: string };
+export const STATUSES = ["submitted", "in_progress", "fulfilled", "cancelled"] as const;
+export type Status = (typeof STATUSES)[number];
+export const statusLabel: Record<Status, string> = { submitted: "Submitted", in_progress: "In progress", fulfilled: "Fulfilled", cancelled: "Cancelled" };
+
+/** The slice of the bar a venue may see: only cocktails on its menus and the ingredients they use. */
+export function venueView(s: State, menus: string[]): State {
+  const cocktails = s.cocktails.filter((c) => menus.includes(c.section || "Classics"));
+  const used = new Set(cocktails.flatMap((c) => c.ingredients.map((r) => r.name)));
+  return {
+    ...s,
+    cocktails,
+    ingredients: s.ingredients.filter((i) => used.has(i.name)),
+    shelf: s.shelf.filter((n) => used.has(n)),
+    sections: s.sections.filter((x) => menus.includes(x)),
+    collections: [], menu: [], shopping: [], favs: [], ratings: {}, notes: {},
+  };
+}
+
+/** Turn a basket into a saved snapshot; anything not on the venue's menus is rejected. */
+export function snapshotBasket(view: State, lines: BasketLine[]): RequestItem[] {
+  if (!lines.length) throw new Error("Your basket is empty.");
+  return lines.map((l) => {
+    const qty = Math.floor(Number(l.qty));
+    if (!(qty >= 1 && qty <= 999)) throw new Error("Quantities must be between 1 and 999.");
+    if (l.kind === "cocktail") {
+      const c = view.cocktails.find((x) => x.id === l.id);
+      if (!c) throw new Error("A drink in your basket is no longer on your menu.");
+      return { kind: "cocktail", id: c.id, name: c.name, qty, detail: `${c.section} · ${c.glass}` };
+    }
+    const i = view.ingredients.find((x) => x.name === l.id);
+    if (!i) throw new Error("An item in your basket is no longer available to your venue.");
+    return { kind: "ingredient", id: i.name, name: i.name, qty, detail: `${i.category} · ${i.bottleMl}ml` };
+  });
+}
+
+/** What a customer scanning a venue's QR code may see: names, glass, ingredients and photo. No prices, costs or stock. */
+export type CustomerDrink = { id: string; name: string; section: string; glass: string; method: string; garnish: string; ingredients: string[]; image?: string | undefined; imageUrl?: string | undefined };
+export function customerMenu(s: State, menus: string[]): { sections: string[]; drinks: CustomerDrink[] } {
+  const v = venueView(s, menus);
+  return {
+    sections: v.sections,
+    drinks: v.cocktails.map((c) => ({
+      id: c.id, name: c.name, section: c.section || "Classics", glass: c.glass, method: c.method, garnish: c.garnish ?? "",
+      ingredients: c.ingredients.filter((r) => !r.optional).map((r) => r.name), image: c.image,
+    })),
+  };
+}

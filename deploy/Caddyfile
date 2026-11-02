@@ -1,0 +1,17 @@
+# Caddy reverse proxy for Back Bar.
+#
+# Replace bar.yourdomain.co.uk with the address you own, then:
+#   sudo cp deploy/Caddyfile /etc/caddy/Caddyfile
+#   sudo systemctl reload caddy
+#
+# Caddy asks Let's Encrypt for a certificate for this address automatically and
+# renews it forever. It also redirects plain http to https.
+#
+# For two addresses, use one block per name:
+#   bar.yourdomain.co.uk, www.bar.yourdomain.co.uk {
+#     reverse_proxy 127.0.0.1:3000
+#   }
+
+bar.yourdomain.co.uk {
+	reverse_proxy 127.0.0.1:3000
+}

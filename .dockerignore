@@ -1,0 +1,15 @@
+# Kept out of the container build. .env is deliberately NOT listed: the build
+# needs it so the browser-side addresses are baked into the site.
+node_modules
+dist
+.output
+.output.prev
+.vinxi
+.nitro
+.tanstack
+.git
+.wrangler
+*.log
+npm-debug.log*
+dev-server
+tmp
