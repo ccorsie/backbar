@@ -16,6 +16,7 @@ Code changes happen in this folder; documentation and work logs go in Notion
 - Venue supply requests store a snapshot of item names/details (snapshotBasket) plus a unique client_key, so menu edits don't rewrite history and retries can't create duplicates.
 - Customer QR menus are served by the public getPublicMenu server fn keyed on venues.public_token (unguessable uuid); it returns only customerMenu() fields (no prices) for active, non-deleted venues.
 - Venue delete archives (deleted_at + new public_token) when requests exist, else hard-deletes, so request history is never lost.
+- Wines are a separate state.wines list (src/lib/wines.ts), gated to venues by menu exactly like cocktails. They share favs/ratings/notes/collections by id, but are not on the customer QR menu; the seed is built by scripts/import_sbn_wines.py.
 - Cocktail photos live in the private cocktail-images bucket (workspace blocks public buckets); cocktails store the path, admin signs links client-side, server fns sign links for venues/customers.
 - Use Bun 1.4.4 with bun.lock and frozen installs for every deployment; Node 22 runs the standalone server so dependency resolution cannot diverge between installation workflows.
 - QR print pages use DOM textContent and validated PNG sources, never document.write, because venue names are untrusted.

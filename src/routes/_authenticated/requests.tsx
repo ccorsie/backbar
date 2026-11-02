@@ -71,7 +71,7 @@ function Requests() {
               <div className="mt-4 border-t border-border pt-4">
                 <table className="w-full text-sm">
                   <thead><tr className="text-left text-muted-foreground"><th>Item</th><th>Type</th><th className="text-right">Qty</th></tr></thead>
-                  <tbody>{r.items.map((i) => <tr key={i.kind + i.id} className="border-t border-border"><td className="py-1">{i.name}<div className="text-xs text-muted-foreground">{i.detail}</div></td><td>{i.kind === "cocktail" ? "Cocktail" : "Bottle / mixer"}</td><td className="text-right">{i.qty}</td></tr>)}</tbody>
+                  <tbody>{r.items.map((i) => <tr key={i.kind + i.id} className="border-t border-border"><td className="py-1">{i.name}<div className="text-xs text-muted-foreground">{i.detail}</div></td><td>{i.kind === "cocktail" ? "Cocktail" : i.kind === "wine" ? "Wine" : "Bottle / mixer"}</td><td className="text-right">{i.qty}</td></tr>)}</tbody>
                 </table>
                 {r.notes && <p className="mt-3 whitespace-pre-wrap text-sm"><span className="label">Notes: </span>{r.notes}</p>}
                 {isAdmin && (

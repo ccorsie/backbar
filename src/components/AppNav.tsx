@@ -5,6 +5,7 @@ import { useAccess, useVenue } from "@/lib/store";
 
 const venueLinks = [
   { to: "/cocktails", label: "Our menu" },
+  { to: "/wines", label: "Wines" },
   { to: "/ingredients", label: "Ingredients" },
   { to: "/calculators", label: "Calculators" },
   { to: "/basket", label: "Basket" },
@@ -12,6 +13,7 @@ const venueLinks = [
 ] as const;
 const links = [
   { to: "/cocktails", label: "Cocktails" },
+  { to: "/wines", label: "Wines" },
   { to: "/ingredients", label: "Ingredients" },
   { to: "/collections", label: "Collections" },
   { to: "/shopping", label: "Shopping" },

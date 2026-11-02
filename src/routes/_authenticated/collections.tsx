@@ -30,15 +30,16 @@ function Collections() {
             <ul className="mt-3 space-y-1">
               {col.cocktailIds.map((id) => {
                 const c = s.cocktails.find((x) => x.id === id);
-                return c && <li key={id} className="flex justify-between"><Link to="/cocktails/$id" params={{ id }} className="hover:text-primary">{c.name}</Link>
+                const w = s.wines.find((x) => x.id === id);
+                return (c || w) && <li key={id} className="flex justify-between">{c ? <Link to="/cocktails/$id" params={{ id }} className="hover:text-primary">{c.name}</Link> : <Link to="/wines/$id" params={{ id }} className="hover:text-primary">{w!.name}</Link>}
                   <button className="text-muted-foreground hover:text-primary" onClick={() => setState((st) => ({ collections: st.collections.map((x) => x.id === col.id ? { ...x, cocktailIds: x.cocktailIds.filter((y) => y !== id) } : x) }))}>×</button></li>;
               })}
               {!col.cocktailIds.length && <li className="text-sm text-muted-foreground">Empty</li>}
             </ul>
-            <button className="btn-ghost mt-3" onClick={() => setAdding(adding === col.id ? null : col.id)}>{adding === col.id ? "Done" : "+ Add cocktails"}</button>
+            <button className="btn-ghost mt-3" onClick={() => setAdding(adding === col.id ? null : col.id)}>{adding === col.id ? "Done" : "+ Add drinks"}</button>
             {adding === col.id && (
               <div className="mt-3 flex flex-wrap gap-2">
-                {s.cocktails.map((c) => (
+                {[...s.cocktails, ...s.wines].map((c) => (
                   <button key={c.id} className={`chip ${col.cocktailIds.includes(c.id) ? "chip-on" : ""}`}
                     onClick={() => setState((st) => ({ collections: st.collections.map((x) => x.id === col.id ? { ...x, cocktailIds: toggleIn(x.cocktailIds, c.id) } : x) }))}>{c.name}</button>
                 ))}

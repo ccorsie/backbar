@@ -8,6 +8,7 @@ import { useStore, useVenue } from "@/lib/store";
 import { submitRequest } from "@/lib/venues.functions";
 import type { BasketLine } from "@/lib/venue";
 import { announceBarChange } from "@/lib/live";
+import { wineLabel } from "@/lib/wines";
 
 export const Route = createFileRoute("/_authenticated/basket")({
   head: () => meta("Basket", "Build a supply request for your venue and send it to the admin."),
@@ -40,7 +41,11 @@ function Basket() {
 
   const add = (kind: BasketLine["kind"], id: string) => { setDone(null); setLines((ls) => ls.some((l) => l.kind === kind && l.id === id) ? ls.map((l) => l.kind === kind && l.id === id ? { ...l, qty: l.qty + 1 } : l) : [...ls, { kind, id, qty: 1 }]); };
   const setQty = (l: BasketLine, qty: number) => setLines((ls) => ls.map((x) => x === l ? { ...x, qty: Math.max(1, Math.min(999, qty || 1)) } : x));
-  const nameOf = (l: BasketLine) => l.kind === "cocktail" ? s.cocktails.find((c) => c.id === l.id)?.name ?? "No longer on menu" : l.id;
+  const nameOf = (l: BasketLine) => {
+    if (l.kind === "cocktail") return s.cocktails.find((c) => c.id === l.id)?.name ?? "No longer on menu";
+    if (l.kind === "wine") { const w = s.wines.find((x) => x.id === l.id); return w ? wineLabel(w) : "No longer on menu"; }
+    return l.id;
+  };
 
   const submit = async () => {
     if (sending || !lines.length) return;
@@ -69,7 +74,7 @@ function Basket() {
           <ul className="mt-3 divide-y divide-border">
             {lines.map((l) => (
               <li key={l.kind + l.id} className="flex items-center justify-between gap-3 py-2">
-                <div><p>{nameOf(l)}</p><p className="text-xs text-muted-foreground">{l.kind === "cocktail" ? "Cocktail (batch)" : "Bottle / mixer"}</p></div>
+                <div><p>{nameOf(l)}</p><p className="text-xs text-muted-foreground">{l.kind === "cocktail" ? "Cocktail (batch)" : l.kind === "wine" ? "Wine" : "Bottle / mixer"}</p></div>
                 <div className="flex items-center gap-2">
                   <button className="chip" aria-label="Fewer" onClick={() => setQty(l, l.qty - 1)}>−</button>
                   <input className="field w-16 text-center" type="number" min={1} max={999} value={l.qty} aria-label="Quantity" onChange={(e) => setQty(l, +e.target.value)} />
@@ -98,6 +103,12 @@ function Basket() {
             {s.ingredients.map((i) => <li key={i.name} className="flex items-center justify-between py-2"><span>{i.name} <span className="text-xs text-muted-foreground">{i.category}</span></span><button className="chip" onClick={() => add("ingredient", i.name)}>+ Add</button></li>)}
           </ul>
         </section>
+        {s.wines.length > 0 && <section className="panel">
+          <h2 className="font-display text-2xl">Wines</h2>
+          <ul className="mt-3 divide-y divide-border">
+            {s.wines.map((w) => <li key={w.id} className="flex items-center justify-between py-2"><span>{wineLabel(w)} <span className="text-xs text-muted-foreground">{w.section}</span></span><button className="chip" onClick={() => add("wine", w.id)}>+ Add</button></li>)}
+          </ul>
+        </section>}
       </div>
     </main>
   );

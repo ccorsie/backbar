@@ -74,7 +74,7 @@ function Index() {
             <button className="chip" disabled={!newMenu.trim()}>+ Add</button>
           </form>
         )}
-        {access === "admin" && section && s.cocktails.every((c) => c.section !== section) && (
+        {access === "admin" && section && s.cocktails.every((c) => c.section !== section) && s.wines.every((w) => w.section !== section) && (
           <button className="chip" onClick={() => { setState((st) => ({ sections: st.sections.filter((x) => x !== section) })); setSection(""); }}>Delete empty menu</button>
         )}
       </div>

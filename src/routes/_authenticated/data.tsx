@@ -3,6 +3,7 @@ import { useState } from "react";
 import { PageTitle } from "@/components/AppNav";
 import { meta } from "@/lib/meta";
 import type { Ingredient } from "@/lib/cocktails";
+import { wineToMarkdown } from "@/lib/wines";
 import { initialState, normalize, setState, toMarkdown, useAccess, useStore, type State } from "@/lib/store";
 
 export const Route = createFileRoute("/_authenticated/data")({
@@ -74,6 +75,7 @@ function Data() {
           <h2 className="font-display text-2xl">Export</h2>
           <button className="btn w-full" onClick={() => download("backbar-backup.json", JSON.stringify(s, null, 2), "application/json")}>Full backup (JSON)</button>
           <button className="btn-ghost w-full" onClick={() => download("cocktails.md", s.cocktails.map(toMarkdown).join("\n---\n\n"), "text/markdown")}>All recipes (Markdown)</button>
+          <button className="btn-ghost w-full" onClick={() => download("wines.md", s.wines.map(wineToMarkdown).join("\n---\n\n"), "text/markdown")}>All wines (Markdown)</button>
           <button className="btn-ghost w-full" onClick={() => download("ingredients.csv", "name,category,abv,price,bottleMl\n" + s.ingredients.map((i) => [i.name, i.category, i.abv, i.price, i.bottleMl].join(",")).join("\n"), "text/csv")}>Ingredients (CSV)</button>
         </section>
         {admin && <>

@@ -1,18 +1,20 @@
 import type { State } from "./store";
+import { wineLabel, wineOrigin } from "./wines";
 
-export type BasketLine = { kind: "cocktail" | "ingredient"; id: string; qty: number };
-export type RequestItem = { kind: "cocktail" | "ingredient"; id: string; name: string; qty: number; detail: string };
+export type BasketLine = { kind: "cocktail" | "ingredient" | "wine"; id: string; qty: number };
+export type RequestItem = { kind: "cocktail" | "ingredient" | "wine"; id: string; name: string; qty: number; detail: string };
 export const STATUSES = ["submitted", "in_progress", "fulfilled", "cancelled"] as const;
 export type Status = (typeof STATUSES)[number];
 export const statusLabel: Record<Status, string> = { submitted: "Submitted", in_progress: "In progress", fulfilled: "Fulfilled", cancelled: "Cancelled" };
 
-/** The slice of the bar a venue may see: only cocktails on its menus and the ingredients they use. */
+/** The slice of the bar a venue may see: only cocktails and wines on its menus and the ingredients they use. */
 export function venueView(s: State, menus: string[]): State {
   const cocktails = s.cocktails.filter((c) => menus.includes(c.section || "Classics"));
   const used = new Set(cocktails.flatMap((c) => c.ingredients.map((r) => r.name)));
   return {
     ...s,
     cocktails,
+    wines: s.wines.filter((w) => menus.includes(w.section || "Classics")),
     ingredients: s.ingredients.filter((i) => used.has(i.name)),
     shelf: s.shelf.filter((n) => used.has(n)),
     sections: s.sections.filter((x) => menus.includes(x)),
@@ -30,6 +32,11 @@ export function snapshotBasket(view: State, lines: BasketLine[]): RequestItem[] 
       const c = view.cocktails.find((x) => x.id === l.id);
       if (!c) throw new Error("A drink in your basket is no longer on your menu.");
       return { kind: "cocktail", id: c.id, name: c.name, qty, detail: `${c.section} · ${c.glass}` };
+    }
+    if (l.kind === "wine") {
+      const w = view.wines.find((x) => x.id === l.id);
+      if (!w) throw new Error("A wine in your basket is no longer on your menu.");
+      return { kind: "wine", id: w.id, name: wineLabel(w), qty, detail: `${w.section} · ${wineOrigin(w)}` };
     }
     const i = view.ingredients.find((x) => x.name === l.id);
     if (!i) throw new Error("An item in your basket is no longer available to your venue.");

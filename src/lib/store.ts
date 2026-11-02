@@ -4,11 +4,13 @@ import { supabase } from "@/integrations/supabase/client";
 import { unitMl, type Cocktail, type Ingredient } from "./cocktails";
 import { initialState } from "./initial-state";
 import { announceBarChange } from "./live";
+import type { Wine } from "./wines";
 
 export type Collection = { id: string; name: string; cocktailIds: string[] };
 export type MenuItem = { cocktailId: string; price: number };
 export type State = {
   cocktails: Cocktail[];
+  wines: Wine[];
   ingredients: Ingredient[];
   shelf: string[];
   shopping: string[];
@@ -39,8 +41,9 @@ export const hasPendingSave = () => pendingSave;
 export function normalize(raw: Partial<State>): State {
   const merged = { ...initialState, ...raw };
   const cocktails = merged.cocktails.map((c) => ({ ...c, section: c.section || "Classics" }));
-  const sections = [...new Set([...(merged.sections ?? []), ...cocktails.map((c) => c.section!)])];
-  return { ...merged, cocktails, sections: sections.length ? sections : ["Classics"] };
+  const wines = (merged.wines ?? []).map((w) => ({ ...w, section: w.section || "Classics" }));
+  const sections = [...new Set([...(merged.sections ?? []), ...cocktails.map((c) => c.section!), ...wines.map((w) => w.section!)])];
+  return { ...merged, cocktails, wines, sections: sections.length ? sections : ["Classics"] };
 }
 
 /** Load the shared bar from the backend. The admin seeds it on first run. */

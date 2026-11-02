@@ -45,7 +45,7 @@ export const getVenueBar = createServerFn({ method: "POST" })
   .handler(async ({ context }) => {
     const venue = await myVenue(context.supabase);
     if (!venue) return { venue: null, state: null };
-    return { venue: { id: venue.id, name: venue.name }, state: await (async () => { const v = venueView(await loadState(), venue.menus); return JSON.parse(JSON.stringify({ ...v, cocktails: await signImages(v.cocktails) })) as State; })() };
+    return { venue: { id: venue.id, name: venue.name }, state: await (async () => { const v = venueView(await loadState(), venue.menus); return JSON.parse(JSON.stringify({ ...v, cocktails: await signImages(v.cocktails), wines: await signImages(v.wines) })) as State; })() };
   });
 
 export const submitRequest = createServerFn({ method: "POST" })

@@ -6,6 +6,7 @@ import type { State } from "./store";
  *  never bundled here, because this file ships to every browser. */
 export const initialState: State = {
   cocktails: defaultCocktails.map((c) => ({ ...c, section: "Classics" })),
+  wines: [],
   ingredients: defaultIngredients,
   shelf: ["Gin", "Campari", "Sweet Vermouth", "Lime Juice", "Simple Syrup", "Bourbon"],
   shopping: [],

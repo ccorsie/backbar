@@ -10,14 +10,17 @@
 import { readFileSync } from "node:fs";
 import { initialState } from "../src/lib/initial-state";
 import type { Cocktail, Ingredient } from "../src/lib/cocktails";
+import type { Wine } from "../src/lib/wines";
 
 type Seed = { venue: { name: string; menus: string[] }; sections: string[]; cocktails: Cocktail[]; ingredients: Ingredient[] };
 const seed = JSON.parse(readFileSync(new URL("../supabase/seed/six-by-nico.json", import.meta.url), "utf8")) as Seed;
+const { wines } = JSON.parse(readFileSync(new URL("../supabase/seed/six-by-nico-wines.json", import.meta.url), "utf8")) as { wines: Wine[] };
 
 const known = new Set(initialState.ingredients.map((i) => i.name));
 const state = {
   ...initialState,
   cocktails: [...initialState.cocktails, ...seed.cocktails],
+  wines,
   ingredients: [...initialState.ingredients, ...seed.ingredients.filter((i) => !known.has(i.name))],
   sections: [...initialState.sections, ...seed.sections.filter((s) => !initialState.sections.includes(s))],
 };
