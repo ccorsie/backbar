@@ -1,16 +1,20 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PageTitle } from "@/components/AppNav";
 import { meta } from "@/lib/meta";
+import { supabase } from "@/integrations/supabase/client";
+import { announceBarChange } from "@/lib/live";
 import { createViewer, deleteUser, listUsers } from "@/lib/users.functions";
 
 export const Route = createFileRoute("/_authenticated/users")({
   head: () => meta("Accounts", "Create read-only accounts for your team."),
   component: Users,
 });
+
+type VenueOption = { id: string; name: string; active: boolean };
 
 function Users() {
   const { isAdmin, user } = Route.useRouteContext();
@@ -21,40 +25,93 @@ function Users() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [invite, setInvite] = useState(true);
+  const [venueId, setVenueId] = useState("");
   const users = useQuery({ queryKey: ["users"], queryFn: () => list(), enabled: isAdmin });
+  const venues = useQuery({
+    queryKey: ["venues", "options"], enabled: isAdmin,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("venues").select("id, name, active").is("deleted_at", null).order("name");
+      if (error) throw error;
+      return data as VenueOption[];
+    },
+  });
+  // Default new accounts to the first venue, so nobody is created without menus by accident.
+  useEffect(() => { if (!venueId && venues.data?.[0]) setVenueId(venues.data[0].id); }, [venues.data, venueId]);
+  const venueName = (id: string | null) => venues.data?.find((v) => v.id === id)?.name;
+
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["users"] });
+    qc.invalidateQueries({ queryKey: ["venue_members"] });
+    void announceBarChange();
+  };
   const add = useMutation({
-    mutationFn: () => create({ data: { email: email.trim(), password: invite ? "" : password, invite, origin: window.location.origin } }),
-    onSuccess: (r) => { toast.success(r.emailed ? `Invite email handed to the mail service for ${email}. Ask them to check spam if it doesn't arrive.` : `Account created for ${email}. No email is sent — give them the password yourself.`); setEmail(""); setPassword(""); qc.invalidateQueries({ queryKey: ["users"] }); },
+    mutationFn: () => create({ data: { email: email.trim(), password: invite ? "" : password, invite, origin: window.location.origin, ...(venueId ? { venueId } : {}) } }),
+    onSuccess: (r) => {
+      const where = venueName(venueId) ? ` and linked to ${venueName(venueId)}` : "";
+      toast.success(r.emailed ? `Invite sent to ${email}${where}. Ask them to check spam if it doesn't arrive.` : `Account created for ${email}${where}. No email is sent — give them the password yourself.`);
+      setEmail(""); setPassword(""); refresh();
+    },
     onError: (e: Error) => toast.error(e.message),
   });
   const remove = useMutation({
     mutationFn: (id: string) => del({ data: { id } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["users"] }),
+    onSuccess: refresh,
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const setVenue = useMutation({
+    mutationFn: async (v: { userId: string; venueId: string }) => {
+      const { error } = v.venueId
+        ? await supabase.from("venue_members").upsert({ user_id: v.userId, venue_id: v.venueId })
+        : await supabase.from("venue_members").delete().eq("user_id", v.userId);
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: () => { refresh(); toast.success("Venue updated"); },
     onError: (e: Error) => toast.error(e.message),
   });
 
   if (!isAdmin) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Only the bar admin can manage accounts.</p></main>;
 
+  const noVenues = venues.isSuccess && venues.data.length === 0;
   return (
     <main className="mx-auto max-w-3xl px-5 py-10">
-      <PageTitle title="Accounts" sub="People you add here can view everything but can't change anything." />
-      <form className="panel mb-6 grid gap-3 sm:grid-cols-[1fr_1fr_auto]" onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
+      <PageTitle title="Accounts" sub="People you add here are read-only. They see the menus of the venue you link them to, and can send that venue's supply requests." />
+      <form className="panel mb-6 grid gap-3 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
         <input className="field" type="email" required placeholder="Their email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <select className="field" value={venueId} onChange={(e) => setVenueId(e.target.value)} aria-label="Venue">
+          <option value="">No venue yet (sees no menus)</option>
+          {venues.data?.map((v) => <option key={v.id} value={v.id}>{v.name}{v.active ? "" : " (deactivated)"}</option>)}
+        </select>
         {invite ? <p className="self-center text-sm text-muted-foreground">They'll get an email to choose a password.</p> : <input className="field" type="text" required minLength={6} placeholder="Starting password" value={password} onChange={(e) => setPassword(e.target.value)} />}
         <button className="btn" disabled={add.isPending}>{add.isPending ? "Creating…" : invite ? "Send invite" : "Create account"}</button>
-        <label className="flex items-center gap-2 text-sm sm:col-span-3"><input type="checkbox" checked={invite} onChange={(e) => setInvite(e.target.checked)} /> Email them an invite (untick to set a password yourself; no email is sent)</label>
+        <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={invite} onChange={(e) => setInvite(e.target.checked)} /> Email them an invite (untick to set a password yourself; no email is sent)</label>
+        {noVenues && <p className="text-sm text-primary sm:col-span-2">Add a venue on the Venues page first, so staff have menus to see.</p>}
       </form>
       <ul className="panel divide-y divide-border p-0">
         {users.isLoading && <li className="p-5 text-muted-foreground">Loading…</li>}
-        {users.data?.map((u) => (
-          <li key={u.id} className="flex items-center justify-between gap-3 px-5 py-3">
-            <div>
-              <p>{u.email}</p>
-              <p className="text-xs text-muted-foreground">{u.role === "admin" ? "Admin · full access" : "Read-only"}{u.lastSignIn ? ` · last in ${new Date(u.lastSignIn).toLocaleDateString()}` : " · never signed in"}</p>
-            </div>
-            {u.id !== user.id && <button className="btn-ghost" onClick={() => confirm(`Remove ${u.email}?`) && remove.mutate(u.id)}>Remove</button>}
-          </li>
-        ))}
+        {users.data?.map((u) => {
+          const admin = u.role === "admin";
+          return (
+            <li key={u.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+              <div className="min-w-0">
+                <p className="truncate">{u.email}</p>
+                <p className="text-xs text-muted-foreground">
+                  {admin ? "Admin · full access" : "Read-only"}{u.lastSignIn ? ` · last in ${new Date(u.lastSignIn).toLocaleDateString("en-GB")}` : " · never signed in"}
+                </p>
+                {!admin && !u.venueId && <p className="text-xs text-primary">Not linked to a venue: they can't see any menus yet.</p>}
+              </div>
+              <div className="flex items-center gap-2">
+                {!admin && (
+                  <select className="field py-1 text-sm" aria-label={`Venue for ${u.email}`} value={u.venueId ?? ""} disabled={setVenue.isPending}
+                    onChange={(e) => setVenue.mutate({ userId: u.id, venueId: e.target.value })}>
+                    <option value="">No venue</option>
+                    {venues.data?.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+                  </select>
+                )}
+                {u.id !== user.id && <button className="btn-ghost" onClick={() => confirm(`Remove ${u.email}?`) && remove.mutate(u.id)}>Remove</button>}
+              </div>
+            </li>
+          );
+        })}
       </ul>
     </main>
   );
