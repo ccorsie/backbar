@@ -36,9 +36,13 @@ describe("Aberdeen stock seed matches the workbook", () => {
     expect(find("Schweppes Soda Water").price).toBeCloseTo(2.26, 4);
     expect(find("Aspalls Cider")).toMatchObject({ price: 1.89, bottleMl: 330, unit: "12x330ml", qty: 1.4 });
   });
-  it("treats a blank count as out of stock, and a blank size as unknown", () => {
+  it("treats a blank count as out of stock", () => {
     expect(find("Sailor Jerry").qty).toBe(0);
-    expect(find("St. Germain Elderflower").bottleMl).toBeNull();
+  });
+  it("uses the owner's sizes where the sheet has none", () => {
+    expect(find("St. Germain Elderflower").bottleMl).toBe(700);
+    expect(find("Three Cents Fig Leaf Soda").bottleMl).toBe(200);
+    expect(seed.items.every((i) => i.bottleMl)).toBe(true);
   });
   it("adds up to the stock value printed on the sheet", () => {
     const total = seed.items.reduce((t, i) => t + (stockValue({ qty: i.qty ?? 0, unit: i.unit ?? undefined }, i.price) ?? 0), 0);

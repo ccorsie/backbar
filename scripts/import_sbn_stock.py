@@ -50,6 +50,8 @@ MATCH = {
 REPEATS = [(44, 119, 149), (73, 144), (77, 148), (82, 127, 157), (110, 153), (116, 159), (120, 147), (121, 140), (122, 143), (124, 142), (128, 160)]
 # Sizes where the item name and the unit column disagree; the name is used.
 SIZE_FROM_NAME = {131: 1750, 139: 750}
+# Rows with no unit, sized by the owner: the usual 70cl bottle, and a 200ml soda.
+OWNER_SIZES = {145: 700, 146: 700, 150: 700, 151: 700, 152: 700, 154: 700, 155: 700, 156: 700, 158: 200}
 CATEGORIES = {
     "SPARKLING": "Wine / Sparkling", "WHITE WINE": "Wine / White", "RED WINE": "Wine / Red", "ROSE": "Wine / Rosé",
     "ORANGE": "Wine / Orange", "Matching Wine - CIRCUS": "Wine / Circus matching", "GIN": "Spirits / Gin",
@@ -141,7 +143,7 @@ def main():
         category_key = (c.get("D") or "").strip()
         count, ml = pack(next((sheet[g].get("H") for g in group if sheet[g].get("H")), None))
         pack_price = number(c.get("J"))
-        ml = SIZE_FROM_NAME.get(main_row, ml)
+        ml = SIZE_FROM_NAME.get(main_row) or OWNER_SIZES.get(main_row) or ml
         product = clean_name(c["G"])
         qty = round(sum(number(sheet[g]["I"]) for g in counted), 3) if counted else 0.0
         item = {
