@@ -10,6 +10,7 @@ import { isTestProjectUrl, testAccounts, testPassword, venueNames, type TestAcco
 const url = process.env["RBAC_TEST_URL"];
 const key = process.env["RBAC_TEST_PUBLISHABLE_KEY"];
 const seed = process.env["RBAC_TEST_PASSWORD_SEED"];
+const secret = process.env["RBAC_TEST_SECRET_KEY"];
 if (url && !isTestProjectUrl(url)) throw new Error("Refusing to run role tests against anything but the back-bar-test project.");
 
 const run = crypto.randomUUID().slice(0, 8);
@@ -267,15 +268,16 @@ describe.skipIf(!url || !key || !seed)("role-based access on the test project", 
     });
   });
 
-  describe("replacing a role (staff-rules replaceRole, through the admin account)", () => {
-    it("leaves the user with exactly one role row, and the new role is what my_role reports", async () => {
+  describe("replacing a role (staff-rules replaceRole, through a service-role client: user_roles has no write policy)", () => {
+    it.skipIf(!secret)("leaves the user with exactly one role row, and the new role is what my_role reports", async () => {
+      const service = createClient(url!, secret!, { auth: { persistSession: false, autoRefreshToken: false } });
       const id = ids.get("viewer1")!;
       try {
-        await replaceRole(db("admin"), id, "bartender");
+        await replaceRole(service, id, "bartender");
         expect(await roleOf("viewer1")).toEqual(["bartender"]);
         expect((await db("viewer1").rpc("my_role")).data).toBe("bartender");
       } finally {
-        await replaceRole(db("admin"), id, "viewer");
+        await replaceRole(service, id, "viewer");
       }
       expect(await roleOf("viewer1")).toEqual(["viewer"]);
     });

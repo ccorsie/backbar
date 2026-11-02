@@ -47,6 +47,10 @@ describe("checkStaffChange", () => {
     refused(manager, { targetId: "mgr", targetRole: "bartender", targetVenueId: V1 });
     refused(manager, { targetId: "mgr", targetRole: "bartender", targetVenueId: V1, newRole: "viewer" });
   });
+  it("refuses the actor's own id in any letter case", () => {
+    refused({ ...manager, userId: "abcdef01-0000-0000-0000-000000000000" }, { targetId: "ABCDEF01-0000-0000-0000-000000000000", targetRole: "bartender", targetVenueId: V1 });
+    refused({ ...admin, userId: "abcdef01-0000-0000-0000-000000000000" }, { targetId: "ABCDEF01-0000-0000-0000-000000000000" });
+  });
   it("refuses a Venue Manager moving anyone to a venue that is not their own", () => {
     refused(manager, { newVenueId: V2 });
     refused(manager, { newVenueId: null });
@@ -83,41 +87,65 @@ describe("checkStaffChange", () => {
   });
 });
 
-// A fake supabase client recording writes to user_roles.
-function fakeDb(existing: number, failUpdate = false) {
+// A fake supabase client with an in-memory user_roles table that enforces unique (user_id, role) like the real one.
+function fakeDb(initial: Role[], failDelete = false) {
+  const rows: { user_id: string; role: Role }[] = initial.map((role) => ({ user_id: "u1", role }));
   const calls: string[] = [];
   const db = {
     from: (t: string) => {
       calls.push(`from:${t}`);
       return {
-        update: (v: unknown) => ({ eq: (c: string, id: string) => ({ select: async () => (calls.push(`update:${JSON.stringify(v)}:${c}=${id}`), failUpdate ? { data: null, error: { message: "boom" } } : { data: Array.from({ length: existing }, () => ({ user_id: id })), error: null }) }) }),
-        insert: async (v: unknown) => (calls.push(`insert:${JSON.stringify(v)}`), { error: null }),
-        delete: () => (calls.push("delete"), {}),
-        upsert: () => (calls.push("upsert"), {}),
+        delete: () => ({ eq: (_c: string, id: string) => ({ neq: async (_r: string, role: Role) => {
+          calls.push(`delete:${id}:not-${role}`);
+          if (failDelete) return { error: { message: "boom" } };
+          for (let i = rows.length - 1; i >= 0; i--) if (rows[i]!.user_id === id && rows[i]!.role !== role) rows.splice(i, 1);
+          return { error: null };
+        } }) }),
+        upsert: async (v: { user_id: string; role: Role }, o: { onConflict: string; ignoreDuplicates: boolean }) => {
+          calls.push(`upsert:${JSON.stringify(v)}:${o.onConflict}:${o.ignoreDuplicates}`);
+          if (!rows.some((r) => r.user_id === v.user_id && r.role === v.role)) rows.push(v);
+          return { error: null };
+        },
+        update: () => { throw new Error("update would break unique (user_id, role) on duplicates"); },
+        insert: () => { throw new Error("plain insert is not allowed"); },
       };
     },
   };
-  return { db, calls };
+  return { db, calls, rows };
 }
 
 describe("replaceRole", () => {
-  it("updates the user's single role row and never inserts a second one", async () => {
-    const { db, calls } = fakeDb(1);
+  it("leaves the user with exactly one row holding the new role", async () => {
+    const { db, rows } = fakeDb(["viewer"]);
     await replaceRole(db, "u1", "bartender");
-    expect(calls).toEqual(["from:user_roles", 'update:{"role":"bartender"}:user_id=u1']);
+    expect(rows).toEqual([{ user_id: "u1", role: "bartender" }]);
   });
-  it("inserts only when the user has no role row at all", async () => {
-    const { db, calls } = fakeDb(0);
+  it("repairs duplicate rows: two rows become one, the wanted one", async () => {
+    const { db, rows } = fakeDb(["venue_manager", "viewer"]);
     await replaceRole(db, "u1", "viewer");
-    expect(calls.filter((c) => c.startsWith("insert"))).toEqual(['insert:{"user_id":"u1","role":"viewer"}']);
+    expect(rows).toEqual([{ user_id: "u1", role: "viewer" }]);
+    const two = fakeDb(["venue_manager", "bartender"]);
+    await replaceRole(two.db, "u1", "supervisor");
+    expect(two.rows).toEqual([{ user_id: "u1", role: "supervisor" }]);
   });
-  it("throws on a database error and writes nothing else", async () => {
-    const { db, calls } = fakeDb(1, true);
-    await expect(replaceRole(db, "u1", "viewer")).rejects.toThrow(/boom/);
-    expect(calls.some((c) => c.startsWith("insert"))).toBe(false);
+  it("is idempotent when the row already matches", async () => {
+    const { db, rows } = fakeDb(["bartender"]);
+    await replaceRole(db, "u1", "bartender");
+    expect(rows).toEqual([{ user_id: "u1", role: "bartender" }]);
+  });
+  it("creates the row when the user has none", async () => {
+    const { db, rows } = fakeDb([]);
+    await replaceRole(db, "u1", "viewer");
+    expect(rows).toEqual([{ user_id: "u1", role: "viewer" }]);
+  });
+  it("throws on a database error and does not add the new role", async () => {
+    const { db, calls, rows } = fakeDb(["viewer"], true);
+    await expect(replaceRole(db, "u1", "bartender")).rejects.toThrow(/boom/);
+    expect(calls.some((c) => c.startsWith("upsert"))).toBe(false);
+    expect(rows).toEqual([{ user_id: "u1", role: "viewer" }]);
   });
   it("refuses to write the admin role or an unknown one", async () => {
-    const { db, calls } = fakeDb(1);
+    const { db, calls } = fakeDb(["viewer"]);
     await expect(replaceRole(db, "u1", "admin")).rejects.toThrow();
     await expect(replaceRole(db, "u1", "root" as Role)).rejects.toThrow();
     expect(calls).toEqual([]);

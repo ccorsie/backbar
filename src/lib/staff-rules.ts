@@ -13,11 +13,11 @@ export function checkStaffChange(actor: Actor, change: StaffChange): void {
   const { targetId, targetRole, targetVenueId, newRole, newVenueId } = change;
   if (!(ROLES as readonly string[]).includes(actor.role)) return no("You can't manage accounts.");
   if (actor.role !== "admin" && actor.role !== "venue_manager") return no("You can't manage accounts.");
-  if (targetId !== undefined && targetId === actor.userId) return no("You can't change or remove your own account.");
+  if (targetId !== undefined && targetId.toLowerCase() === actor.userId.toLowerCase()) return no("You can't change or remove your own account.");
   if (newRole !== undefined && !assignableRoles(actor.role).includes(newRole)) return no(`You can't give the ${newRole} role.`);
 
   if (actor.role === "admin") {
-    // assignableRoles and canManageRole have no admin entry, so another Super Admin can never be changed or removed here.
+    // This explicit guard is what stops a Super Admin changing or removing another Super Admin (canManageRole would also say no, but is not consulted here).
     if (targetId !== undefined && targetRole === "admin") return no("A Super Admin account can't be changed or removed here.");
     return;
   }
@@ -35,14 +35,14 @@ export function checkStaffChange(actor: Actor, change: StaffChange): void {
 type RolesDb = { from: (t: "user_roles") => any };
 
 /**
- * Give a user exactly one role. user_roles is unique on (user_id, role) and my_role() picks by enum order, so a second row would
- * silently keep the old, possibly higher, role. Updates the existing row; inserts only if the user has none.
+ * Give a user exactly one role. user_roles is unique on (user_id, role) and my_role() picks by enum order, so a leftover row would
+ * silently keep an old, possibly higher, role. Deletes every other role row for the user first (so a failure leaves them without a
+ * role, which reads as viewer, never with extra power), then ensures the wanted row exists. Repairs duplicates; safe to repeat.
  */
 export async function replaceRole(db: RolesDb | { from: (t: string) => any }, userId: string, role: Role): Promise<void> {
   if (role === "admin" || !(ROLES as readonly string[]).includes(role)) throw new Error("That role can't be assigned.");
-  const { data, error } = await db.from("user_roles").update({ role }).eq("user_id", userId).select("user_id");
-  if (error) throw new Error(`Could not set the role: ${error.message}`);
-  if ((data as unknown[] | null)?.length) return;
-  const ins = await db.from("user_roles").insert({ user_id: userId, role });
-  if (ins.error) throw new Error(`Could not set the role: ${ins.error.message}`);
+  const del = await db.from("user_roles").delete().eq("user_id", userId).neq("role", role);
+  if (del.error) throw new Error(`Could not set the role: ${del.error.message}`);
+  const up = await db.from("user_roles").upsert({ user_id: userId, role }, { onConflict: "user_id,role", ignoreDuplicates: true });
+  if (up.error) throw new Error(`Could not set the role: ${up.error.message}`);
 }
