@@ -6,6 +6,7 @@ import { PageTitle } from "@/components/AppNav";
 import { meta } from "@/lib/meta";
 import { supabase } from "@/integrations/supabase/client";
 import { STATUSES, statusLabel, type RequestItem, type Status } from "@/lib/venue";
+import { announceBarChange } from "@/lib/live";
 
 export const Route = createFileRoute("/_authenticated/requests")({
   head: () => meta("Venue requests", "Supply requests sent in by each venue, with their status."),
@@ -36,7 +37,7 @@ function Requests() {
       const { error } = await supabase.from("venue_requests").update({ status: v.status, updated_at: new Date().toISOString() }).eq("id", v.id);
       if (error) throw new Error(error.message);
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["venue_requests"] }); toast.success("Status updated"); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["venue_requests"] }); void announceBarChange(); toast.success("Status updated"); },
     onError: (e: Error) => toast.error(e.message),
   });
 

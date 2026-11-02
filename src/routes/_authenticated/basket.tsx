@@ -7,6 +7,7 @@ import { meta } from "@/lib/meta";
 import { useStore, useVenue } from "@/lib/store";
 import { submitRequest } from "@/lib/venues.functions";
 import type { BasketLine } from "@/lib/venue";
+import { announceBarChange } from "@/lib/live";
 
 export const Route = createFileRoute("/_authenticated/basket")({
   head: () => meta("Basket", "Build a supply request for your venue and send it to the admin."),
@@ -50,6 +51,7 @@ function Basket() {
       key.current = newKey();
       setLines([]); setNotes("");
       setDone(new Date().toLocaleString());
+      void announceBarChange();
       toast.success("Request sent to the admin");
     } catch (e) { toast.error("Request not sent — your basket is kept", { description: (e as Error).message }); }
     finally { setSending(false); }

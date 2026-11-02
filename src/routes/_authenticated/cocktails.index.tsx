@@ -3,7 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { PageTitle } from "@/components/AppNav";
 import { meta } from "@/lib/meta";
-import { abvOf, costKnown, costOf, missingFor, money, pct, setState, useAccess, useStore } from "@/lib/store";
+import { abvOf, costKnown, costOf, missingFor, money, pct, setState, useAccess, useStore, useVenue } from "@/lib/store";
 
 export const Route = createFileRoute("/_authenticated/cocktails/")({
   head: () => meta("Cocktails", "Your cocktail recipe library: search, filter by what's on your shelf, rate and organise."),
@@ -13,6 +13,7 @@ export const Route = createFileRoute("/_authenticated/cocktails/")({
 function Index() {
   const s = useStore();
   const access = useAccess();
+  const venue = useVenue();
   const [section, setSection] = useState("");
   const [newMenu, setNewMenu] = useState("");
   const [q, setQ] = useState("");
@@ -52,6 +53,9 @@ function Index() {
 
   return (
     <main className="mx-auto max-w-6xl px-5 py-10">
+      {access === "viewer" && !venue && (
+        <p className="panel mb-6 text-primary">Your account isn't linked to a venue yet, so there are no menus to show. Ask the Back Bar admin to add you to your venue.</p>
+      )}
       <PageTitle title="Cocktails" sub={`${s.cocktails.length} recipes · ${makeable} you can make right now`}>
         {access === "admin" && <Link to="/edit/$id" params={{ id: "new" }} search={section ? { section } : {}} className="btn">+ New cocktail</Link>}
       </PageTitle>

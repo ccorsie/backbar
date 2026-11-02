@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { unitMl, type Cocktail, type Ingredient } from "./cocktails";
 import { initialState } from "./initial-state";
+import { announceBarChange } from "./live";
 
 export type Collection = { id: string; name: string; cocktailIds: string[] };
 export type MenuItem = { cocktailId: string; price: number };
@@ -30,6 +31,9 @@ let ready = false;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingSave = false;
+/** True while an admin edit is waiting to be saved; live reloads wait for it. */
+export const hasPendingSave = () => pendingSave;
 
 /** Fill in fields added in later versions so older saved data keeps working. */
 export function normalize(raw: Partial<State>): State {
@@ -49,7 +53,8 @@ export async function loadBar(admin: boolean) {
     try {
       const r = await getVenueBar();
       venue = r.venue;
-      state = r.state ? normalize(r.state) : normalize({ cocktails: [], ingredients: [], shelf: [], sections: [], collections: [] });
+      // No venue yet: show nothing (not an empty default "Classics" menu).
+      state = r.state ? normalize(r.state) : { ...normalize({ cocktails: [], ingredients: [], shelf: [], collections: [] }), sections: [] };
     } catch (e) { toast.error("Couldn't open your venue", { description: (e as Error).message }); }
     ready = true; emit(); return;
   }
@@ -74,9 +79,12 @@ export function setState(fn: (s: State) => Partial<State>) {
   state = { ...state, ...fn(state) };
   emit();
   clearTimeout(saveTimer);
+  pendingSave = true;
   saveTimer = setTimeout(async () => {
     const { error } = await supabase.from("bar_state").update({ data: state as never, updated_at: new Date().toISOString() }).eq("id", 1);
+    pendingSave = false;
     if (error) toast.error("Couldn't save changes", { description: error.message });
+    else void announceBarChange();
   }, 600);
 }
 

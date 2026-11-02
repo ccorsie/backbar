@@ -9,6 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useStore } from "@/lib/store";
 import { listUsers } from "@/lib/users.functions";
 import { VenueQr } from "@/components/VenueQr";
+import { announceBarChange } from "@/lib/live";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
 export const Route = createFileRoute("/_authenticated/venues")({
@@ -50,7 +51,7 @@ function Venues() {
   const refresh = () => { qc.invalidateQueries({ queryKey: ["venues"] }); qc.invalidateQueries({ queryKey: ["venue_members"] }); };
   const run = useMutation({
     mutationFn: async (fn: () => PromiseLike<{ error: { message: string } | null }>) => { const { error } = await fn(); if (error) throw new Error(error.message); },
-    onSuccess: refresh, onError: (e: Error) => toast.error(e.message),
+    onSuccess: () => { refresh(); void announceBarChange(); }, onError: (e: Error) => toast.error(e.message),
   });
 
   if (!isAdmin) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Only the bar admin can manage venues.</p></main>;
