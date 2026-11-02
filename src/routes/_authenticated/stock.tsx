@@ -5,6 +5,7 @@ import { PageTitle } from "@/components/AppNav";
 import { meta } from "@/lib/meta";
 import { supabase } from "@/integrations/supabase/client";
 import { money, setState, useStore, useVenue } from "@/lib/store";
+import { can } from "@/lib/permissions";
 import { STOCK_STATUSES, stockStatusLabel, stockValue, venueStock, type StockRow, type StockStatus } from "@/lib/stock";
 
 export const Route = createFileRoute("/_authenticated/stock")({
@@ -15,7 +16,7 @@ export const Route = createFileRoute("/_authenticated/stock")({
 const tone: Record<StockStatus, string> = { in: "text-muted-foreground", low: "text-primary", out: "text-destructive", uncounted: "text-muted-foreground" };
 
 function Stock() {
-  const { isAdmin } = Route.useRouteContext();
+  const { isAdmin, role } = Route.useRouteContext();
   const s = useStore();
   const myVenue = useVenue();
   const [picked, setPicked] = useState("");
@@ -36,8 +37,10 @@ function Stock() {
   const count = (st: StockStatus) => rows.filter((r) => r.status === st).length;
   const shown = rows.filter((r) => (!status || r.status === status) && [r.name, r.product ?? ""].some((x) => x.toLowerCase().includes(q.toLowerCase())));
   const groups = shown.reduce<Record<string, StockRow[]>>((g, r) => ((g[r.category] ??= []).push(r), g), {});
-  const priceOf = (name: string) => s.ingredients.find((i) => i.name === name)?.price;
-  const total = rows.reduce((t, r) => t + (stockValue(r, priceOf(r.name)) ?? 0), 0);
+  const showCosts = can(role, "seeCosts");
+  // Super Admin prices come from the full ingredient list; a Venue Manager's come on each row from the server.
+  const priceOf = (r: StockRow) => isAdmin ? s.ingredients.find((i) => i.name === r.name)?.price : r.price;
+  const total = rows.reduce((t, r) => t + (stockValue(r, priceOf(r)) ?? 0), 0);
   const setMin = (name: string, v: string) => setState((st) => ({
     stock: st.stock.map((c) => c.venueId !== venueId ? c : { ...c, items: { ...c.items, [name]: { ...c.items[name]!, min: v.trim() === "" || !Number.isFinite(+v) ? undefined : +v } } }),
   }));
@@ -46,7 +49,7 @@ function Stock() {
 
   return (
     <main className="mx-auto max-w-6xl px-5 py-10">
-      <PageTitle title="Stock" sub={!stock ? "No stock list yet" : stock.asOf ? `Counted ${stock.asOf}${isAdmin ? ` · worth ${money(total, s)}` : ""}` : "Item list only, not counted yet"}>
+      <PageTitle title="Stock" sub={!stock ? "No stock list yet" : stock.asOf ? `Counted ${stock.asOf}${showCosts ? ` · worth ${money(total, s)}` : ""}` : "Item list only, not counted yet"}>
         {isAdmin && (
           <select className="field" aria-label="Venue" value={venueId} onChange={(e) => { setPicked(e.target.value); setStatus(""); }}>
             {venues.data?.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
@@ -73,7 +76,7 @@ function Stock() {
               <table className="w-full text-sm">
                 <thead><tr className="text-left text-xs text-muted-foreground">
                   <th className="py-1 font-normal">Item</th><th className="font-normal">Quantity</th><th className="font-normal">Status</th>
-                  {isAdmin && <><th className="font-normal">Minimum</th><th className="text-right font-normal">Value</th></>}
+                  {isAdmin && <th className="font-normal">Minimum</th>}{showCosts && <th className="text-right font-normal">Value</th>}
                 </tr></thead>
                 <tbody>
                   {items.map((r) => (
@@ -81,10 +84,8 @@ function Stock() {
                       <td className="py-2 pr-3">{r.name}{r.product && <span className="block text-xs text-muted-foreground">{r.product}</span>}</td>
                       <td className="pr-3">{r.qty ?? "—"}{r.unit && <span className="text-xs text-muted-foreground"> × {r.unit}</span>}</td>
                       <td className={`pr-3 ${tone[r.status]}`}>{stockStatusLabel[r.status]}</td>
-                      {isAdmin && <>
-                        <td className="pr-3"><input type="number" min={0} step="any" className="field w-20 py-1" aria-label={`Minimum for ${r.name}`} defaultValue={r.min ?? ""} onBlur={(e) => e.target.value !== String(r.min ?? "") && setMin(r.name, e.target.value)} /></td>
-                        <td className="text-right">{money(stockValue(r, priceOf(r.name)), s)}</td>
-                      </>}
+                      {isAdmin && <td className="pr-3"><input type="number" min={0} step="any" className="field w-20 py-1" aria-label={`Minimum for ${r.name}`} defaultValue={r.min ?? ""} onBlur={(e) => e.target.value !== String(r.min ?? "") && setMin(r.name, e.target.value)} /></td>}
+                      {showCosts && <td className="text-right">{money(stockValue(r, priceOf(r)), s)}</td>}
                     </tr>
                   ))}
                 </tbody>

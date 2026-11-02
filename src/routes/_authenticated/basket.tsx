@@ -8,6 +8,7 @@ import { useStore, useVenue } from "@/lib/store";
 import { submitRequest } from "@/lib/venues.functions";
 import type { BasketLine } from "@/lib/venue";
 import { announceBarChange } from "@/lib/live";
+import { can } from "@/lib/permissions";
 import { wineLabel } from "@/lib/wines";
 
 export const Route = createFileRoute("/_authenticated/basket")({
@@ -18,7 +19,7 @@ export const Route = createFileRoute("/_authenticated/basket")({
 const newKey = () => crypto.randomUUID();
 
 function Basket() {
-  const { user, isAdmin } = Route.useRouteContext();
+  const { user, isAdmin, role } = Route.useRouteContext();
   const s = useStore();
   const venue = useVenue();
   const send = useServerFn(submitRequest);
@@ -38,6 +39,7 @@ function Basket() {
 
   if (isAdmin) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Baskets are for venue accounts. See <Link to="/requests" className="text-primary underline">Venue requests</Link>.</p></main>;
   if (!venue) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Your account isn't linked to a venue yet. Ask the admin to add you.</p></main>;
+  if (!can(role, "submitRequests")) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Your role can view menus but can't submit requests.</p></main>;
 
   const add = (kind: BasketLine["kind"], id: string) => { setDone(null); setLines((ls) => ls.some((l) => l.kind === kind && l.id === id) ? ls.map((l) => l.kind === kind && l.id === id ? { ...l, qty: l.qty + 1 } : l) : [...ls, { kind, id, qty: 1 }]); };
   const setQty = (l: BasketLine, qty: number) => setLines((ls) => ls.map((x) => x === l ? { ...x, qty: Math.max(1, Math.min(999, qty || 1)) } : x));
