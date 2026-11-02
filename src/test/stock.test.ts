@@ -73,6 +73,11 @@ describe("stock status", () => {
     expect(stockStatus(2, 5)).toBe("low");
     expect(stockStatus(5, 5)).toBe("in");
   });
+  it("keeps an uncounted item apart from out of stock", () => {
+    expect(stockStatus(null)).toBe("uncounted");
+    expect(stockStatus(null, 5)).toBe("uncounted");
+    expect(stockValue({ qty: null, unit: "24x330ml" }, 2)).toBeNull();
+  });
   it("never flags low without a minimum", () => {
     expect(stockStatus(0.1)).toBe("in");
   });
@@ -109,6 +114,13 @@ describe("venue stock access", () => {
   });
   it("works out status from the venue's own minimum", () => {
     expect(venueStock(bar, "aberdeen")?.rows.map((r) => [r.name, r.status]).sort()).toEqual([["Aperol", "low"], ["House Red", "out"]]);
+  });
+  it("a venue with an item list but no count shows every item as not counted", () => {
+    const listed = normalize({ ...bar, stock: [...bar.stock, { venueId: "cardiff", asOf: null, items: { Aperol: { qty: null, unit: "1x70cl" }, "House Red": { qty: null, unit: "1x75cl" } } }] });
+    const v = venueView(listed, [], { id: "cardiff", name: "Six by Nico Cardiff" });
+    expect(v.venueStock?.asOf).toBeNull();
+    expect(v.venueStock?.rows.every((r) => r.status === "uncounted")).toBe(true);
+    expect(v.wines.map((w) => w.name)).toEqual(["House Red"]);
   });
   it("a new venue with no list has none", () => {
     expect(venueView(bar, [], { id: "new", name: "Beat 6" }).venueStock).toBeNull();

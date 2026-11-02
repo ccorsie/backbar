@@ -12,7 +12,7 @@ export const Route = createFileRoute("/_authenticated/stock")({
   component: Stock,
 });
 
-const tone: Record<StockStatus, string> = { in: "text-muted-foreground", low: "text-primary", out: "text-destructive" };
+const tone: Record<StockStatus, string> = { in: "text-muted-foreground", low: "text-primary", out: "text-destructive", uncounted: "text-muted-foreground" };
 
 function Stock() {
   const { isAdmin } = Route.useRouteContext();
@@ -46,7 +46,7 @@ function Stock() {
 
   return (
     <main className="mx-auto max-w-6xl px-5 py-10">
-      <PageTitle title="Stock" sub={stock ? `Counted ${stock.asOf}${isAdmin ? ` · worth ${money(total, s)}` : ""}` : "No stock list yet"}>
+      <PageTitle title="Stock" sub={!stock ? "No stock list yet" : stock.asOf ? `Counted ${stock.asOf}${isAdmin ? ` · worth ${money(total, s)}` : ""}` : "Item list only, not counted yet"}>
         {isAdmin && (
           <select className="field" aria-label="Venue" value={venueId} onChange={(e) => { setPicked(e.target.value); setStatus(""); }}>
             {venues.data?.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
@@ -56,7 +56,7 @@ function Stock() {
 
       {!stock && <p className="panel text-muted-foreground">{isAdmin ? "This venue doesn't have a stock list yet." : "Your venue doesn't have a stock list yet."}</p>}
       {stock && <>
-        <div className="mb-6 grid grid-cols-3 gap-3">
+        <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
           {STOCK_STATUSES.map((st) => (
             <button key={st} className={`panel p-4 text-left ${status === st ? "border-primary" : ""}`} onClick={() => setStatus(status === st ? "" : st)}>
               <p className="label">{stockStatusLabel[st]}</p>
@@ -79,7 +79,7 @@ function Stock() {
                   {items.map((r) => (
                     <tr key={venueId + r.name} className="border-t border-border">
                       <td className="py-2 pr-3">{r.name}{r.product && <span className="block text-xs text-muted-foreground">{r.product}</span>}</td>
-                      <td className="pr-3">{r.qty}{r.unit && <span className="text-xs text-muted-foreground"> × {r.unit}</span>}</td>
+                      <td className="pr-3">{r.qty ?? "—"}{r.unit && <span className="text-xs text-muted-foreground"> × {r.unit}</span>}</td>
                       <td className={`pr-3 ${tone[r.status]}`}>{stockStatusLabel[r.status]}</td>
                       {isAdmin && <>
                         <td className="pr-3"><input type="number" min={0} step="any" className="field w-20 py-1" aria-label={`Minimum for ${r.name}`} defaultValue={r.min ?? ""} onBlur={(e) => e.target.value !== String(r.min ?? "") && setMin(r.name, e.target.value)} /></td>

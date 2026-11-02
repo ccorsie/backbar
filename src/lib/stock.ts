@@ -1,19 +1,20 @@
 import type { State } from "./store";
 
-/** One line of a venue's stock list. min is the running-low level, set per item by the admin. */
-export type StockEntry = { qty: number; unit?: string | undefined; min?: number | undefined };
-/** A venue's stock list, keyed by ingredient name. */
-export type StockCount = { venueId: string; asOf: string; items: Record<string, StockEntry> };
-export type StockStatus = "in" | "low" | "out";
-export const STOCK_STATUSES: StockStatus[] = ["in", "low", "out"];
-export const stockStatusLabel: Record<StockStatus, string> = { in: "In stock", low: "Running low", out: "Out of stock" };
+/** One line of a venue's stock list. qty null = on the list but not counted yet. min is the running-low level, set per item by the admin. */
+export type StockEntry = { qty: number | null; unit?: string | undefined; min?: number | undefined };
+/** A venue's stock list, keyed by ingredient name. asOf is null until the venue has been counted. */
+export type StockCount = { venueId: string; asOf: string | null; items: Record<string, StockEntry> };
+export type StockStatus = "in" | "low" | "out" | "uncounted";
+export const STOCK_STATUSES: StockStatus[] = ["in", "low", "out", "uncounted"];
+export const stockStatusLabel: Record<StockStatus, string> = { in: "In stock", low: "Running low", out: "Out of stock", uncounted: "Not counted" };
 
 /** What a venue may see of its own list: no prices, suppliers or item codes. */
-export type StockRow = { name: string; product?: string | undefined; category: string; qty: number; unit?: string | undefined; min?: number | undefined; status: StockStatus };
-export type VenueStock = { asOf: string; rows: StockRow[] };
+export type StockRow = { name: string; product?: string | undefined; category: string; qty: number | null; unit?: string | undefined; min?: number | undefined; status: StockStatus };
+export type VenueStock = { asOf: string | null; rows: StockRow[] };
 
 /** Without a minimum, an item can only be in or out of stock: nothing is flagged on a guess. */
-export function stockStatus(qty: number, min?: number): StockStatus {
+export function stockStatus(qty: number | null, min?: number): StockStatus {
+  if (qty == null) return "uncounted";
   if (qty <= 0) return "out";
   return min != null && qty < min ? "low" : "in";
 }
@@ -32,4 +33,4 @@ export function venueStock(s: State, venueId: string): VenueStock | null {
 export const packCount = (unit?: string) => Number(unit?.match(/^(\d+)x/)?.[1] ?? 1);
 
 /** Stock value of a line, or null when the price isn't known. */
-export const stockValue = (e: Pick<StockEntry, "qty" | "unit">, price: number | null | undefined) => (price == null ? null : e.qty * packCount(e.unit) * price);
+export const stockValue = (e: Pick<StockEntry, "qty" | "unit">, price: number | null | undefined) => (price == null || e.qty == null ? null : e.qty * packCount(e.unit) * price);

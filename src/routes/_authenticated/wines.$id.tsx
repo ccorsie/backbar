@@ -67,7 +67,7 @@ function Detail() {
             ))}
             {w.pairings.length === 0 && <li className="py-2.5 text-muted-foreground">Not on a course yet.</li>}
           </ul>
-          {stocked && <p className="mt-3 text-sm text-muted-foreground">{stockStatusLabel[stocked.status]}: {stocked.qty}{stocked.unit ? ` × ${stocked.unit}` : ""}</p>}
+          {stocked && <p className="mt-3 text-sm text-muted-foreground">{stockStatusLabel[stocked.status]}{stocked.qty != null ? `: ${stocked.qty}${stocked.unit ? ` × ${stocked.unit}` : ""}` : ""}</p>}
         </section>
 
         <section className="space-y-6">
