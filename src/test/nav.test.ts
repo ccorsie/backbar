@@ -23,6 +23,6 @@ describe("navSections", () => {
     expect(shape("viewer")).toEqual([["Home", ["Home"]], ["Bar", staffBar], ["Stock & orders", ["Stock", "Requests"]]]);
   });
   it("links go to the expected paths", () => {
-    expect(navSections("admin")[3]!.links.map((l) => l.to)).toEqual(["/stock", "/shopping", "/requests"]);
+    expect(navSections("admin")[2]!.links.map((l) => l.to)).toEqual(["/stock", "/shopping", "/requests"]);
   });
 });
