@@ -21,7 +21,7 @@ function Ingredients() {
   const [newName, setNewName] = useState("");
   const recs = recommendations(s).slice(0, 5);
 
-  const list = s.ingredients.filter((i) => i.name.toLowerCase().includes(q.toLowerCase()) && (!onlyShelf || s.shelf.includes(i.name)));
+  const list = s.ingredients.filter((i) => [i.name, i.product ?? ""].some((x) => x.toLowerCase().includes(q.toLowerCase())) && (!onlyShelf || s.shelf.includes(i.name)));
   const groups = list.reduce<Record<string, Ingredient[]>>((g, i) => ((g[i.category.split(" / ")[0]!] ??= []).push(i), g), {});
   const shelfValue = s.ingredients.filter((i) => s.shelf.includes(i.name)).reduce((t, i) => t + (i.price ?? 0), 0);
   const upd = (name: string, p: Partial<Ingredient>) => setState((st) => ({ ingredients: st.ingredients.map((x) => (x.name === name ? { ...x, ...p } : x)) }));
@@ -68,6 +68,7 @@ function Ingredients() {
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <p className="font-medium">{i.name}</p>
+                        {i.product && <p className="text-xs text-primary">{i.product}</p>}
                         <p className="text-xs text-muted-foreground">{i.category} · {i.abv ?? "—"}% · {money(i.price, s)}/{i.bottleMl ?? "—"}ml · in {uses} recipes</p>
                       </div>
                       <button className={`chip ${on ? "chip-on" : ""}`} onClick={() => setState((st) => ({ shelf: toggleIn(st.shelf, i.name) }))}>{on ? "✓ Have" : "Add"}</button>

@@ -67,7 +67,7 @@ function Editor() {
         <label className="block"><span className="label">Name</span><input className="field mt-1 w-full" value={w.name} onChange={(e) => setW({ ...w, name: e.target.value })} /></label>
         <label className="block"><span className="label">Producer</span><input className="field mt-1 w-full" value={w.producer} onChange={(e) => setW({ ...w, producer: e.target.value })} /></label>
         <label className="block"><span className="label">Menu</span>
-          <select className="field mt-1 w-full" value={w.section} onChange={(e) => setW({ ...w, section: e.target.value })}>{s.sections.map((m) => <option key={m}>{m}</option>)}</select>
+          <select className="field mt-1 w-full" value={w.section} onChange={(e) => setW({ ...w, section: e.target.value })}>{[...new Set([...s.sections, w.section ?? ""])].filter(Boolean).map((m) => <option key={m}>{m}</option>)}</select>
         </label>
         <div>
           <span className="label">Photo</span>

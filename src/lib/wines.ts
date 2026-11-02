@@ -23,9 +23,13 @@ export type Wine = {
   allergens?: string[] | undefined;
   /** Where these details came from. */
   source?: string | undefined;
+  /** The ingredient that holds this wine's stock count. */
+  stockItem?: string | undefined;
 };
 
 export const ALL_LOCATIONS = "All locations";
+/** Wines known only from a stock list. They aren't a menu: a venue sees them when they're on its own list. */
+export const STOCK_WINES = "Stock wines";
 
 export const wineOrigin = (w: Pick<Wine, "region" | "country">) => [w.region, w.country].filter(Boolean).join(", ");
 

@@ -41,6 +41,10 @@ export type Ingredient = {
   price: number | null; // per bottle
   bottleMl: number | null;
   substitutes?: string[];
+  /** The stocked brand behind this ingredient, when it differs from the name. */
+  product?: string | undefined;
+  supplier?: string | undefined;
+  itemCode?: string | undefined;
 };
 
 const i = (name: string, amount: number, unit: Unit = "ml", optional = false): RecipeIngredient => ({ name, amount, unit, optional });

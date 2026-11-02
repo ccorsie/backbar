@@ -1,5 +1,6 @@
 import type { State } from "./store";
-import { wineLabel, wineOrigin } from "./wines";
+import { venueStock } from "./stock";
+import { poursAt, STOCK_WINES, wineLabel, wineOrigin } from "./wines";
 
 export type BasketLine = { kind: "cocktail" | "ingredient" | "wine"; id: string; qty: number };
 export type RequestItem = { kind: "cocktail" | "ingredient" | "wine"; id: string; name: string; qty: number; detail: string };
@@ -7,18 +8,26 @@ export const STATUSES = ["submitted", "in_progress", "fulfilled", "cancelled"] a
 export type Status = (typeof STATUSES)[number];
 export const statusLabel: Record<Status, string> = { submitted: "Submitted", in_progress: "In progress", fulfilled: "Fulfilled", cancelled: "Cancelled" };
 
-/** The slice of the bar a venue may see: only cocktails and wines on its menus and the ingredients they use. */
-export function venueView(s: State, menus: string[]): State {
+/** The site a venue's name refers to, as used on the course wine list: "Six by Nico Leeds" -> "Leeds". */
+export const venueLocation = (name: string) => name.replace(/^Six by Nico\s+/i, "");
+
+/** The slice of the bar a venue may see: only cocktails on its menus, the ingredients they use,
+ *  the wines poured at its site or held on its own stock list, and that stock list. Never any costs. */
+export function venueView(s: State, menus: string[], venue?: { id: string; name: string }): State {
   const cocktails = s.cocktails.filter((c) => menus.includes(c.section || "Classics"));
   const used = new Set(cocktails.flatMap((c) => c.ingredients.map((r) => r.name)));
+  const own = venue && s.stock.find((c) => c.venueId === venue.id);
   return {
     ...s,
     cocktails,
-    wines: s.wines.filter((w) => menus.includes(w.section || "Classics")),
-    ingredients: s.ingredients.filter((i) => used.has(i.name)),
+    wines: s.wines.filter((w) => {
+      if (w.section === STOCK_WINES) return !!w.stockItem && !!own?.items[w.stockItem];
+      return menus.includes(w.section || "Classics") && (!venue || poursAt(w, venueLocation(venue.name)));
+    }).map((w) => ({ ...w, price: null })),
+    ingredients: s.ingredients.filter((i) => used.has(i.name)).map(({ supplier: _s, itemCode: _c, ...i }) => ({ ...i, price: null })),
     shelf: s.shelf.filter((n) => used.has(n)),
     sections: s.sections.filter((x) => menus.includes(x)),
-    collections: [], menu: [], shopping: [], favs: [], ratings: {}, notes: {},
+    stock: [], venueStock: venue ? venueStock(s, venue.id) : null, collections: [], menu: [], shopping: [], favs: [], ratings: {}, notes: {},
   };
 }
 

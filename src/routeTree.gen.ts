@@ -22,6 +22,7 @@ import { Route as AuthenticatedMenuRouteImport } from './routes/_authenticated/m
 import { Route as AuthenticatedPlannerRouteImport } from './routes/_authenticated/planner'
 import { Route as AuthenticatedRequestsRouteImport } from './routes/_authenticated/requests'
 import { Route as AuthenticatedShoppingRouteImport } from './routes/_authenticated/shopping'
+import { Route as AuthenticatedStockRouteImport } from './routes/_authenticated/stock'
 import { Route as AuthenticatedUsersRouteImport } from './routes/_authenticated/users'
 import { Route as AuthenticatedVenuesRouteImport } from './routes/_authenticated/venues'
 import { Route as MTokenRouteImport } from './routes/m.$token'
@@ -100,6 +101,11 @@ const AuthenticatedShoppingRoute = AuthenticatedShoppingRouteImport.update({
   path: '/shopping',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedStockRoute = AuthenticatedStockRouteImport.update({
+  id: '/stock',
+  path: '/stock',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedUsersRoute = AuthenticatedUsersRouteImport.update({
   id: '/users',
   path: '/users',
@@ -166,6 +172,7 @@ export interface FileRoutesByFullPath {
   '/planner': typeof AuthenticatedPlannerRoute
   '/requests': typeof AuthenticatedRequestsRoute
   '/shopping': typeof AuthenticatedShoppingRoute
+  '/stock': typeof AuthenticatedStockRoute
   '/users': typeof AuthenticatedUsersRoute
   '/venues': typeof AuthenticatedVenuesRoute
   '/m/$token': typeof MTokenRoute
@@ -190,6 +197,7 @@ export interface FileRoutesByTo {
   '/planner': typeof AuthenticatedPlannerRoute
   '/requests': typeof AuthenticatedRequestsRoute
   '/shopping': typeof AuthenticatedShoppingRoute
+  '/stock': typeof AuthenticatedStockRoute
   '/users': typeof AuthenticatedUsersRoute
   '/venues': typeof AuthenticatedVenuesRoute
   '/m/$token': typeof MTokenRoute
@@ -216,6 +224,7 @@ export interface FileRoutesById {
   '/_authenticated/planner': typeof AuthenticatedPlannerRoute
   '/_authenticated/requests': typeof AuthenticatedRequestsRoute
   '/_authenticated/shopping': typeof AuthenticatedShoppingRoute
+  '/_authenticated/stock': typeof AuthenticatedStockRoute
   '/_authenticated/users': typeof AuthenticatedUsersRoute
   '/_authenticated/venues': typeof AuthenticatedVenuesRoute
   '/m/$token': typeof MTokenRoute
@@ -242,6 +251,7 @@ export interface FileRouteTypes {
     | '/planner'
     | '/requests'
     | '/shopping'
+    | '/stock'
     | '/users'
     | '/venues'
     | '/m/$token'
@@ -266,6 +276,7 @@ export interface FileRouteTypes {
     | '/planner'
     | '/requests'
     | '/shopping'
+    | '/stock'
     | '/users'
     | '/venues'
     | '/m/$token'
@@ -291,6 +302,7 @@ export interface FileRouteTypes {
     | '/_authenticated/planner'
     | '/_authenticated/requests'
     | '/_authenticated/shopping'
+    | '/_authenticated/stock'
     | '/_authenticated/users'
     | '/_authenticated/venues'
     | '/m/$token'
@@ -405,6 +417,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedShoppingRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/stock': {
+      id: '/_authenticated/stock'
+      path: '/stock'
+      fullPath: '/stock'
+      preLoaderRoute: typeof AuthenticatedStockRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/users': {
       id: '/_authenticated/users'
       path: '/users'
@@ -488,6 +507,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedPlannerRoute: typeof AuthenticatedPlannerRoute
   AuthenticatedRequestsRoute: typeof AuthenticatedRequestsRoute
   AuthenticatedShoppingRoute: typeof AuthenticatedShoppingRoute
+  AuthenticatedStockRoute: typeof AuthenticatedStockRoute
   AuthenticatedUsersRoute: typeof AuthenticatedUsersRoute
   AuthenticatedVenuesRoute: typeof AuthenticatedVenuesRoute
   AuthenticatedCocktailsIdRoute: typeof AuthenticatedCocktailsIdRoute
@@ -508,6 +528,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedPlannerRoute: AuthenticatedPlannerRoute,
   AuthenticatedRequestsRoute: AuthenticatedRequestsRoute,
   AuthenticatedShoppingRoute: AuthenticatedShoppingRoute,
+  AuthenticatedStockRoute: AuthenticatedStockRoute,
   AuthenticatedUsersRoute: AuthenticatedUsersRoute,
   AuthenticatedVenuesRoute: AuthenticatedVenuesRoute,
   AuthenticatedCocktailsIdRoute: AuthenticatedCocktailsIdRoute,

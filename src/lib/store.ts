@@ -4,7 +4,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { unitMl, type Cocktail, type Ingredient } from "./cocktails";
 import { initialState } from "./initial-state";
 import { announceBarChange } from "./live";
-import type { Wine } from "./wines";
+import type { StockCount, VenueStock } from "./stock";
+import { STOCK_WINES, type Wine } from "./wines";
 
 export type Collection = { id: string; name: string; cocktailIds: string[] };
 export type MenuItem = { cocktailId: string; price: number };
@@ -12,6 +13,10 @@ export type State = {
   cocktails: Cocktail[];
   wines: Wine[];
   ingredients: Ingredient[];
+  /** Every venue's stock list. Admin only: venues receive venueStock instead. */
+  stock: StockCount[];
+  /** The signed-in venue's own list, filled in by the server. */
+  venueStock: VenueStock | null;
   shelf: string[];
   shopping: string[];
   favs: string[];
@@ -42,7 +47,7 @@ export function normalize(raw: Partial<State>): State {
   const merged = { ...initialState, ...raw };
   const cocktails = merged.cocktails.map((c) => ({ ...c, section: c.section || "Classics" }));
   const wines = (merged.wines ?? []).map((w) => ({ ...w, section: w.section || "Classics" }));
-  const sections = [...new Set([...(merged.sections ?? []), ...cocktails.map((c) => c.section!), ...wines.map((w) => w.section!)])];
+  const sections = [...new Set([...(merged.sections ?? []), ...cocktails.map((c) => c.section!), ...wines.map((w) => w.section!).filter((x) => x !== STOCK_WINES)])];
   return { ...merged, cocktails, wines, sections: sections.length ? sections : ["Classics"] };
 }
 

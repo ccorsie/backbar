@@ -28,7 +28,7 @@ function Index() {
   const tags = [...new Set(s.wines.flatMap((w) => w.tags))].sort();
   const courses = wineCourses(s.wines);
   const locations = wineLocations(s.wines);
-  const menus = s.sections.filter((m) => s.wines.some((w) => w.section === m));
+  const menus = [...new Set(s.wines.map((w) => w.section ?? ""))].filter(Boolean);
   const collIds = s.collections.find((c) => c.id === coll)?.cocktailIds;
 
   let list = s.wines.filter((w) => {

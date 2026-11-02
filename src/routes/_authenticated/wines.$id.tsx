@@ -4,7 +4,8 @@ import { meta } from "@/lib/meta";
 import { CocktailImage } from "@/components/CocktailImage";
 import { deleteCocktailImage } from "@/lib/images";
 import { useAccess, money, pct, setState, toggleIn, useStore } from "@/lib/store";
-import { wineOrigin, wineToMarkdown } from "@/lib/wines";
+import { stockStatusLabel } from "@/lib/stock";
+import { STOCK_WINES, wineOrigin, wineToMarkdown } from "@/lib/wines";
 
 export const Route = createFileRoute("/_authenticated/wines/$id")({
   head: () => meta("Wine", "Wine details with its courses, locations, price, strength, rating and notes."),
@@ -22,6 +23,7 @@ function Detail() {
 
   const fav = s.favs.includes(w.id);
   const rating = s.ratings[w.id] ?? 0;
+  const stocked = s.venueStock?.rows.find((r) => r.name === w.stockItem);
 
   const share = async () => {
     await navigator.clipboard.writeText(wineToMarkdown(w));
@@ -35,7 +37,7 @@ function Detail() {
         <CocktailImage c={w} className="aspect-square w-full max-w-56" />
         <div className="flex-1">
           <h1 className="font-display text-5xl md:text-6xl">{w.name}</h1>
-          <p className="label mt-2">{[`${w.section} menu`, w.producer, wineOrigin(w), w.tags.join(", ")].filter(Boolean).join(" · ")}</p>
+          <p className="label mt-2">{[w.section === STOCK_WINES ? w.section : `${w.section} menu`, w.producer, wineOrigin(w), w.tags.join(", ")].filter(Boolean).join(" · ")}</p>
         </div>
         <div className="no-print flex gap-1 text-2xl">
           {[1, 2, 3, 4, 5].map((n) => (
@@ -65,6 +67,7 @@ function Detail() {
             ))}
             {w.pairings.length === 0 && <li className="py-2.5 text-muted-foreground">Not on a course yet.</li>}
           </ul>
+          {stocked && <p className="mt-3 text-sm text-muted-foreground">{stockStatusLabel[stocked.status]}: {stocked.qty}{stocked.unit ? ` × ${stocked.unit}` : ""}</p>}
         </section>
 
         <section className="space-y-6">
