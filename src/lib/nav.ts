@@ -12,7 +12,6 @@ export function navSections(role: Role): NavSection[] {
   const sections: NavSection[] =
     role === "admin"
       ? [
-          { label: "Home", links: [L("/home", "Home")] },
           { label: "Bar", links: [L("/cocktails", "Cocktails"), L("/wines", "Wines"), L("/ingredients", "Ingredients"), L("/collections", "Collections"), L("/planner", "Planner"), L("/menu", "Price list"), L("/calculators", "Calculators")] },
           { label: "Stock & orders", links: [L("/stock", "Stock"), L("/shopping", "Shopping"), L("/requests", "Venue requests")] },
           { label: "Admin", links: [L("/venues", "Venues"), L("/users", "Accounts"), L("/data", "Import / Export")] },
@@ -22,5 +21,5 @@ export function navSections(role: Role): NavSection[] {
           { label: "Stock & orders", links: [L("/stock", "Stock"), ...(role === "viewer" ? [] : [L("/basket", "Basket")]), L("/requests", "Requests")] },
           { label: "Admin", links: role === "venue_manager" ? [L("/users", "Accounts")] : [] },
         ];
-  return sections.filter((s) => s.links.length > 0);
+  return [{ label: "Home", links: [L("/home", "Home")] }, ...sections].filter((s) => s.links.length > 0);
 }

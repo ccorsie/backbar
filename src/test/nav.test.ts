@@ -14,15 +14,15 @@ describe("navSections", () => {
     ]);
   });
   it("venue_manager", () => {
-    expect(shape("venue_manager")).toEqual([["Bar", staffBar], ["Stock & orders", ["Stock", "Basket", "Requests"]], ["Admin", ["Accounts"]]]);
+    expect(shape("venue_manager")).toEqual([["Home", ["Home"]], ["Bar", staffBar], ["Stock & orders", ["Stock", "Basket", "Requests"]], ["Admin", ["Accounts"]]]);
   });
   it("supervisor and bartender have no Admin section", () => {
-    for (const r of ["supervisor", "bartender"] as const) expect(shape(r)).toEqual([["Bar", staffBar], ["Stock & orders", ["Stock", "Basket", "Requests"]]]);
+    for (const r of ["supervisor", "bartender"] as const) expect(shape(r)).toEqual([["Home", ["Home"]], ["Bar", staffBar], ["Stock & orders", ["Stock", "Basket", "Requests"]]]);
   });
   it("viewer has no Basket", () => {
-    expect(shape("viewer")).toEqual([["Bar", staffBar], ["Stock & orders", ["Stock", "Requests"]]]);
+    expect(shape("viewer")).toEqual([["Home", ["Home"]], ["Bar", staffBar], ["Stock & orders", ["Stock", "Requests"]]]);
   });
   it("links go to the expected paths", () => {
-    expect(navSections("admin")[2]!.links.map((l) => l.to)).toEqual(["/stock", "/shopping", "/requests"]);
+    expect(navSections("admin")[3]!.links.map((l) => l.to)).toEqual(["/stock", "/shopping", "/requests"]);
   });
 });
