@@ -19,7 +19,7 @@ export const Route = createFileRoute("/_authenticated")({
 });
 
 function Layout() {
-  const { isAdmin } = Route.useRouteContext();
+  const { isAdmin, role } = Route.useRouteContext();
   const access = useAccess();
   const qc = useQueryClient();
 
@@ -45,7 +45,7 @@ function Layout() {
 
   return (
     <>
-      <AppNav />
+      <AppNav role={role} />
       {access === "loading" ? <p className="p-10 text-center text-muted-foreground">Opening the bar…</p> : <Outlet />}
     </>
   );

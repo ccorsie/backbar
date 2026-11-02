@@ -1,0 +1,26 @@
+import type { Role } from "@/lib/permissions";
+
+/** Pages the top bar can link to. A union (not `string`) so `<Link to>` type-checks. */
+export type NavTo = "/home" | "/cocktails" | "/wines" | "/ingredients" | "/collections" | "/planner" | "/menu" | "/calculators" | "/stock" | "/shopping" | "/requests" | "/basket" | "/venues" | "/users" | "/data";
+export type NavLink = { to: NavTo; label: string };
+export type NavSection = { label: string; links: NavLink[] };
+
+const L = (to: NavTo, label: string): NavLink => ({ to, label });
+
+/** The top bar sections for a role. Sections with no links are omitted. */
+export function navSections(role: Role): NavSection[] {
+  const sections: NavSection[] =
+    role === "admin"
+      ? [
+          { label: "Home", links: [L("/home", "Home")] },
+          { label: "Bar", links: [L("/cocktails", "Cocktails"), L("/wines", "Wines"), L("/ingredients", "Ingredients"), L("/collections", "Collections"), L("/planner", "Planner"), L("/menu", "Price list"), L("/calculators", "Calculators")] },
+          { label: "Stock & orders", links: [L("/stock", "Stock"), L("/shopping", "Shopping"), L("/requests", "Venue requests")] },
+          { label: "Admin", links: [L("/venues", "Venues"), L("/users", "Accounts"), L("/data", "Import / Export")] },
+        ]
+      : [
+          { label: "Bar", links: [L("/cocktails", "Our menu"), L("/wines", "Wines"), L("/ingredients", "Ingredients"), L("/calculators", "Calculators")] },
+          { label: "Stock & orders", links: [L("/stock", "Stock"), ...(role === "viewer" ? [] : [L("/basket", "Basket")]), L("/requests", "Requests")] },
+          { label: "Admin", links: role === "venue_manager" ? [L("/users", "Accounts")] : [] },
+        ];
+  return sections.filter((s) => s.links.length > 0);
+}

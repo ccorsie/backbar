@@ -1,41 +1,16 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Menu as MenuIcon } from "lucide-react";
+import { ChevronDown, Menu as MenuIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { supabase } from "@/integrations/supabase/client";
+import { navSections } from "@/lib/nav";
+import type { Role } from "@/lib/permissions";
 import { useAccess, useVenue } from "@/lib/store";
 
-const venueLinks = [
-  { to: "/cocktails", label: "Our menu" },
-  { to: "/wines", label: "Wines" },
-  { to: "/ingredients", label: "Ingredients" },
-  { to: "/stock", label: "Stock" },
-  { to: "/calculators", label: "Calculators" },
-  { to: "/basket", label: "Basket" },
-  { to: "/requests", label: "Requests" },
-] as const;
-const links = [
-  { to: "/cocktails", label: "Cocktails" },
-  { to: "/wines", label: "Wines" },
-  { to: "/ingredients", label: "Ingredients" },
-  { to: "/stock", label: "Stock" },
-  { to: "/collections", label: "Collections" },
-  { to: "/shopping", label: "Shopping" },
-  { to: "/planner", label: "Planner" },
-  { to: "/menu", label: "Price list" },
-  { to: "/calculators", label: "Calculators" },
-  { to: "/data", label: "Import / Export" },
-] as const;
-
-const adminLinks = [
-  ...links,
-  { to: "/venues", label: "Venues" },
-  { to: "/requests", label: "Venue requests" },
-  { to: "/users", label: "Accounts" },
-] as const;
-
-const linkClass = "whitespace-nowrap rounded-full px-3 py-1.5 text-sm text-muted-foreground transition hover:text-foreground";
+const linkClass = "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-sm text-muted-foreground transition hover:text-foreground";
+const activeClass = "bg-primary/15 text-primary";
+const isHere = (path: string, to: string) => path === to || path.startsWith(`${to}/`);
 
 /** True when the full row of links doesn't fit in `slot`. `row` is an invisible copy, so its width
  *  doesn't change with the mode and the bar can't flip back and forth. Admin and staff have
@@ -58,15 +33,15 @@ function useTooNarrow() {
   return { slot, row, narrow };
 }
 
-export function AppNav() {
+export function AppNav({ role }: { role: Role }) {
   const access = useAccess();
   const venue = useVenue();
   const nav = useNavigate();
   const qc = useQueryClient();
   const path = useRouterState({ select: (r) => r.location.pathname });
   const { slot, row, narrow } = useTooNarrow();
-  const items = access === "viewer" ? venueLinks : access === "admin" ? adminLinks : links;
-  const current = items.find((l) => path === l.to || path.startsWith(`${l.to}/`))?.label ?? "Menu";
+  const sections = navSections(role);
+  const current = sections.flatMap((s) => s.links).find((l) => isHere(path, l.to))?.label ?? "Menu";
   const venueLabel = `${venue ? venue.name : "No venue"} · Read-only`;
   const signOut = async () => {
     await qc.cancelQueries(); qc.clear();
@@ -76,10 +51,10 @@ export function AppNav() {
   return (
     <header className="no-print sticky top-0 z-40 border-b border-border bg-background/90 backdrop-blur">
       <div className="mx-auto flex max-w-[96rem] items-center gap-6 px-5 py-3">
-        <Link to="/cocktails" className="font-display text-2xl text-primary shrink-0">Back Bar</Link>
+        <Link to="/home" className="font-display text-2xl text-primary shrink-0">Back Bar</Link>
         <div ref={slot} className="relative min-w-0 flex-1">
           <div aria-hidden className="invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
-            <div ref={row} className="flex w-max gap-1">{items.map((l) => <span key={l.to} className={linkClass}>{l.label}</span>)}</div>
+            <div ref={row} className="flex w-max gap-1">{sections.map((s) => <span key={s.label} className={linkClass}>{s.label}{s.links.length > 1 && <ChevronDown className="h-3.5 w-3.5" />}</span>)}</div>
           </div>
           {narrow ? (
             <DropdownMenu>
@@ -88,20 +63,40 @@ export function AppNav() {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="max-h-[75vh] overflow-y-auto">
                 {access === "viewer" && <DropdownMenuLabel className="md:hidden">{venueLabel}</DropdownMenuLabel>}
-                {items.map((l) => (
-                  <DropdownMenuItem key={l.to} asChild>
-                    <Link to={l.to} className="cursor-pointer" activeProps={{ className: "text-primary" }}>{l.label}</Link>
-                  </DropdownMenuItem>
+                {sections.map((s, i) => (
+                  <div key={s.label}>
+                    {i > 0 && <DropdownMenuSeparator />}
+                    {s.links.length > 1 && <DropdownMenuLabel>{s.label}</DropdownMenuLabel>}
+                    {s.links.map((l) => (
+                      <DropdownMenuItem key={l.to} asChild>
+                        <Link to={l.to} className="cursor-pointer" activeProps={{ className: "text-primary" }}>{l.label}</Link>
+                      </DropdownMenuItem>
+                    ))}
+                  </div>
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (
             <nav className="flex gap-1">
-              {items.map((l) => (
-                <Link key={l.to} to={l.to} activeOptions={{ exact: false }} className={linkClass} activeProps={{ className: "bg-primary/15 text-primary" }}>
-                  {l.label}
-                </Link>
-              ))}
+              {sections.map((s) => {
+                const active = s.links.some((l) => isHere(path, l.to));
+                const [l] = s.links;
+                if (l && s.links.length === 1) {
+                  return <Link key={s.label} to={l.to} activeOptions={{ exact: false }} className={linkClass} activeProps={{ className: activeClass }}>{l.label}</Link>;
+                }
+                return (
+                  <DropdownMenu key={s.label}>
+                    <DropdownMenuTrigger className={`${linkClass} ${active ? activeClass : ""}`}>{s.label}<ChevronDown className="h-3.5 w-3.5" /></DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="max-h-[75vh] overflow-y-auto">
+                      {s.links.map((l) => (
+                        <DropdownMenuItem key={l.to} asChild>
+                          <Link to={l.to} className="cursor-pointer" activeProps={{ className: "text-primary" }}>{l.label}</Link>
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                );
+              })}
             </nav>
           )}
         </div>
