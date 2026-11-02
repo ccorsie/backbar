@@ -13,3 +13,6 @@ dist
 npm-debug.log*
 dev-server
 tmp
+
+# Old Lovable settings: never needed in a build
+.env.lovable-old
