@@ -108,7 +108,7 @@ function Users() {
           const known = (ROLES as readonly string[]).includes(u.role);
           const uRole = known ? (u.role as Role) : null;
           const admin = uRole === "admin";
-          const editable = u.id !== user.id && !!uRole && (isAdmin || canManageRole(role, uRole));
+          const editable = u.id !== user.id && !!uRole && !admin && (isAdmin || canManageRole(role, uRole));
           return (
             <li key={u.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
               <div className="min-w-0">
@@ -133,7 +133,7 @@ function Users() {
                     {venues.data?.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
                   </select>
                 )}
-                {(editable || (isAdmin && u.id !== user.id)) && <button className="btn-ghost" onClick={() => confirm(`Remove ${u.email}? They will no longer be able to sign in.`) && remove.mutate(u.id)}>Remove</button>}
+                {(editable || (isAdmin && !admin && u.id !== user.id)) && <button className="btn-ghost" onClick={() => confirm(`Remove ${u.email}? They will no longer be able to sign in.`) && remove.mutate(u.id)}>Remove</button>}
               </div>
             </li>
           );
