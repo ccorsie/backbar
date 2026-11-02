@@ -1,0 +1,119 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { PageTitle } from "@/components/AppNav";
+import { meta } from "@/lib/meta";
+import { supabase } from "@/integrations/supabase/client";
+import { money, useStore, useVenue } from "@/lib/store";
+import { can, roleLabel } from "@/lib/permissions";
+import { STOCK_STATUSES, stockStatusLabel, stockTotals, stockValue, venueStock } from "@/lib/stock";
+
+export const Route = createFileRoute("/_authenticated/home")({
+  head: () => meta("Home", "Stock and requests at a glance."),
+  component: Home,
+});
+
+function Home() {
+  const { isAdmin, role } = Route.useRouteContext();
+  const s = useStore();
+  const myVenue = useVenue();
+  const venues = useQuery({
+    queryKey: ["venues"], enabled: isAdmin,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("venues").select("id, name, active, menus, public_token").is("deleted_at", null).order("name");
+      if (error) throw error;
+      return data;
+    },
+  });
+  // RLS limits staff to their own venue's requests. The key sits under ["venue_requests"] so live updates refresh it.
+  const open = useQuery({
+    queryKey: ["venue_requests", "open"], enabled: isAdmin || !!myVenue,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("venue_requests").select("id, venue_id, status").in("status", ["submitted", "in_progress"]);
+      if (error) throw error;
+      return data;
+    },
+  });
+  const openBy = (venueId: string) => (open.data ?? []).filter((r) => r.venue_id === venueId).length;
+  const openCount = open.isSuccess ? String(open.data.length) : "—";
+
+  if (isAdmin) {
+    return (
+      <main className="mx-auto max-w-6xl px-5 py-10">
+        <PageTitle title="Home" sub={roleLabel[role]} />
+        <section className="panel overflow-x-auto">
+          <h2 className="label mb-2">Venues</h2>
+          {venues.isLoading && <p className="text-sm text-muted-foreground">Loading venues…</p>}
+          {venues.isError && <p className="text-sm text-destructive">Couldn't load venues.</p>}
+          {venues.data?.length === 0 && <p className="text-sm text-muted-foreground">No venues yet.</p>}
+          {!!venues.data?.length && (
+            <table className="w-full text-sm">
+              <thead><tr className="text-left text-xs text-muted-foreground">
+                <th className="py-1 font-normal">Venue</th>
+                {STOCK_STATUSES.map((st) => <th key={st} className="pr-3 font-normal">{stockStatusLabel[st]}</th>)}
+                <th className="pr-3 font-normal">Open requests</th><th className="font-normal"><span className="sr-only">Stock</span></th>
+              </tr></thead>
+              <tbody>
+                {venues.data.map((v) => {
+                  const stock = venueStock(s, v.id);
+                  const t = stock ? stockTotals(stock.rows) : null;
+                  return (
+                    <tr key={v.id} className="border-t border-border">
+                      <td className="py-2 pr-3">{v.name}{!v.active && <span className="block text-xs text-muted-foreground">Not active</span>}</td>
+                      {t && stock?.asOf
+                        ? STOCK_STATUSES.map((st) => <td key={st} className="pr-3">{t[st]}</td>)
+                        : <td colSpan={STOCK_STATUSES.length} className="pr-3 text-muted-foreground">Not counted</td>}
+                      <td className="pr-3">{open.isSuccess ? openBy(v.id) : "—"}</td>
+                      <td className="whitespace-nowrap text-right"><Link to="/stock" search={{ venue: v.id }} className="text-primary hover:underline">View stock</Link></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </section>
+      </main>
+    );
+  }
+
+  if (!myVenue) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Your account isn't linked to a venue yet. Ask the admin to add you.</p></main>;
+
+  const stock = s.venueStock;
+  const counted = !!stock?.asOf;
+  const totals = stock ? stockTotals(stock.rows) : null;
+  const value = stock && can(role, "seeCosts") ? stock.rows.reduce((t, r) => t + (stockValue(r, r.price) ?? 0), 0) : null;
+  const links = [
+    { to: "/cocktails", label: "Our menu" }, { to: "/stock", label: "Stock" },
+    ...(can(role, "submitRequests") ? [{ to: "/basket", label: "Basket" }] : []),
+    { to: "/requests", label: "Requests" },
+  ] as const;
+
+  return (
+    <main className="mx-auto max-w-6xl px-5 py-10">
+      <PageTitle title="Home" sub={`${myVenue.name} · ${roleLabel[role]}`} />
+      {!stock && <p className="panel mb-6 text-muted-foreground">Your venue doesn't have a stock list yet.</p>}
+      {stock && <>
+        {!counted && <p className="mb-3 text-sm text-muted-foreground">Not counted yet. These are the items on your list.</p>}
+        <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {STOCK_STATUSES.map((st) => (
+            <Link key={st} to="/stock" className="panel p-4">
+              <p className="label">{stockStatusLabel[st]}</p>
+              <p className="mt-1 font-display text-2xl text-primary">{totals?.[st] ?? 0}</p>
+            </Link>
+          ))}
+        </div>
+      </>}
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Link to="/requests" className="panel p-4"><p className="label">Open requests</p><p className="mt-1 font-display text-2xl text-primary">{openCount}</p></Link>
+        {can(role, "seeCosts") && (
+          <div className="panel p-4">
+            <p className="label">Stock value</p>
+            <p className="mt-1 font-display text-2xl text-primary">{counted ? money(value, s) : "Not counted"}</p>
+          </div>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-3">
+        {links.map((l) => <Link key={l.to} to={l.to} className="btn">{l.label}</Link>)}
+      </div>
+    </main>
+  );
+}

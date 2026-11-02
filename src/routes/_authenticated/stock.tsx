@@ -10,6 +10,8 @@ import { STOCK_STATUSES, stockStatusLabel, stockValue, venueStock, type StockRow
 
 export const Route = createFileRoute("/_authenticated/stock")({
   head: () => meta("Stock", "What's in stock, running low and out of stock at each venue."),
+  // Home links a Super Admin straight to one venue's list.
+  validateSearch: (q: Record<string, unknown>): { venue?: string } => (typeof q["venue"] === "string" ? { venue: q["venue"] } : {}),
   component: Stock,
 });
 
@@ -19,7 +21,8 @@ function Stock() {
   const { isAdmin, role } = Route.useRouteContext();
   const s = useStore();
   const myVenue = useVenue();
-  const [picked, setPicked] = useState("");
+  const search = Route.useSearch();
+  const [picked, setPicked] = useState(isAdmin ? search.venue ?? "" : "");
   const [status, setStatus] = useState<StockStatus | "">("");
   const [q, setQ] = useState("");
   const venues = useQuery({

@@ -26,7 +26,7 @@ function SetPassword() {
     e.preventDefault(); setBusy(true); setMsg("");
     const { error } = await supabase.auth.updateUser({ password });
     setBusy(false);
-    if (error) setMsg(error.message); else nav({ to: "/cocktails" });
+    if (error) setMsg(error.message); else nav({ to: "/home" });
   };
 
   return (

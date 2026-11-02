@@ -17,6 +17,7 @@ import { Route as AuthenticatedBasketRouteImport } from './routes/_authenticated
 import { Route as AuthenticatedCalculatorsRouteImport } from './routes/_authenticated/calculators'
 import { Route as AuthenticatedCollectionsRouteImport } from './routes/_authenticated/collections'
 import { Route as AuthenticatedDataRouteImport } from './routes/_authenticated/data'
+import { Route as AuthenticatedHomeRouteImport } from './routes/_authenticated/home'
 import { Route as AuthenticatedIngredientsRouteImport } from './routes/_authenticated/ingredients'
 import { Route as AuthenticatedMenuRouteImport } from './routes/_authenticated/menu'
 import { Route as AuthenticatedPlannerRouteImport } from './routes/_authenticated/planner'
@@ -73,6 +74,11 @@ const AuthenticatedCollectionsRoute =
 const AuthenticatedDataRoute = AuthenticatedDataRouteImport.update({
   id: '/data',
   path: '/data',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedHomeRoute = AuthenticatedHomeRouteImport.update({
+  id: '/home',
+  path: '/home',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedIngredientsRoute =
@@ -167,6 +173,7 @@ export interface FileRoutesByFullPath {
   '/calculators': typeof AuthenticatedCalculatorsRoute
   '/collections': typeof AuthenticatedCollectionsRoute
   '/data': typeof AuthenticatedDataRoute
+  '/home': typeof AuthenticatedHomeRoute
   '/ingredients': typeof AuthenticatedIngredientsRoute
   '/menu': typeof AuthenticatedMenuRoute
   '/planner': typeof AuthenticatedPlannerRoute
@@ -192,6 +199,7 @@ export interface FileRoutesByTo {
   '/calculators': typeof AuthenticatedCalculatorsRoute
   '/collections': typeof AuthenticatedCollectionsRoute
   '/data': typeof AuthenticatedDataRoute
+  '/home': typeof AuthenticatedHomeRoute
   '/ingredients': typeof AuthenticatedIngredientsRoute
   '/menu': typeof AuthenticatedMenuRoute
   '/planner': typeof AuthenticatedPlannerRoute
@@ -219,6 +227,7 @@ export interface FileRoutesById {
   '/_authenticated/calculators': typeof AuthenticatedCalculatorsRoute
   '/_authenticated/collections': typeof AuthenticatedCollectionsRoute
   '/_authenticated/data': typeof AuthenticatedDataRoute
+  '/_authenticated/home': typeof AuthenticatedHomeRoute
   '/_authenticated/ingredients': typeof AuthenticatedIngredientsRoute
   '/_authenticated/menu': typeof AuthenticatedMenuRoute
   '/_authenticated/planner': typeof AuthenticatedPlannerRoute
@@ -246,6 +255,7 @@ export interface FileRouteTypes {
     | '/calculators'
     | '/collections'
     | '/data'
+    | '/home'
     | '/ingredients'
     | '/menu'
     | '/planner'
@@ -271,6 +281,7 @@ export interface FileRouteTypes {
     | '/calculators'
     | '/collections'
     | '/data'
+    | '/home'
     | '/ingredients'
     | '/menu'
     | '/planner'
@@ -297,6 +308,7 @@ export interface FileRouteTypes {
     | '/_authenticated/calculators'
     | '/_authenticated/collections'
     | '/_authenticated/data'
+    | '/_authenticated/home'
     | '/_authenticated/ingredients'
     | '/_authenticated/menu'
     | '/_authenticated/planner'
@@ -380,6 +392,13 @@ declare module '@tanstack/react-router' {
       path: '/data'
       fullPath: '/data'
       preLoaderRoute: typeof AuthenticatedDataRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/home': {
+      id: '/_authenticated/home'
+      path: '/home'
+      fullPath: '/home'
+      preLoaderRoute: typeof AuthenticatedHomeRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/ingredients': {
@@ -502,6 +521,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedCalculatorsRoute: typeof AuthenticatedCalculatorsRoute
   AuthenticatedCollectionsRoute: typeof AuthenticatedCollectionsRoute
   AuthenticatedDataRoute: typeof AuthenticatedDataRoute
+  AuthenticatedHomeRoute: typeof AuthenticatedHomeRoute
   AuthenticatedIngredientsRoute: typeof AuthenticatedIngredientsRoute
   AuthenticatedMenuRoute: typeof AuthenticatedMenuRoute
   AuthenticatedPlannerRoute: typeof AuthenticatedPlannerRoute
@@ -523,6 +543,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedCalculatorsRoute: AuthenticatedCalculatorsRoute,
   AuthenticatedCollectionsRoute: AuthenticatedCollectionsRoute,
   AuthenticatedDataRoute: AuthenticatedDataRoute,
+  AuthenticatedHomeRoute: AuthenticatedHomeRoute,
   AuthenticatedIngredientsRoute: AuthenticatedIngredientsRoute,
   AuthenticatedMenuRoute: AuthenticatedMenuRoute,
   AuthenticatedPlannerRoute: AuthenticatedPlannerRoute,

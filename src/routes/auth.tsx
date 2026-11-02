@@ -11,7 +11,7 @@ export const Route = createFileRoute("/auth")({
 
 function Auth() {
   const nav = useNavigate();
-  const go = () => nav({ to: "/cocktails" });
+  const go = () => nav({ to: "/home" });
   const [adminExists, setAdminExists] = useState<boolean | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -26,7 +26,7 @@ function Auth() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setMsg("");
     if (adminExists === false) {
-      const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin + "/cocktails" } });
+      const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin + "/home" } });
       if (error) setMsg(error.message);
       else if (!data.session) setMsg("Check your email to confirm your admin account, then sign in.");
       else go();
