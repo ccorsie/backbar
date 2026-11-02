@@ -1,20 +1,20 @@
 /**
- * Seed the disposable back-bar-test project with made-up data for the role tests: venues Test One and Test Two,
+ * Seed the disposable back-bar-test project with made-up data for the role tests: venues Test One, Test Two and an inactive Test Three,
  * one account per role at each venue plus a single Super Admin, one request per venue, and a bar_state row.
  *
  *   RBAC_TEST_URL=... RBAC_TEST_SECRET_KEY=... RBAC_TEST_PASSWORD_SEED=... bun scripts/seed-rbac-test.ts
  *
- * Refuses to run against the live project. Safe to re-run. Passwords are derived from RBAC_TEST_PASSWORD_SEED and are never printed.
+ * Refuses to run against anything but the back-bar-test project (allowlist). Safe to re-run. Passwords are derived from RBAC_TEST_PASSWORD_SEED and are never printed.
  */
 import { createClient } from "@supabase/supabase-js";
 
-import { isLiveUrl, TEST_INGREDIENT, testAccounts, testPassword, venueNames, type TestVenue } from "../src/test/rbac-fixtures";
+import { isTestProjectUrl, TEST_INGREDIENT, testAccounts, testPassword, venueNames, type TestVenue } from "../src/test/rbac-fixtures";
 
 const url = process.env["RBAC_TEST_URL"];
 const secret = process.env["RBAC_TEST_SECRET_KEY"];
 const seed = process.env["RBAC_TEST_PASSWORD_SEED"];
 if (!url || !secret || !seed) throw new Error("Set RBAC_TEST_URL, RBAC_TEST_SECRET_KEY and RBAC_TEST_PASSWORD_SEED.");
-if (isLiveUrl(url)) throw new Error("Refusing to seed the live project.");
+if (!isTestProjectUrl(url)) throw new Error("Refusing to seed anything but the back-bar-test project.");
 
 const db = createClient(url, secret, { auth: { persistSession: false, autoRefreshToken: false } });
 const must = <T>(r: { data: T; error: { message: string } | null }, what: string): T => {
@@ -34,8 +34,10 @@ for (let page = 1; ; page++) {
 const venueIds = {} as Record<TestVenue, string>;
 for (const key of Object.keys(venueNames) as TestVenue[]) {
   const name = venueNames[key];
+  const active = key !== "three";
   const found = must(await db.from("venues").select("id").eq("name", name).maybeSingle(), `find venue ${name}`);
-  venueIds[key] = found?.id ?? must(await db.from("venues").insert({ name, menus: [] }).select("id").single(), `create venue ${name}`).id;
+  if (found) must(await db.from("venues").update({ active }).eq("id", found.id), `update venue ${name}`);
+  venueIds[key] = found?.id ?? must(await db.from("venues").insert({ name, menus: [], active }).select("id").single(), `create venue ${name}`).id;
 }
 
 // Accounts. The first account ever created becomes admin through the trigger, so the admin goes first; every role is then set explicitly.
@@ -54,8 +56,8 @@ for (const a of testAccounts) {
   else must(await db.from("venue_members").delete().eq("user_id", id), `unlink ${a.key}`);
 }
 
-// One request per venue, from that venue's manager.
-for (const [n, key] of (["one", "two"] as const).entries()) {
+// One request per venue (including the inactive one), from that venue's manager.
+for (const [n, key] of (["one", "two", "three"] as const).entries()) {
   const m = testAccounts.find((a) => a.venue === key && a.role === "venue_manager")!;
   must(
     await db.from("venue_requests").upsert(

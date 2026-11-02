@@ -3,9 +3,17 @@ import { createHash } from "node:crypto";
 import type { Role } from "@/lib/permissions";
 
 // Shared by scripts/seed-rbac-test.ts and the role integration tests. Made-up accounts only; passwords are derived from RBAC_TEST_PASSWORD_SEED, never stored.
-export const LIVE_PROJECT_REF = "vekoiyiobozidxflbndl";
-export const isLiveUrl = (url: string) => url.includes(LIVE_PROJECT_REF);
-export const venueNames = { one: "Test One", two: "Test Two" } as const;
+// Allowlist, not a denylist: the only project these tests and the seed may touch is back-bar-test.
+export const TEST_PROJECT_REF = "xyujoujlldsmnoavutep";
+export const isTestProjectUrl = (url: string) => {
+  try {
+    return new URL(url).hostname.toLowerCase() === `${TEST_PROJECT_REF}.supabase.co`;
+  } catch {
+    return false;
+  }
+};
+// "three" is deactivated: its staff must behave as if they had no venue.
+export const venueNames = { one: "Test One", two: "Test Two", three: "Test Three (inactive)" } as const;
 export type TestVenue = keyof typeof venueNames;
 export type TestAccount = { key: string; email: string; role: Role; venue: TestVenue | null };
 
@@ -17,6 +25,10 @@ export const testAccounts: TestAccount[] = [
   ...(["one", "two"] as const).flatMap((venue, n) =>
     staffRoles.map((role): TestAccount => ({ key: `${prefix[role]}${n + 1}`, email: `${prefix[role]}${n + 1}@backbar-test.invalid`, role, venue })),
   ),
+  // A Venue Manager with no venue, and two accounts at the inactive venue.
+  { key: "manager0", email: "manager0@backbar-test.invalid", role: "venue_manager", venue: null },
+  { key: "manager3", email: "manager3@backbar-test.invalid", role: "venue_manager", venue: "three" },
+  { key: "bartender3", email: "bartender3@backbar-test.invalid", role: "bartender", venue: "three" },
 ];
 export const accountByKey = (key: string) => {
   const a = testAccounts.find((x) => x.key === key);
