@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Role } from "@/lib/permissions";
+import { replaceRole } from "@/lib/staff-rules";
 import { isTestProjectUrl, testAccounts, testPassword, venueNames, type TestAccount, type TestVenue } from "./rbac-fixtures";
 
 // Opt-in: runs against the disposable back-bar-test project seeded by scripts/seed-rbac-test.ts. Only that project is allowed.
@@ -263,6 +264,20 @@ describe.skipIf(!url || !key || !seed)("role-based access on the test project", 
     });
     it.each(staffOf("three"))("$key cannot insert a request for the inactive venue", async (a: TestAccount) => {
       insertDenied(await db(a.key).from("venue_requests").insert(request(a.key, "three", `inactive-${a.key}`)));
+    });
+  });
+
+  describe("replacing a role (staff-rules replaceRole, through the admin account)", () => {
+    it("leaves the user with exactly one role row, and the new role is what my_role reports", async () => {
+      const id = ids.get("viewer1")!;
+      try {
+        await replaceRole(db("admin"), id, "bartender");
+        expect(await roleOf("viewer1")).toEqual(["bartender"]);
+        expect((await db("viewer1").rpc("my_role")).data).toBe("bartender");
+      } finally {
+        await replaceRole(db("admin"), id, "viewer");
+      }
+      expect(await roleOf("viewer1")).toEqual(["viewer"]);
     });
   });
 

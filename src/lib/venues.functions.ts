@@ -1,19 +1,14 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { normalize, type State } from "./store";
-import { can, ROLES, type Role } from "./permissions";
-import { assertCanSubmit, customerMenu, snapshotBasket, venueView, type BasketLine } from "./venue";
+import { can } from "./permissions";
+import { assertCanSubmit, customerMenu, myRole, snapshotBasket, venueView, type BasketLine } from "./venue";
 
 async function myVenue(supabase: any) {
   const { data: id } = await supabase.rpc("my_venue_id");
   if (!id) return null;
   const { data } = await supabase.from("venues").select("id, name, menus").eq("id", id).maybeSingle();
   return data as { id: string; name: string; menus: string[] } | null;
-}
-/** The caller's role, read from the verified session. Anything unrecognised is treated as the least powerful role. */
-async function myRole(supabase: any): Promise<Role> {
-  const { data } = await supabase.rpc("my_role");
-  return (ROLES as readonly string[]).includes(data) ? (data as Role) : "viewer";
 }
 async function loadState(): Promise<State> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");

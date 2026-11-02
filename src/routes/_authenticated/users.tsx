@@ -7,7 +7,7 @@ import { PageTitle } from "@/components/AppNav";
 import { meta } from "@/lib/meta";
 import { supabase } from "@/integrations/supabase/client";
 import { announceBarChange } from "@/lib/live";
-import { createViewer, deleteUser, listUsers } from "@/lib/users.functions";
+import { createStaff, deleteUser, listUsers } from "@/lib/users.functions";
 
 export const Route = createFileRoute("/_authenticated/users")({
   head: () => meta("Accounts", "Create read-only accounts for your team."),
@@ -20,7 +20,7 @@ function Users() {
   const { isAdmin, user } = Route.useRouteContext();
   const qc = useQueryClient();
   const list = useServerFn(listUsers);
-  const create = useServerFn(createViewer);
+  const create = useServerFn(createStaff);
   const del = useServerFn(deleteUser);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -45,7 +45,7 @@ function Users() {
     void announceBarChange();
   };
   const add = useMutation({
-    mutationFn: () => create({ data: { email: email.trim(), password: invite ? "" : password, invite, origin: window.location.origin, ...(venueId ? { venueId } : {}) } }),
+    mutationFn: () => create({ data: { email: email.trim(), password: invite ? "" : password, invite, origin: window.location.origin, role: "viewer", ...(venueId ? { venueId } : {}) } }),
     onSuccess: (r) => {
       const where = venueName(venueId) ? ` and linked to ${venueName(venueId)}` : "";
       toast.success(r.emailed ? `Invite sent to ${email}${where}. Ask them to check spam if it doesn't arrive.` : `Account created for ${email}${where}. No email is sent — give them the password yourself.`);

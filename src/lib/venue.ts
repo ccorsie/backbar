@@ -1,5 +1,5 @@
 import type { State } from "./store";
-import { can, type Role } from "./permissions";
+import { can, ROLES, type Role } from "./permissions";
 import { venueStock } from "./stock";
 import { poursAt, STOCK_WINES, wineLabel, wineOrigin } from "./wines";
 
@@ -31,6 +31,12 @@ export function venueView(s: State, menus: string[], venue?: { id: string; name:
     sections: s.sections.filter((x) => menus.includes(x)),
     stock: [], venueStock: venue ? venueStock(s, venue.id, { costs }) : null, collections: [], menu: [], shopping: [], favs: [], ratings: {}, notes: {},
   };
+}
+
+/** The caller's role, read from the verified session. Anything unrecognised is treated as the least powerful role. */
+export async function myRole(supabase: any): Promise<Role> {
+  const { data } = await supabase.rpc("my_role");
+  return (ROLES as readonly string[]).includes(data) ? (data as Role) : "viewer";
 }
 
 /** Only some roles may send supply requests; the server checks this, never the browser. */
