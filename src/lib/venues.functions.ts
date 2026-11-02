@@ -1,13 +1,19 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { normalize, type State } from "./store";
-import { customerMenu, snapshotBasket, venueView, type BasketLine } from "./venue";
+import { can, ROLES, type Role } from "./permissions";
+import { assertCanSubmit, customerMenu, snapshotBasket, venueView, type BasketLine } from "./venue";
 
 async function myVenue(supabase: any) {
   const { data: id } = await supabase.rpc("my_venue_id");
   if (!id) return null;
   const { data } = await supabase.from("venues").select("id, name, menus").eq("id", id).maybeSingle();
   return data as { id: string; name: string; menus: string[] } | null;
+}
+/** The caller's role, read from the verified session. Anything unrecognised is treated as the least powerful role. */
+async function myRole(supabase: any): Promise<Role> {
+  const { data } = await supabase.rpc("my_role");
+  return (ROLES as readonly string[]).includes(data) ? (data as Role) : "viewer";
 }
 async function loadState(): Promise<State> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -43,9 +49,10 @@ export const getPublicMenu = createServerFn({ method: "GET" })
 export const getVenueBar = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    const role = await myRole(context.supabase);
     const venue = await myVenue(context.supabase);
-    if (!venue) return { venue: null, state: null };
-    return { venue: { id: venue.id, name: venue.name }, state: await (async () => { const v = venueView(await loadState(), venue.menus, venue); return JSON.parse(JSON.stringify({ ...v, cocktails: await signImages(v.cocktails), wines: await signImages(v.wines) })) as State; })() };
+    if (!venue) return { venue: null, state: null, role };
+    return { venue: { id: venue.id, name: venue.name }, role, state: await (async () => { const v = venueView(await loadState(), venue.menus, venue, { costs: can(role, "seeCosts") }); return JSON.parse(JSON.stringify({ ...v, cocktails: await signImages(v.cocktails), wines: await signImages(v.wines) })) as State; })() };
   });
 
 export const submitRequest = createServerFn({ method: "POST" })
@@ -57,6 +64,7 @@ export const submitRequest = createServerFn({ method: "POST" })
     return d;
   })
   .handler(async ({ data, context }) => {
+    assertCanSubmit(await myRole(context.supabase));
     const venue = await myVenue(context.supabase);
     if (!venue) throw new Error("Your account isn't linked to an active venue. Ask the admin.");
     const items = snapshotBasket(venueView(await loadState(), venue.menus, venue), data.lines);

@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { initialState, normalize, type State } from "@/lib/store";
-import { packCount, stockStatus, stockValue, venueStock } from "@/lib/stock";
-import { customerMenu, snapshotBasket, venueLocation, venueView } from "@/lib/venue";
+import { packCount, stockStatus, stockTotals, stockValue, venueStock, type StockRow, type StockStatus } from "@/lib/stock";
+import { assertCanSubmit, customerMenu, snapshotBasket, venueLocation, venueView } from "@/lib/venue";
 import { STOCK_WINES, type Wine } from "@/lib/wines";
 
 type Item = { rows: number[]; product: string; updates: string | null; category: string; price: number; bottleMl: number | null; abv: number | null; itemCode: string | null; qty: number | null; unit: string | null; wine?: { name: string; producer: string; region: string; country: string; section: string } };
@@ -145,6 +145,32 @@ describe("venue stock access", () => {
     const line = { kind: "wine" as const, id: "w1", qty: 1 };
     expect(snapshotBasket(venueView(bar, [], aberdeen), [line])[0]?.name).toBe("House Red");
     expect(() => snapshotBasket(venueView(bar, [], leeds), [line])).toThrow();
+  });
+  it("keeps prices for roles that see costs, but never supplier or item code", () => {
+    const v = venueView(bar, ["Classics", "AMM"], aberdeen, { costs: true });
+    expect(v.ingredients[0]?.price).not.toBeNull();
+    expect(v.wines.map((w) => w.price)).toEqual([7]);
+    expect(JSON.stringify({ ...v, cocktails: [] })).not.toMatch(/Tan&Ns|X-1/);
+    expect(venueView(bar, ["Classics"], aberdeen, { costs: false }).ingredients.every((i) => i.price === null)).toBe(true);
+  });
+  it("costs show a price even for an item no ticked menu uses, without other venues' data", () => {
+    const rows = venueView(bar, [], aberdeen, { costs: true }).venueStock!.rows;
+    expect(rows.find((r) => r.name === "House Red")?.price).toBe(7);
+    expect(venueStock(bar, "aberdeen", { costs: true })?.rows.find((r) => r.name === "Aperol")?.price).toBeTypeOf("number");
+    for (const opts of [{ costs: true }, { costs: false }, undefined]) {
+      expect(JSON.stringify(venueView(bar, [], aberdeen, opts).venueStock)).not.toMatch(/Campari/);
+      expect(venueView(bar, [], aberdeen, opts).stock).toEqual([]);
+    }
+    expect(JSON.stringify(venueStock(bar, "aberdeen", { costs: false }))).not.toMatch(/price/);
+  });
+  it("counts rows in each of the four statuses", () => {
+    const row = (status: StockStatus): StockRow => ({ name: status, category: "x", qty: null, status });
+    expect(stockTotals([row("in"), row("in"), row("low"), row("out"), row("uncounted")])).toEqual({ in: 2, low: 1, out: 1, uncounted: 1 });
+    expect(stockTotals([])).toEqual({ in: 0, low: 0, out: 0, uncounted: 0 });
+  });
+  it("rejects a request from a role that can't submit", () => {
+    expect(() => assertCanSubmit("viewer")).toThrow("Your role can't submit requests.");
+    for (const r of ["admin", "venue_manager", "supervisor", "bartender"] as const) expect(() => assertCanSubmit(r)).not.toThrow();
   });
   it("matches a venue name to its site", () => {
     expect(venueLocation("Six by Nico Merchant City")).toBe("Merchant City");

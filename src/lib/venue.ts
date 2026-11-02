@@ -1,4 +1,5 @@
 import type { State } from "./store";
+import { can, type Role } from "./permissions";
 import { venueStock } from "./stock";
 import { poursAt, STOCK_WINES, wineLabel, wineOrigin } from "./wines";
 
@@ -12,8 +13,9 @@ export const statusLabel: Record<Status, string> = { submitted: "Submitted", in_
 export const venueLocation = (name: string) => name.replace(/^Six by Nico\s+/i, "");
 
 /** The slice of the bar a venue may see: only cocktails on its menus, the ingredients they use,
- *  the wines poured at its site or held on its own stock list, and that stock list. Never any costs. */
-export function venueView(s: State, menus: string[], venue?: { id: string; name: string }): State {
+ *  the wines poured at its site or held on its own stock list, and that stock list. Costs only when opts.costs is true; never suppliers or item codes. */
+export function venueView(s: State, menus: string[], venue?: { id: string; name: string }, opts: { costs?: boolean } = {}): State {
+  const costs = opts.costs === true;
   const cocktails = s.cocktails.filter((c) => menus.includes(c.section || "Classics"));
   const used = new Set(cocktails.flatMap((c) => c.ingredients.map((r) => r.name)));
   const own = venue && s.stock.find((c) => c.venueId === venue.id);
@@ -23,12 +25,17 @@ export function venueView(s: State, menus: string[], venue?: { id: string; name:
     wines: s.wines.filter((w) => {
       if (w.section === STOCK_WINES) return !!w.stockItem && !!own?.items[w.stockItem];
       return menus.includes(w.section || "Classics") && (!venue || poursAt(w, venueLocation(venue.name)));
-    }).map((w) => ({ ...w, price: null })),
-    ingredients: s.ingredients.filter((i) => used.has(i.name)).map(({ supplier: _s, itemCode: _c, ...i }) => ({ ...i, price: null })),
+    }).map((w) => ({ ...w, price: costs ? w.price : null })),
+    ingredients: s.ingredients.filter((i) => used.has(i.name)).map(({ supplier: _s, itemCode: _c, ...i }) => ({ ...i, price: costs ? i.price : null })),
     shelf: s.shelf.filter((n) => used.has(n)),
     sections: s.sections.filter((x) => menus.includes(x)),
-    stock: [], venueStock: venue ? venueStock(s, venue.id) : null, collections: [], menu: [], shopping: [], favs: [], ratings: {}, notes: {},
+    stock: [], venueStock: venue ? venueStock(s, venue.id, { costs }) : null, collections: [], menu: [], shopping: [], favs: [], ratings: {}, notes: {},
   };
+}
+
+/** Only some roles may send supply requests; the server checks this, never the browser. */
+export function assertCanSubmit(role: Role): void {
+  if (!can(role, "submitRequests")) throw new Error("Your role can't submit requests.");
 }
 
 /** Turn a basket into a saved snapshot; anything not on the venue's menus is rejected. */
