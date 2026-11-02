@@ -50,6 +50,27 @@
       "when": 1793627000000,
       "tag": "0006_cocktail_images_bucket",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1793700000000,
+      "tag": "0007_add_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1793700001000,
+      "tag": "0008_role_helpers",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1793700002000,
+      "tag": "0009_tighten_requests",
+      "breakpoints": true
     }
   ]
 }
