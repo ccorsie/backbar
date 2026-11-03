@@ -77,8 +77,11 @@ it. Build it away from the live `.env`, in a throwaway worktree outside the repo
 ## Database
 
 - Schema: `drizzle/migrations/0000`–`0017`, applied in order (`deploy/schema.sql`
-  holds the same for a fresh project). `0018` (venues must have an organisation)
-  is applied only after the inventory switch on live, and isn't in the journal yet.
+  holds the same for a fresh project). `0018_inventory_switch.sql` is the last
+  step of the switch on live and isn't in the journal: read its header first. It
+  makes venues need an organisation, leaves `save_bar_state` as the only way to
+  write `bar_state`, and removes the old ingredients and stock from it, so the
+  migrate script can't run after it.
 - Inventory: organisations, shared ingredient definitions, each venue's own
   catalogue and stock (`venue_ingredients`), costs in two separate tables, an
   append-only `stock_movements` history and `stock_item_requests`. Signed-in users
@@ -87,7 +90,11 @@ it. Build it away from the live `.env`, in a throwaway worktree outside the repo
 - `scripts/migrate-inventory.ts` moves ingredients and stock lists out of
   `bar_state` into those tables and checks every value. `--target test` or
   `--target live --confirm-live` is required; it is a dry run unless `--apply` is
-  given, `--check` only compares, and it is safe to re-run.
+  given, `--check` only compares, and it is safe to re-run. After `--apply` or
+  `--check` it prints the figures to compare with the expected ones:
+  organisations, venues linked, definitions per organisation, rows by status,
+  migrated movements, and each counted venue's value rounded per line and
+  unrounded.
 - Menu data: `supabase/seed/`. `scripts/import_sbn_menus.py` rebuilds the Six by
   Nico seed from `SBN Cocktail Master.xlsx` and prints a check report;
   `bun scripts/seed-sql.ts` prints SQL that loads an empty database (classics +

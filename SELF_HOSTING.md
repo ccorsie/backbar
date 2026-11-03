@@ -304,6 +304,14 @@ The server needs `SUPABASE_SERVICE_ROLE_KEY` in its `.env` (it already does for 
 
 `deploy/schema.sql` also includes the inventory tables (the section starting at `-- ===== Multi-venue inventory`). Every venue belongs to an organisation (brand), chosen when you add it; each venue keeps its own ingredients, stock, minimums and history, and staff change them only through the app, as their role allows.
 
+**A fresh install has no organisations, and the app can't create them.** Until they exist, the Super Admin's ingredient library won't load (it is the organisation named exactly `Six by Nico`) and Add venue has no organisation to choose. Create them once in the Supabase SQL editor, which runs as the database owner, before adding venues or ingredients:
+
+```sql
+insert into public.organisations (name) values ('Six by Nico'), ('Somewhere'), ('Beat 6');
+```
+
+`Six by Nico` is required, spelled exactly like that. Add any other brands you run. Signed-in users have no write access to this table, so it can't be done from the app or with the publishable key.
+
 Setup order: 1) Accounts → invite staff with their role; 2) Venues → add a venue in its organisation, tick its menus, tick its staff; 3) staff sign in, fill the Basket, press Submit; 4) you see it under Venue requests and change the status. Deactivating a venue immediately stops its staff seeing menus or sending requests.
 
 ## Customer QR menus, cocktail photos and venue deletion

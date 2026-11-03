@@ -257,3 +257,31 @@ export function checkMigration(state: MigState, rows: DbRows): string[] {
   }
   return out;
 }
+
+export type MigrationSummary = {
+  organisations: string[]; venues: number; venuesLinked: number; definitions: Record<string, number>; rows: number;
+  byStatus: { inStock: number; out: number; notCounted: number }; migratedMovements: number;
+  /** Each venue with at least one counted row: value rounded to the penny per line (as the match check does), and the exact sum (as a sheet without rounding would). */
+  countedVenues: { venue: string; rows: number; inStock: number; out: number; notCounted: number; valueRounded: number; valueExact: number }[];
+};
+
+/** The figures the script prints after --apply or --check, so the operator can compare them with the expected ones (organisations, links, definitions, rows, statuses, movements, values). */
+export function migrationSummary(rows: DbRows): MigrationSummary {
+  const orgName = new Map(rows.organisations.map((o) => [o.id, o.name]));
+  const definitions: Record<string, number> = {};
+  for (const o of rows.organisations) definitions[o.name] = 0;
+  for (const i of rows.ingredients) { const n = orgName.get(i.organisation_id); if (n) definitions[n] = (definitions[n] ?? 0) + 1; }
+  const list = rows.venue_ingredients.map((r) => ({ ...r, qty: num(r.qty), price: num(r.price) }));
+  const t = total(list);
+  const countedVenues = rows.venues.flatMap((v) => {
+    const have = list.filter((r) => r.venue_id === v.id);
+    if (!have.some((r) => r.qty !== null)) return [];
+    const vt = total(have);
+    const exact = have.reduce((s, r) => s + (r.qty !== null && r.price !== null ? r.qty * packCount(r.unit ?? undefined) * r.price : 0), 0);
+    return [{ venue: v.name, rows: have.length, inStock: vt.inStock, out: vt.out, notCounted: vt.uncounted, valueRounded: vt.valuePence / 100, valueExact: Math.round(exact * 1e6) / 1e6 }];
+  });
+  return {
+    organisations: rows.organisations.map((o) => o.name), venues: rows.venues.length, venuesLinked: rows.venues.filter((v) => v.organisation_id !== null).length, definitions, rows: list.length,
+    byStatus: { inStock: t.inStock, out: t.out, notCounted: t.uncounted }, migratedMovements: list.reduce((s, r) => s + r.migrated_movements, 0), countedVenues,
+  };
+}

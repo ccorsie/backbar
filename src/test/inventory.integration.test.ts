@@ -740,6 +740,46 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
         ok(await review("manager1", rid, false));
       });
     });
+    describe("text length limits, the same as the server function validators", () => {
+      const long = (n: number) => "x".repeat(n + 1);
+      const fields = { _category: "Spirit", _product: "Brand Z", _unit: "700ml", _note: "ok" };
+      const over: [string, Record<string, string>, string][] = [
+        ["category", { _category: long(200) }, "Category is too long"],
+        ["product", { _product: long(200) }, "Product is too long"],
+        ["unit", { _unit: long(50) }, "Unit is too long"],
+        ["note", { _note: long(1000) }, "Note is too long"],
+      ];
+      const tooLong = (r: Result, message: string) => {
+        code(r, "22023");
+        expect(r.error?.message).toBe(message);
+      };
+      it.each(over)("an oversized %s is refused by request, add and direct add, and nothing is written", async (_f, bad, message) => {
+        const before = { req: (await service().from("stock_item_requests").select("id", { count: "exact", head: true })).count, rows: (await service().from("venue_ingredients").select("id", { count: "exact", head: true })).count };
+        const name = nm(`long ${_f}`);
+        tooLong(await db("bartender1").rpc("request_stock_item", { _venue: venueId.one, _name: name, ...fields, ...bad, _quantity: 1 }), message);
+        tooLong(await db("viewer1").rpc("request_stock_item", { _venue: venueId.one, _name: null, _category: null, _product: null, _unit: null, _note: null, ...bad, _quantity: 1, _venue_ingredient: viOf("one", "Inv Counter") }), message);
+        tooLong(await db("manager1").rpc("add_venue_ingredient", { _venue: venueId.one, _name: name, ...fields, ...bad, _quantity: 1 }), message);
+        tooLong(await db("supervisor1").rpc("add_venue_ingredient_direct", { _venue: venueId.one, _name: name, ...fields, ...bad, _quantity: null }), message);
+        expect((await service().from("stock_item_requests").select("id", { count: "exact", head: true })).count).toBe(before.req);
+        expect((await service().from("venue_ingredients").select("id", { count: "exact", head: true })).count).toBe(before.rows);
+        expect(await orgIngredients(orgId.a, name)).toEqual([]);
+      });
+      it("text exactly at each limit is accepted", async () => {
+        const rid = id(await db("bartender1").rpc("request_stock_item", { _venue: venueId.one, _name: nm("at limit"), _category: "c".repeat(200), _product: "p".repeat(200), _unit: "u".repeat(50), _note: "n".repeat(1000), _quantity: 1 }));
+        ok(await review("manager1", rid, false, "r".repeat(1000)));
+      });
+      it("an oversized rejection or approval reason is refused, and the request stays pending", async () => {
+        const rid = id(await requestNew("bartender1", nm("long reason")));
+        tooLong(await review("manager1", rid, false, long(1000)), "Reason is too long");
+        tooLong(await review("supervisor1", rid, true, long(1000)), "Reason is too long");
+        expect(await reqRow(rid)).toMatchObject({ status: "pending", reason: null });
+        ok(await review("manager1", rid, false));
+      });
+      it("an oversized category on a new shared definition is refused", async () => {
+        tooLong(await db("admin").rpc("add_ingredient_definition", { _org: orgId.b, _name: nm("long def"), _category: long(200) }), "Category is too long");
+        expect(await orgIngredients(orgId.b, nm("long def"))).toEqual([]);
+      });
+    });
   });
 
   describe("function grants", () => {
@@ -768,6 +808,7 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
       ["inventory_check_fields", { _fields: {}, _numeric: [], _text: [], _arrays: [] }],
       ["inventory_email", {}],
       ["inventory_norm_name", { _name: "x" }],
+      ["inventory_check_text", { _category: null, _product: null, _unit: null, _note: null }],
     ];
     it.each(publicCalls().map(([fn]) => fn))("anonymous callers have no execute privilege on %s", async (fn) => {
       noExecute(await anon().rpc(fn, publicCalls().find(([n]) => n === fn)![1]));

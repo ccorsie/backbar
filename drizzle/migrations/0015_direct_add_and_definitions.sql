@@ -13,6 +13,7 @@ BEGIN
   IF _email = '' THEN PERFORM public.inventory_deny(); END IF;
   -- null = Not counted; zero = Out of stock.
   IF _quantity IS NOT NULL AND NOT (_quantity >= 0 AND _quantity < 'Infinity'::numeric) THEN RAISE EXCEPTION 'Quantity must be a finite number, zero or more' USING ERRCODE = '22023'; END IF;
+  PERFORM public.inventory_check_text(_category, _product, _unit, _note);
   _clean := btrim(regexp_replace(coalesce(_name, ''), '\s+', ' ', 'g'));
   IF _clean = '' OR length(_clean) > 200 THEN RAISE EXCEPTION 'Name must be 1 to 200 characters' USING ERRCODE = '22023'; END IF;
   SELECT v.organisation_id INTO _org FROM public.venues v WHERE v.id = _venue FOR SHARE;
@@ -49,6 +50,7 @@ BEGIN
   IF _org IS NULL OR NOT EXISTS (SELECT 1 FROM public.organisations WHERE id = _org) THEN RAISE EXCEPTION 'No such organisation' USING ERRCODE = '22023'; END IF;
   _clean := btrim(regexp_replace(coalesce(_name, ''), '\s+', ' ', 'g'));
   IF _clean = '' OR length(_clean) > 200 THEN RAISE EXCEPTION 'Name must be 1 to 200 characters' USING ERRCODE = '22023'; END IF;
+  PERFORM public.inventory_check_text(_category, NULL, NULL, NULL);
   IF _abv IS NOT NULL AND NOT (_abv >= 0 AND _abv <= 100) THEN RAISE EXCEPTION 'ABV must be between 0 and 100' USING ERRCODE = '22023'; END IF;
   IF _bottle_ml IS NOT NULL AND NOT (_bottle_ml >= 0 AND _bottle_ml < 'Infinity'::numeric) THEN RAISE EXCEPTION 'Bottle size must be a finite number, zero or more' USING ERRCODE = '22023'; END IF;
   IF _reference_price IS NOT NULL AND NOT (_reference_price >= 0 AND _reference_price < 'Infinity'::numeric) THEN RAISE EXCEPTION 'Price must be a finite number, zero or more' USING ERRCODE = '22023'; END IF;

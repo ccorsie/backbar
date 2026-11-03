@@ -156,6 +156,7 @@ grant execute on function public.handle_new_user() to service_role;
 -- ===== Multi-venue inventory (Plan B1): organisations, ingredients, venue stock, costs, history and stock item requests =====
 -- Migrations 0010 to 0017, unchanged and in order. Writes go only through the security-definer functions below; nobody has direct write access to these tables.
 -- On an existing database, run only from this section once. scripts/migrate-inventory.ts then moves ingredients and stock lists out of bar_state.
+-- A fresh database also needs its organisations created here, "Six by Nico" at least (see SELF_HOSTING.md).
 
 -- ---- 0010_organisations.sql ----
 -- Purely additive: organisations, a nullable venues.organisation_id, and two helpers. The not-null constraint on venues.organisation_id comes only after the data move.
@@ -499,6 +500,17 @@ CREATE OR REPLACE FUNCTION public.inventory_email() RETURNS text
 LANGUAGE sql STABLE SET search_path = public
 AS $$ SELECT coalesce((SELECT u.email FROM auth.users u WHERE u.id = auth.uid()), '') $$;
 
+-- Text a client sends to the write functions, capped at the same lengths as the server function validators (src/lib/inventory.ts): category and product 200, unit 50, note and reason 1000.
+CREATE OR REPLACE FUNCTION public.inventory_check_text(_category text, _product text, _unit text, _note text) RETURNS void
+LANGUAGE plpgsql IMMUTABLE SET search_path = public
+AS $$
+BEGIN
+  IF length(_category) > 200 THEN RAISE EXCEPTION 'Category is too long' USING ERRCODE = '22023'; END IF;
+  IF length(_product) > 200 THEN RAISE EXCEPTION 'Product is too long' USING ERRCODE = '22023'; END IF;
+  IF length(_unit) > 50 THEN RAISE EXCEPTION 'Unit is too long' USING ERRCODE = '22023'; END IF;
+  IF length(_note) > 1000 THEN RAISE EXCEPTION 'Note is too long' USING ERRCODE = '22023'; END IF;
+END $$;
+
 CREATE TABLE public.stock_item_requests (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   venue_id uuid NOT NULL REFERENCES public.venues(id) ON DELETE RESTRICT,
@@ -551,6 +563,7 @@ BEGIN
   _email := public.inventory_email();
   IF _email = '' THEN PERFORM public.inventory_deny(); END IF;
   IF _quantity IS NULL OR NOT (_quantity > 0 AND _quantity < 'Infinity'::numeric) THEN RAISE EXCEPTION 'Quantity must be a finite number above zero' USING ERRCODE = '22023'; END IF;
+  PERFORM public.inventory_check_text(_category, _product, _unit, _note);
   BEGIN
     IF _venue_ingredient IS NOT NULL THEN
       -- A missing item and an item at another venue look the same.
@@ -591,6 +604,7 @@ BEGIN
   IF _venue IS NULL OR NOT public.has_venue_role(_venue, ARRAY['venue_manager', 'supervisor']::public.app_role[]) THEN PERFORM public.inventory_deny(); END IF;
   _email := public.inventory_email();
   IF _email = '' THEN PERFORM public.inventory_deny(); END IF;
+  IF length(_reason) > 1000 THEN RAISE EXCEPTION 'Reason is too long' USING ERRCODE = '22023'; END IF;
   SELECT * INTO _r FROM public.stock_item_requests WHERE id = _id FOR UPDATE;
   IF _r.status <> 'pending' THEN RAISE EXCEPTION 'This request has already been reviewed' USING ERRCODE = '22023'; END IF;
 
@@ -644,7 +658,7 @@ BEGIN
 END $$;
 
 -- Follow 0005: fixed search_path above; execute revoked from PUBLIC and anon.
-REVOKE EXECUTE ON FUNCTION public.inventory_norm_name(text), public.inventory_email() FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.inventory_norm_name(text), public.inventory_email(), public.inventory_check_text(text, text, text, text) FROM PUBLIC, anon, authenticated;
 REVOKE EXECUTE ON FUNCTION public.request_stock_item(uuid, text, text, text, text, text, numeric, uuid), public.review_stock_item(uuid, boolean, text, numeric), public.add_venue_ingredient(uuid, text, text, text, text, text, numeric) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.request_stock_item(uuid, text, text, text, text, text, numeric, uuid), public.review_stock_item(uuid, boolean, text, numeric), public.add_venue_ingredient(uuid, text, text, text, text, text, numeric) TO authenticated, service_role;
 
@@ -764,6 +778,7 @@ BEGIN
   IF _email = '' THEN PERFORM public.inventory_deny(); END IF;
   -- null = Not counted; zero = Out of stock.
   IF _quantity IS NOT NULL AND NOT (_quantity >= 0 AND _quantity < 'Infinity'::numeric) THEN RAISE EXCEPTION 'Quantity must be a finite number, zero or more' USING ERRCODE = '22023'; END IF;
+  PERFORM public.inventory_check_text(_category, _product, _unit, _note);
   _clean := btrim(regexp_replace(coalesce(_name, ''), '\s+', ' ', 'g'));
   IF _clean = '' OR length(_clean) > 200 THEN RAISE EXCEPTION 'Name must be 1 to 200 characters' USING ERRCODE = '22023'; END IF;
   SELECT v.organisation_id INTO _org FROM public.venues v WHERE v.id = _venue FOR SHARE;
@@ -800,6 +815,7 @@ BEGIN
   IF _org IS NULL OR NOT EXISTS (SELECT 1 FROM public.organisations WHERE id = _org) THEN RAISE EXCEPTION 'No such organisation' USING ERRCODE = '22023'; END IF;
   _clean := btrim(regexp_replace(coalesce(_name, ''), '\s+', ' ', 'g'));
   IF _clean = '' OR length(_clean) > 200 THEN RAISE EXCEPTION 'Name must be 1 to 200 characters' USING ERRCODE = '22023'; END IF;
+  PERFORM public.inventory_check_text(_category, NULL, NULL, NULL);
   IF _abv IS NOT NULL AND NOT (_abv >= 0 AND _abv <= 100) THEN RAISE EXCEPTION 'ABV must be between 0 and 100' USING ERRCODE = '22023'; END IF;
   IF _bottle_ml IS NOT NULL AND NOT (_bottle_ml >= 0 AND _bottle_ml < 'Infinity'::numeric) THEN RAISE EXCEPTION 'Bottle size must be a finite number, zero or more' USING ERRCODE = '22023'; END IF;
   IF _reference_price IS NOT NULL AND NOT (_reference_price >= 0 AND _reference_price < 'Infinity'::numeric) THEN RAISE EXCEPTION 'Price must be a finite number, zero or more' USING ERRCODE = '22023'; END IF;
@@ -966,7 +982,6 @@ END $$;
 REVOKE EXECUTE ON FUNCTION public.save_bar_state(jsonb), public.rename_ingredient(uuid, text), public.rename_ingredient_impact(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.save_bar_state(jsonb), public.rename_ingredient(uuid, text), public.rename_ingredient_impact(uuid) TO authenticated, service_role;
 
--- ---- 0018_venues_organisation_not_null.sql: NOT applied here. ----
--- On a database moved from the old document, apply it only once every venue has an organisation (Plan B1 Task 9 Step 7), with the drop of the direct bar_state write policies:
---   ALTER TABLE public.venues ALTER COLUMN organisation_id SET NOT NULL;
---   DROP POLICY "Admins insert bar" ON public.bar_state; DROP POLICY "Admins update bar" ON public.bar_state;
+-- ---- 0018_inventory_switch.sql: NOT applied here. ----
+-- On a database moved from the old document it is the last step (Plan B1 Task 9 Step 7): venues.organisation_id NOT NULL, the direct bar_state write policies dropped,
+-- and the old ingredients and stock removed from bar_state, in one transaction. Read its header first and run it from drizzle/migrations/0018_inventory_switch.sql.

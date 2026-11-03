@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkMigration, orgForVenue, planMigration } from "@/lib/inventory-migrate";
+import { checkMigration, migrationSummary, orgForVenue, planMigration } from "@/lib/inventory-migrate";
 import { itemName, liveShape, planAndRows, rowsFromPlan, venueIdFor } from "./inventory-migrate-fixture";
 
 const defs = (plan: ReturnType<typeof planMigration>, org: string) => plan.ingredients.filter((i) => i.organisation === org);
@@ -172,4 +172,26 @@ describe("checkMigration", () => {
 it("rowsFromPlan is a faithful simulation (fixture sanity)", () => {
   const { state, venues } = liveShape();
   expect(rowsFromPlan(planMigration(state, venues), venues).venue_ingredients).toHaveLength(2660);
+});
+
+describe("migrationSummary (printed after --apply and --check)", () => {
+  it("gives the figures to compare with the expected ones on live-shaped data", () => {
+    const { rows } = planAndRows();
+    const s = migrationSummary(rows);
+    expect(s.organisations).toEqual(["Six by Nico", "Somewhere", "Beat 6"]);
+    expect(s.venuesLinked).toBe(19);
+    expect(s.venues).toBe(19);
+    expect(s.definitions).toEqual({ "Six by Nico": 209, Somewhere: 140, "Beat 6": 140 });
+    expect(s.rows).toBe(2660);
+    expect(s.byStatus).toEqual({ inStock: 114, out: 26, notCounted: 2520 });
+    expect(s.migratedMovements).toBe(2660);
+    expect(s.countedVenues).toEqual([{ venue: "Six by Nico Aberdeen", rows: 140, inStock: 114, out: 26, notCounted: 0, valueRounded: 9959.74, valueExact: 9959.74 }]);
+  });
+  it("shows a value rounded per line and the exact sum, which can differ by pennies", () => {
+    const { rows } = planAndRows();
+    const aberdeen = rows.venues.find((v) => v.name === "Six by Nico Aberdeen")!.id;
+    const lines = rows.venue_ingredients.filter((r) => r.venue_id === aberdeen).slice(0, 3).map((r) => ({ ...r, qty: 1, unit: "70cl", price: 0.333 }));
+    const s = migrationSummary({ ...rows, venue_ingredients: lines });
+    expect(s.countedVenues[0]).toMatchObject({ valueRounded: 0.99, valueExact: 0.999 });
+  });
 });
