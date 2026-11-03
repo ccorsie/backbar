@@ -182,6 +182,7 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
   });
 
   describe("stock_movements is append-only", () => {
+    // This proves the grant layer (no UPDATE/DELETE privilege for anyone). The trigger behind it can only be reached with owner rights, so it is proven by a rolled-back SQL check in the Task 1 report, not here.
     it("nobody can update or delete a movement, not even the service key", async () => {
       const id = viOf("one", "Inv Gin");
       const before = await movements(id);
@@ -219,6 +220,17 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
     it("negative quantities are refused by the table itself", async () => {
       code(await service().from("venue_ingredients").update({ qty: -1 }).eq("id", viOf("one", "Inv Counter")).select(), "23514");
       code(await service().from("venue_ingredients").update({ min_qty: -1 }).eq("id", viOf("one", "Inv Counter")).select(), "23514");
+    });
+    it.each(["NaN", "Infinity", "-Infinity"])("%s is refused by every numeric CHECK", async (bad) => {
+      const svc = service();
+      const id = viOf("one", "Inv Counter");
+      code(await svc.from("venue_ingredients").update({ qty: bad }).eq("id", id).select(), "23514");
+      code(await svc.from("venue_ingredients").update({ min_qty: bad }).eq("id", id).select(), "23514");
+      code(await svc.from("venue_ingredients").update({ bottle_ml: bad }).eq("id", id).select(), "23514");
+      code(await svc.from("venue_ingredient_costs").update({ price: bad }).eq("venue_ingredient_id", id).select(), "23514");
+      code(await svc.from("ingredient_costs").update({ reference_price: bad }).eq("ingredient_id", ingId.get("a:Inv Gin")!).select(), "23514");
+      code(await svc.from("ingredients").update({ bottle_ml: bad }).eq("id", ingId.get("a:Inv Gin")!).select(), "23514");
+      code(await svc.from("ingredients").update({ abv: bad }).eq("id", ingId.get("a:Inv Gin")!).select(), "23514");
     });
     it("an ingredient name differing only by case or spacing is a duplicate", async () => {
       const svc = service();
@@ -267,6 +279,44 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
       code(await anon().rpc("adjust_stock", { _vi: id, _qty: 1, _reason: "count" }), RLS);
       expect(await qtyOf(id)).toBe(before);
     });
+    it.each(["NaN", "Infinity", "-Infinity"])("adjust_stock refuses %s and writes nothing (history is permanent)", async (bad) => {
+      const id = viOf("one", "Inv Counter");
+      const before = { q: await qtyOf(id), n: (await movements(id)).length };
+      const r = await db("manager1").rpc("adjust_stock", { _vi: id, _qty: bad, _reason: "count" });
+      code(r, "22023");
+      expect({ q: await qtyOf(id), n: (await movements(id)).length }).toEqual(before);
+    });
+    it("conflict check: a matching expected value succeeds, a stale one raises BB409 and writes nothing", async () => {
+      const id = viOf("one", "Inv Counter");
+      const cur = await qtyOf(id);
+      const n = (await movements(id)).length;
+      const stale = await db("manager1").rpc("adjust_stock", { _vi: id, _qty: 11, _reason: "count", _expected: (cur ?? 0) + 1, _check_expected: true });
+      code(stale, "BB409");
+      expect({ q: await qtyOf(id), n: (await movements(id)).length }).toEqual({ q: cur, n });
+      const fresh = await db("manager1").rpc("adjust_stock", { _vi: id, _qty: 11, _reason: "count", _expected: cur, _check_expected: true });
+      ok(fresh);
+      expect(await qtyOf(id)).toBe(11);
+      expect((await movements(id)).length).toBe(n + 1);
+      // Not asked to check: expected is ignored.
+      ok(await db("manager1").rpc("adjust_stock", { _vi: id, _qty: 12, _reason: "count", _expected: 999 }));
+      // Expected null on a counted row is a conflict.
+      code(await db("manager1").rpc("adjust_stock", { _vi: id, _qty: 13, _reason: "count", _expected: null, _check_expected: true }), "BB409");
+      expect(await qtyOf(id)).toBe(12);
+    });
+    it("conflict check on a Not counted row: expected null succeeds, any number conflicts", async () => {
+      const id = viOf("one", "Inv Rum");
+      expect(await qtyOf(id)).toBeNull();
+      const n = (await movements(id)).length;
+      code(await db("manager1").rpc("adjust_stock", { _vi: id, _qty: 2, _reason: "count", _expected: 0, _check_expected: true }), "BB409");
+      expect(await qtyOf(id)).toBeNull();
+      ok(await db("manager1").rpc("adjust_stock", { _vi: id, _qty: 2, _reason: "count", _expected: null, _check_expected: true }));
+      expect(await qtyOf(id)).toBe(2);
+      expect((await movements(id)).slice(n)).toHaveLength(1);
+      await service().from("venue_ingredients").update({ qty: null, counted_at: null }).eq("id", id);
+    });
+    it("a stale expected value is refused for someone without rights before the conflict is revealed", async () => {
+      code(await db("bartender1").rpc("adjust_stock", { _vi: viOf("one", "Inv Counter"), _qty: 1, _reason: "count", _expected: 12345, _check_expected: true }), RLS);
+    });
     it("a Test One manager can't adjust Test Three's row in the same organisation, nor Test Two's", async () => {
       code(await adjust("manager1", viOf("three", "Inv Gin"), 1), RLS);
       code(await adjust("manager1", viOf("two", "Inv Tequila"), 1), RLS);
@@ -301,6 +351,12 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
     });
     it.each(["bartender1", "viewer1", "manager2"])("%s is refused", async (k) => {
       code(await db(k).rpc("set_stock_minimum", { _vi: viOf("one", "Inv Gin"), _min: 9 }), RLS);
+    });
+    it.each(["NaN", "Infinity", "-Infinity"])("refuses a minimum of %s and writes nothing", async (bad) => {
+      const id = viOf("one", "Inv Gin");
+      const n = (await movements(id)).length;
+      code(await db("manager1").rpc("set_stock_minimum", { _vi: id, _min: bad }), "22023");
+      expect((await movements(id)).length).toBe(n);
     });
     it("refuses a negative minimum", async () => {
       code(await db("manager1").rpc("set_stock_minimum", { _vi: viOf("one", "Inv Gin"), _min: -1 }), "22023");
@@ -362,13 +418,35 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
   });
 
   describe("function grants", () => {
-    it.each(["adjust_stock", "set_stock_minimum", "update_venue_ingredient", "remove_venue_ingredient", "restore_venue_ingredient", "update_ingredient"])("anonymous callers cannot run %s", async (fn) => {
-      const args: Record<string, unknown> = fn === "adjust_stock" ? { _vi: viOf("one", "Inv Gin"), _qty: 1, _reason: "count" } : fn === "set_stock_minimum" ? { _vi: viOf("one", "Inv Gin"), _min: 1 } : fn === "update_ingredient" ? { _id: ingId.get("a:Inv Gin")!, _fields: {} } : fn === "update_venue_ingredient" ? { _vi: viOf("one", "Inv Gin"), _fields: {} } : { _vi: viOf("one", "Inv Gin") };
-      code(await anon().rpc(fn, args), RLS);
+    // "permission denied for function" is the execute-privilege error itself, not one of the function's own checks.
+    const noExecute = (r: Result) => {
+      expect(r.error?.code, r.error?.message).toBe(RLS);
+      expect(r.error?.message).toMatch(/permission denied for function/);
+    };
+    const one = () => viOf("one", "Inv Gin");
+    const publicCalls = (): [string, Record<string, unknown>][] => [
+      ["adjust_stock", { _vi: one(), _qty: 1, _reason: "count" }],
+      ["set_stock_minimum", { _vi: one(), _min: 1 }],
+      ["update_venue_ingredient", { _vi: one(), _fields: {} }],
+      ["remove_venue_ingredient", { _vi: one() }],
+      ["restore_venue_ingredient", { _vi: one() }],
+      ["update_ingredient", { _id: ingId.get("a:Inv Gin")!, _fields: {} }],
+    ];
+    // Real arguments, so a missing revoke would let the call run (and a Super Admin would succeed) instead of failing on a misspelt name.
+    const helperCalls = (): [string, Record<string, unknown>][] => [
+      ["inventory_deny", {}],
+      ["inventory_lock_row", { _vi: one(), _roles: ["venue_manager"] }],
+      ["inventory_log", { _vi: one(), _venue: venueId.one, _before: 1, _after: 1, _reason: "count", _note: null }],
+      ["inventory_check_fields", { _fields: {}, _numeric: [], _text: [], _arrays: [] }],
+    ];
+    it.each(publicCalls().map(([fn]) => fn))("anonymous callers have no execute privilege on %s", async (fn) => {
+      noExecute(await anon().rpc(fn, publicCalls().find(([n]) => n === fn)![1]));
     });
-    it.each(["inventory_lock_row", "inventory_log", "inventory_check_fields", "inventory_deny"])("signed-in callers cannot run the internal helper %s", async (fn) => {
-      const r = await db("admin").rpc(fn, {});
-      expect(r.error).not.toBeNull();
+    it.each(helperCalls().map(([fn]) => fn))("neither anonymous nor signed-in callers (Super Admin included) have execute privilege on the internal helper %s", async (fn) => {
+      const args = helperCalls().find(([n]) => n === fn)![1];
+      noExecute(await anon().rpc(fn, args));
+      noExecute(await db("admin").rpc(fn, args));
+      noExecute(await db("manager1").rpc(fn, args));
     });
   });
 });

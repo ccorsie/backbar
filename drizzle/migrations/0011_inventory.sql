@@ -6,7 +6,7 @@ CREATE TABLE public.ingredients (
   category text,
   abv numeric CHECK (abv IS NULL OR (abv >= 0 AND abv <= 100)),
   substitutes text[] NOT NULL DEFAULT '{}',
-  bottle_ml numeric CHECK (bottle_ml IS NULL OR bottle_ml >= 0),
+  bottle_ml numeric CHECK (bottle_ml IS NULL OR (bottle_ml >= 0 AND bottle_ml < 'Infinity'::numeric)),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -16,7 +16,7 @@ CREATE UNIQUE INDEX ingredients_org_name_key ON public.ingredients (organisation
 -- Costs live in their own tables because row-level rules cannot hide a single column.
 CREATE TABLE public.ingredient_costs (
   ingredient_id uuid PRIMARY KEY REFERENCES public.ingredients(id) ON DELETE CASCADE,
-  reference_price numeric CHECK (reference_price IS NULL OR reference_price >= 0)
+  reference_price numeric CHECK (reference_price IS NULL OR (reference_price >= 0 AND reference_price < 'Infinity'::numeric))
 );
 
 CREATE TABLE public.venue_ingredients (
@@ -24,10 +24,10 @@ CREATE TABLE public.venue_ingredients (
   venue_id uuid NOT NULL REFERENCES public.venues(id) ON DELETE RESTRICT,
   ingredient_id uuid NOT NULL REFERENCES public.ingredients(id) ON DELETE RESTRICT,
   product text,
-  bottle_ml numeric CHECK (bottle_ml IS NULL OR bottle_ml >= 0),
+  bottle_ml numeric CHECK (bottle_ml IS NULL OR (bottle_ml >= 0 AND bottle_ml < 'Infinity'::numeric)),
   unit text,
-  qty numeric CHECK (qty IS NULL OR qty >= 0), -- null = not counted, 0 = out of stock
-  min_qty numeric CHECK (min_qty IS NULL OR min_qty >= 0),
+  qty numeric CHECK (qty IS NULL OR (qty >= 0 AND qty < 'Infinity'::numeric)), -- null = not counted, 0 = out of stock
+  min_qty numeric CHECK (min_qty IS NULL OR (min_qty >= 0 AND min_qty < 'Infinity'::numeric)),
   counted_at timestamptz,
   removed_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -39,7 +39,7 @@ CREATE INDEX venue_ingredients_ingredient_id_idx ON public.venue_ingredients (in
 
 CREATE TABLE public.venue_ingredient_costs (
   venue_ingredient_id uuid PRIMARY KEY REFERENCES public.venue_ingredients(id) ON DELETE CASCADE,
-  price numeric CHECK (price IS NULL OR price >= 0),
+  price numeric CHECK (price IS NULL OR (price >= 0 AND price < 'Infinity'::numeric)),
   supplier text,
   item_code text
 );
@@ -72,11 +72,15 @@ CREATE TRIGGER stock_movements_no_truncate BEFORE TRUNCATE ON public.stock_movem
 REVOKE EXECUTE ON FUNCTION public.stock_movements_append_only() FROM PUBLIC, anon, authenticated;
 
 -- A venue can only hold its own organisation's ingredients (a venue with no organisation holds none).
+-- FOR SHARE keeps the venue and ingredient rows from changing organisation until this insert commits (org_change_guard then sees the new row).
 CREATE OR REPLACE FUNCTION public.venue_ingredients_org_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public
 AS $$
+DECLARE _venue_org uuid; _ingredient_org uuid;
 BEGIN
-  IF (SELECT v.organisation_id FROM public.venues v WHERE v.id = NEW.venue_id) IS DISTINCT FROM (SELECT i.organisation_id FROM public.ingredients i WHERE i.id = NEW.ingredient_id) THEN
+  SELECT v.organisation_id INTO _venue_org FROM public.venues v WHERE v.id = NEW.venue_id FOR SHARE;
+  SELECT i.organisation_id INTO _ingredient_org FROM public.ingredients i WHERE i.id = NEW.ingredient_id FOR SHARE;
+  IF _venue_org IS DISTINCT FROM _ingredient_org THEN
     RAISE EXCEPTION 'A venue can only hold ingredients from its own organisation' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
@@ -125,3 +129,6 @@ CREATE POLICY "Read own organisation reference prices" ON public.ingredient_cost
   USING (public.has_org_role((SELECT i.organisation_id FROM public.ingredients i WHERE i.id = ingredient_id), '{venue_manager,supervisor}'));
 CREATE POLICY "Read own venue costs" ON public.venue_ingredient_costs FOR SELECT TO authenticated
   USING (public.has_venue_role((SELECT vi.venue_id FROM public.venue_ingredients vi WHERE vi.id = venue_ingredient_id), '{venue_manager,supervisor}'));
+
+-- The history sequence is only advanced by inserts into stock_movements, never by clients directly.
+REVOKE ALL ON SEQUENCE public.stock_movements_seq_seq FROM PUBLIC, anon, authenticated;

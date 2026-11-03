@@ -47,16 +47,18 @@ BEGIN
 END $$;
 
 -- Sets a counted quantity. Locks the row, writes the quantity and the movement in one transaction, so concurrent updates both land in history.
-CREATE OR REPLACE FUNCTION public.adjust_stock(_vi uuid, _qty numeric, _reason text, _note text DEFAULT NULL) RETURNS numeric
+CREATE OR REPLACE FUNCTION public.adjust_stock(_vi uuid, _qty numeric, _reason text, _note text DEFAULT NULL, _expected numeric DEFAULT NULL, _check_expected boolean DEFAULT false) RETURNS numeric
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
 AS $$
 DECLARE _row public.venue_ingredients;
 BEGIN
   IF auth.uid() IS NULL THEN PERFORM public.inventory_deny(); END IF;
   _row := public.inventory_lock_row(_vi, ARRAY['venue_manager', 'supervisor']::public.app_role[]);
-  IF _qty IS NULL OR _qty < 0 THEN RAISE EXCEPTION 'Quantity must be zero or more' USING ERRCODE = '22023'; END IF;
+  IF _qty IS NULL OR NOT (_qty >= 0 AND _qty < 'Infinity'::numeric) THEN RAISE EXCEPTION 'Quantity must be a finite number, zero or more' USING ERRCODE = '22023'; END IF;
   IF _reason IS NULL OR _reason NOT IN ('count', 'adjustment') THEN RAISE EXCEPTION 'Reason must be count or adjustment' USING ERRCODE = '22023'; END IF;
   IF _row.removed_at IS NOT NULL THEN RAISE EXCEPTION 'Restore this item before changing its stock' USING ERRCODE = '22023'; END IF;
+  -- Optimistic check for the page: when asked, refuse (SQLSTATE BB409, nothing written) if someone changed the quantity since the caller read _expected. null means Not counted.
+  IF _check_expected AND _row.qty IS DISTINCT FROM _expected THEN RAISE EXCEPTION 'Quantity changed by someone else' USING ERRCODE = 'BB409'; END IF;
   UPDATE public.venue_ingredients SET qty = _qty, counted_at = now(), updated_at = now() WHERE id = _vi;
   PERFORM public.inventory_log(_vi, _row.venue_id, _row.qty, _qty, _reason, _note);
   RETURN _qty;
@@ -69,7 +71,7 @@ DECLARE _row public.venue_ingredients;
 BEGIN
   IF auth.uid() IS NULL THEN PERFORM public.inventory_deny(); END IF;
   _row := public.inventory_lock_row(_vi, ARRAY['venue_manager', 'supervisor']::public.app_role[]);
-  IF _min < 0 THEN RAISE EXCEPTION 'Minimum must be zero or more' USING ERRCODE = '22023'; END IF;
+  IF _min IS NOT NULL AND NOT (_min >= 0 AND _min < 'Infinity'::numeric) THEN RAISE EXCEPTION 'Minimum must be a finite number, zero or more' USING ERRCODE = '22023'; END IF;
   IF _row.removed_at IS NOT NULL THEN RAISE EXCEPTION 'Restore this item before changing it' USING ERRCODE = '22023'; END IF;
   UPDATE public.venue_ingredients SET min_qty = _min, updated_at = now() WHERE id = _vi;
   PERFORM public.inventory_log(_vi, _row.venue_id, _row.qty, _row.qty, 'minimum', 'minimum ' || coalesce(_row.min_qty::text, 'none') || ' to ' || coalesce(_min::text, 'none'));
@@ -150,5 +152,5 @@ END $$;
 
 -- Follow 0005: fixed search_path above; execute revoked from PUBLIC and anon.
 REVOKE EXECUTE ON FUNCTION public.inventory_deny(), public.inventory_lock_row(uuid, public.app_role[]), public.inventory_log(uuid, uuid, numeric, numeric, text, text), public.inventory_check_fields(jsonb, text[], text[], text[]) FROM PUBLIC, anon, authenticated;
-REVOKE EXECUTE ON FUNCTION public.adjust_stock(uuid, numeric, text, text), public.set_stock_minimum(uuid, numeric), public.update_venue_ingredient(uuid, jsonb), public.remove_venue_ingredient(uuid), public.restore_venue_ingredient(uuid), public.update_ingredient(uuid, jsonb) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.adjust_stock(uuid, numeric, text, text), public.set_stock_minimum(uuid, numeric), public.update_venue_ingredient(uuid, jsonb), public.remove_venue_ingredient(uuid), public.restore_venue_ingredient(uuid), public.update_ingredient(uuid, jsonb) TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.adjust_stock(uuid, numeric, text, text, numeric, boolean), public.set_stock_minimum(uuid, numeric), public.update_venue_ingredient(uuid, jsonb), public.remove_venue_ingredient(uuid), public.restore_venue_ingredient(uuid), public.update_ingredient(uuid, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.adjust_stock(uuid, numeric, text, text, numeric, boolean), public.set_stock_minimum(uuid, numeric), public.update_venue_ingredient(uuid, jsonb), public.remove_venue_ingredient(uuid), public.restore_venue_ingredient(uuid), public.update_ingredient(uuid, jsonb) TO authenticated, service_role;
