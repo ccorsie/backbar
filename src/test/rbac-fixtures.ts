@@ -96,3 +96,16 @@ export const APP_HOLDINGS: AppHolding[] = [
 export const APP_ITEM_NAMES: string[] = [TEST_INGREDIENT.name, TEST_ONE_ITEM.name, TEST_TWO_ITEM.name];
 /** Text markers for inventory suppliers and item codes (prices are checked by column name, since numbers can appear inside timestamps). None may reach Bartender or Viewer. */
 export const INVENTORY_COST_MARKERS = ["Inv Supplier", "INV-00"];
+
+// Purchasing (Plan B2): made-up suppliers per organisation, Test One's account details with one of them, and which supplier each seeded item comes from.
+export type SeedSupplier = { key: string; org: TestOrg; name: string; phone: string; email: string };
+export const SEED_SUPPLIERS: SeedSupplier[] = [
+  { key: "a1", org: "a", name: "Pur Supplier A", phone: "000 0001", email: "pur-a@backbar-test.invalid" },
+  { key: "a2", org: "a", name: "Pur Supplier A Two", phone: "000 0002", email: "pur-a2@backbar-test.invalid" },
+  { key: "b1", org: "b", name: "Pur Supplier B", phone: "000 0003", email: "pur-b@backbar-test.invalid" },
+];
+export const SEED_VENUE_SUPPLIERS = [{ venue: "one" as TestVenue, supplier: "a1", account_number: "PUR-ACC-001", contact: "Pur Contact", order_cutoff: "Tue 12:00", delivery_days: "Wed, Fri", notes: null as string | null }];
+/** Inv Counter comes from Org A's second supplier; every other seeded item from its organisation's first. */
+export const seedSupplierKey = (venue: TestVenue, ingredient: string) => (venueOrg[venue] === "b" ? "b1" : ingredient === "Inv Counter" ? "a2" : "a1");
+/** Supplier names and account details. None may reach Bartender or Viewer. */
+export const PURCHASING_MARKERS = ["Pur Supplier", "PUR-ACC", "Pur Contact"];

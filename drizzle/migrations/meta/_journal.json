@@ -127,6 +127,13 @@
       "when": 1793700010000,
       "tag": "0017_bar_state_save_and_rename",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1793700011000,
+      "tag": "0019_purchasing_tables",
+      "breakpoints": true
     }
   ]
 }
