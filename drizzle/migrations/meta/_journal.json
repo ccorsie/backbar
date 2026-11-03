@@ -134,6 +134,13 @@
       "when": 1793700011000,
       "tag": "0019_purchasing_tables",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1793700012000,
+      "tag": "0020_purchase_orders",
+      "breakpoints": true
     }
   ]
 }
