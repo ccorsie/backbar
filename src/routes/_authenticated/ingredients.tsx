@@ -1,72 +1,78 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import { PageTitle } from "@/components/AppNav";
+import { VenuePicker } from "@/components/VenuePicker";
+import { StockHistory } from "@/components/StockHistory";
+import { PendingRequests } from "@/components/PendingRequests";
+import { RequestItemDialog } from "@/components/RequestItemDialog";
 import { meta } from "@/lib/meta";
+import { supabase } from "@/integrations/supabase/client";
 import type { Ingredient } from "@/lib/cocktails";
-import { hasPendingSave, loadBar, money, recommendations, refreshIngredients, setState, toggleIn, useAccess, useStore } from "@/lib/store";
+import { hasPendingSave, loadBar, money, recommendations, refreshIngredients, setState, toggleIn, useStore, useVenue } from "@/lib/store";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { addLibraryIngredients, renameImpact, renameIngredient, updateIngredient } from "@/lib/inventory.functions";
-import { recipesUsing } from "@/lib/inventory";
+import { addLibraryIngredients, getCatalogue, getOverview, removeVenueIngredient, renameImpact, renameIngredient, restoreVenueIngredient, updateIngredient, updateVenueIngredient } from "@/lib/inventory.functions";
+import { byIngredient, menuIngredientNames, missingFromCatalogue, normName, parseScope, recipesUsing, scopeParam, type CatalogueRow, type OverviewRow, type VenueScope } from "@/lib/inventory";
+import { scopeLabel, type PickerOrg, type PickerVenue } from "@/lib/venue-picker";
+import { stockStatus, stockStatusLabel } from "@/lib/stock";
+import { can } from "@/lib/permissions";
 import { announceBarChange } from "@/lib/live";
 
 export const Route = createFileRoute("/_authenticated/ingredients")({
   head: () => meta("Ingredients", "Your bar inventory: what's on your shelf, prices, categories and what to buy next."),
+  // The venue scope, the same address parameter as Stock: all, org:<id> or venue:<id>. A bare venue id still means that venue.
+  validateSearch: (q: Record<string, unknown>): { venue?: string } => (typeof q["venue"] === "string" ? { venue: q["venue"] } : {}),
   component: Ingredients,
 });
 
 /** Empty box = unknown (null), never zero. */
 const num = (v: string) => (v.trim() === "" || !Number.isFinite(+v) ? null : +v);
+const txt = (v: string) => (v.trim() === "" ? null : v.trim());
+const invalidate = (qc: ReturnType<typeof useQueryClient>) => qc.invalidateQueries({ queryKey: ["inventory"] });
+const cardClass = (on: boolean) => `min-w-0 rounded-lg border p-4 transition ${on ? "border-primary/60 bg-primary/10" : "border-border bg-card"}`;
+const byCategory = <T,>(items: T[], cat: (t: T) => string) => items.reduce<Record<string, T[]>>((g, i) => ((g[cat(i).split(" / ")[0]!] ??= []).push(i), g), {});
 
 function Ingredients() {
+  const { isAdmin, role } = Route.useRouteContext();
   const s = useStore();
-  const admin = useAccess() === "admin";
+  const myVenue = useVenue();
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const requested = parseScope(search.venue);
+  // Staff see their own venue only; the server limits them to it whatever is asked.
+  const scope: VenueScope | null = isAdmin ? requested : myVenue ? { kind: "venue", id: myVenue.id } : null;
+  const choose = (sc: VenueScope) => void navigate({ search: { venue: scopeParam(sc) } });
   const [q, setQ] = useState("");
   const [onlyShelf, setOnlyShelf] = useState(false);
-  const [editing, setEditing] = useState<string | null>(null);
-  const [newName, setNewName] = useState("");
-  const recs = recommendations(s).slice(0, 5);
 
-  const list = s.ingredients.filter((i) => [i.name, i.product ?? ""].some((x) => x.toLowerCase().includes(q.toLowerCase())) && (!onlyShelf || s.shelf.includes(i.name)));
-  const groups = list.reduce<Record<string, Ingredient[]>>((g, i) => ((g[i.category.split(" / ")[0]!] ??= []).push(i), g), {});
+  const pickerQ = useQuery({
+    queryKey: ["picker", "venues", "menus"], enabled: isAdmin,
+    queryFn: async () => {
+      const [v, o] = await Promise.all([
+        supabase.from("venues").select("id, name, organisation_id, menus").is("deleted_at", null).order("name"),
+        (supabase as any).from("organisations").select("id, name").order("name"),
+      ]);
+      if (v.error) throw v.error;
+      if (o.error) throw o.error;
+      return { venues: v.data.map((x) => ({ id: x.id, name: x.name, organisationId: x.organisation_id, menus: (x.menus ?? []) as string[] })), orgs: o.data as PickerOrg[] };
+    },
+  });
+  const orgs = pickerQ.data?.orgs ?? [], venues: (PickerVenue & { menus: string[] })[] = pickerQ.data?.venues ?? [];
+
+  const recs = isAdmin ? recommendations(s).slice(0, 5) : [];
   const shelfValue = s.ingredients.filter((i) => s.shelf.includes(i.name)).reduce((t, i) => t + (i.price ?? 0), 0);
-  // The Super Admin edits the Six by Nico library's shared definitions (reference price, size, strength, substitutes). Each change saves on leaving the box. (Task 7 rebuilds this page per venue.)
-  const updFn = useServerFn(updateIngredient);
-  const addFn = useServerFn(addLibraryIngredients);
-  const renameFn = useServerFn(renameIngredient);
-  const impactFn = useServerFn(renameImpact);
-  const upd = async (i: Ingredient, fields: Record<string, unknown>) => {
-    if (!i.id) return;
-    try { await updFn({ data: { ingredientId: i.id, fields } }); toast.success(`${i.name} saved`); }
-    catch (e) { toast.error(`${i.name} not saved`, { description: (e as Error).message }); }
-    await refreshIngredients();
-  };
-  const add = async (name: string) => {
-    try { await addFn({ data: { names: [name] } }); await refreshIngredients(); setEditing(name); setNewName(""); }
-    catch (e) { toast.error(`${name} not added`, { description: (e as Error).message }); }
-  };
-  /** Recipes link by name, so a rename changes every recipe using it in the same database step, after a warning. */
-  const rename = async (i: Ingredient, to: string) => {
-    const name = to.trim();
-    if (!i.id || !name || name === i.name) return;
-    if (hasPendingSave()) { toast("Wait a moment", { description: "Your last change is still saving. Try the rename again in a second." }); return; }
-    let orgs: string[];
-    try { orgs = await impactFn({ data: { ingredientId: i.id } }); }
-    catch (e) { toast.error("Not renamed", { description: (e as Error).message }); return; }
-    const n = recipesUsing(s.cocktails, i.name);
-    if (!confirm(`Rename ${i.name} to ${name}?\n\nThis renames it in ${orgs.join(", ")}.${n ? ` ${n} recipe${n === 1 ? " uses" : "s use"} it and will be updated to the new name.` : ""}`)) return;
-    try {
-      const changed = await renameFn({ data: { ingredientId: i.id, name } });
-      toast.success(`Renamed to ${name}`, { description: changed ? `${changed} recipe${changed === 1 ? "" : "s"} updated.` : undefined });
-      setEditing(name);
-    } catch (e) { toast.error("Not renamed", { description: (e as Error).message }); }
-    await loadBar(true);
-    void announceBarChange();
-  };
 
+  if (!scope) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Your account isn't linked to a venue yet. Ask the admin to add you.</p></main>;
+  const label = isAdmin ? scopeLabel(scope, orgs, venues) : myVenue?.name ?? "Your venue";
+  const sub = isAdmin ? `${label} · ${s.shelf.length} on your shelf · worth about ${money(shelfValue, s)}` : label;
   return (
     <main className="mx-auto max-w-6xl px-5 py-10">
-      <PageTitle title="Ingredients" sub={`${s.shelf.length} on your shelf · worth about ${money(shelfValue, s)}`} />
+      <PageTitle title="Ingredients" sub={sub}>
+        {isAdmin && <VenuePicker value={scope} onChange={choose} orgs={orgs} venues={venues} loading={pickerQ.isLoading} />}
+      </PageTitle>
+      {isAdmin && pickerQ.isError && <p className="panel mb-6 text-destructive">Couldn't load the venue list. {(pickerQ.error as Error).message} <button className="underline" onClick={() => void pickerQ.refetch()}>Try again</button></p>}
+      <PendingRequests key={scopeParam(scope)} scope={scope} canReview={can(role, "reviewRequests")} />
 
       {recs.length > 0 && (
         <section className="panel mb-6">
@@ -75,7 +81,7 @@ function Ingredients() {
           <ul className="mt-3 space-y-2">
             {recs.map(([name, drinks]) => (
               <li key={name} className="flex flex-wrap items-center justify-between gap-2">
-                <span><b className="text-primary">{name}</b> <span className="text-sm text-muted-foreground">unlocks {drinks.length}: {drinks.join(", ")}</span></span>
+                <span className="min-w-0 break-words"><b className="text-primary">{name}</b> <span className="text-sm text-muted-foreground">unlocks {drinks.length}: {drinks.join(", ")}</span></span>
                 <button className="chip" onClick={() => setState((st) => ({ shopping: [...new Set([...st.shopping, name])] }))}>{s.shopping.includes(name) ? "On list" : "+ Shopping"}</button>
               </li>
             ))}
@@ -84,54 +90,334 @@ function Ingredients() {
       )}
 
       <div className="mb-6 flex flex-wrap gap-3">
-        <input className="field flex-1" placeholder="Search ingredients…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <button className={`chip ${onlyShelf ? "chip-on" : ""}`} onClick={() => setOnlyShelf(!onlyShelf)}>On my shelf</button>
-        {admin && <div className="flex gap-2">
-          <input className="field" placeholder="New ingredient" value={newName} onChange={(e) => setNewName(e.target.value)} />
-          <button className="btn" disabled={!newName.trim() || s.ingredients.some((i) => i.name.toLowerCase() === newName.trim().toLowerCase())}
-            onClick={() => void add(newName.trim())}>Add</button>
-        </div>}
+        <input className="field min-w-0 flex-1" placeholder="Search ingredients…" aria-label="Search ingredients" value={q} onChange={(e) => setQ(e.target.value)} />
+        {isAdmin && <button className={`chip ${onlyShelf ? "chip-on" : ""}`} aria-pressed={onlyShelf} onClick={() => setOnlyShelf(!onlyShelf)}>On my shelf</button>}
       </div>
 
+      {scope.kind === "all" ? <LibraryView q={q} onlyShelf={onlyShelf} onPick={choose} />
+        : scope.kind === "org" ? <BrandView scope={scope} q={q} onPick={choose} />
+        : <VenueCatalogue venueId={scope.id} venueName={isAdmin ? venues.find((v) => v.id === scope.id)?.name ?? "this venue" : myVenue?.name ?? "your venue"} menus={isAdmin ? venues.find((v) => v.id === scope.id)?.menus ?? null : null} q={q} onlyShelf={onlyShelf} />}
+    </main>
+  );
+}
+
+// ---- Super Admin: shared definitions (never the venue's own fields) ----
+function DefinitionEditor({ id, name, category, abv, bottleMl, referencePrice, substitutes, onChanged }: { id: string; name: string; category: string | null; abv: number | null; bottleMl: number | null; referencePrice: number | null | undefined; substitutes: string[]; onChanged: () => Promise<void> | void }) {
+  const s = useStore();
+  const updFn = useServerFn(updateIngredient), renameFn = useServerFn(renameIngredient), impactFn = useServerFn(renameImpact);
+  const [st, setSt] = useState<string>("");
+  const upd = async (fields: Record<string, unknown>) => {
+    setSt("saving");
+    try { await updFn({ data: { ingredientId: id, fields } }); setSt("saved"); toast.success(`${name} saved`); }
+    catch (e) { setSt((e as Error).message); toast.error(`${name} not saved`, { description: (e as Error).message }); }
+    await onChanged();
+  };
+  /** Recipes link by name, so a rename changes every recipe using it in the same database step, after a warning. */
+  const rename = async (to: string) => {
+    const next = to.trim();
+    if (!next || next === name) return;
+    if (hasPendingSave()) { toast("Wait a moment", { description: "Your last change is still saving. Try the rename again in a second." }); return; }
+    let orgNames: string[];
+    try { orgNames = await impactFn({ data: { ingredientId: id } }); }
+    catch (e) { toast.error("Not renamed", { description: (e as Error).message }); return; }
+    const n = recipesUsing(s.cocktails, name);
+    if (!confirm(`Rename ${name} to ${next}?\n\nThis renames it in ${orgNames.join(", ")}.${n ? ` ${n} recipe${n === 1 ? " uses" : "s use"} it and will be updated to the new name.` : ""}`)) return;
+    setSt("saving");
+    try {
+      const changed = await renameFn({ data: { ingredientId: id, name: next } });
+      setSt("saved");
+      toast.success(`Renamed to ${next}`, { description: changed ? `${changed} recipe${changed === 1 ? "" : "s"} updated.` : undefined });
+    } catch (e) { setSt((e as Error).message); toast.error("Not renamed", { description: (e as Error).message }); }
+    await loadBar(true);
+    void announceBarChange();
+    await onChanged();
+  };
+  const k = `${id}-${name}-${category}-${abv}-${bottleMl}-${referencePrice}-${substitutes.join(",")}`;
+  return (
+    <div key={k} className="mt-3 grid grid-cols-2 gap-2 border-t border-border pt-3">
+      <p className="label col-span-2">Shared definition (Super Admin)</p>
+      <label className="col-span-2"><span className="label">Name (renaming updates every organisation and recipe using it)</span><input className="field mt-1 w-full" defaultValue={name} onBlur={(e) => void rename(e.target.value)} /></label>
+      <label className="col-span-2"><span className="label">Category (use / for subcategory)</span><input className="field mt-1 w-full" defaultValue={category ?? ""} onBlur={(e) => e.target.value !== (category ?? "") && void upd({ category: e.target.value })} /></label>
+      <label><span className="label">Reference price</span><input type="number" className="field mt-1 w-full" defaultValue={referencePrice ?? ""} onBlur={(e) => num(e.target.value) !== (referencePrice ?? null) && void upd({ reference_price: num(e.target.value) })} /></label>
+      <label><span className="label">Bottle ml</span><input type="number" className="field mt-1 w-full" defaultValue={bottleMl ?? ""} onBlur={(e) => num(e.target.value) !== bottleMl && void upd({ bottle_ml: num(e.target.value) })} /></label>
+      <label><span className="label">ABV %</span><input type="number" className="field mt-1 w-full" defaultValue={abv ?? ""} onBlur={(e) => num(e.target.value) !== abv && void upd({ abv: num(e.target.value) })} /></label>
+      <label><span className="label">Substitutes</span><input className="field mt-1 w-full" defaultValue={substitutes.join(", ")} onBlur={(e) => { const subs = e.target.value.split(",").map((x) => x.trim()).filter(Boolean); if (subs.join(",") !== substitutes.join(",")) void upd({ substitutes: subs }); }} /></label>
+      <Status st={st} />
+    </div>
+  );
+}
+
+function Status({ st }: { st: string }) {
+  if (!st) return null;
+  if (st === "saving") return <p className="col-span-2 text-xs text-muted-foreground">Saving…</p>;
+  if (st === "saved") return <p className="col-span-2 text-xs text-primary">Saved</p>;
+  return <p className="col-span-2 break-words text-xs text-destructive" role="alert">{st}</p>;
+}
+
+// ---- All Venues (Super Admin): the Six by Nico library as today, with the venues holding each ingredient ----
+function LibraryView({ q, onlyShelf, onPick }: { q: string; onlyShelf: boolean; onPick: (s: VenueScope) => void }) {
+  const s = useStore();
+  const addFn = useServerFn(addLibraryIngredients), overviewFn = useServerFn(getOverview);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [newName, setNewName] = useState("");
+  const [adding, setAdding] = useState(false);
+  const overview = useQuery({ queryKey: ["inventory", "overview", "all"], queryFn: () => overviewFn({ data: { scope: "all" } }) });
+  const heldBy = useMemo(() => {
+    const m = new Map<string, ReturnType<typeof byIngredient>[number]["venues"]>();
+    for (const h of byIngredient(overview.data?.rows ?? [], { kind: "all" })) m.set(normName(h.name), h.venues);
+    return m;
+  }, [overview.data]);
+  const list = s.ingredients.filter((i) => [i.name, i.product ?? ""].some((x) => x.toLowerCase().includes(q.toLowerCase())) && (!onlyShelf || s.shelf.includes(i.name)));
+  const groups = byCategory(list, (i) => i.category);
+  const add = async (name: string) => {
+    setAdding(true);
+    try { await addFn({ data: { names: [name] } }); await refreshIngredients(); setEditing(name); setNewName(""); toast.success(`${name} added to the library`); }
+    catch (e) { toast.error(`${name} not added`, { description: (e as Error).message }); }
+    finally { setAdding(false); }
+  };
+  return (
+    <>
+      <div className="mb-6 flex flex-wrap gap-2">
+        <input className="field min-w-0 flex-1 sm:flex-none" placeholder="New ingredient" aria-label="New ingredient" value={newName} onChange={(e) => setNewName(e.target.value)} />
+        <button className="btn" disabled={adding || !newName.trim() || s.ingredients.some((i) => normName(i.name) === normName(newName))} onClick={() => void add(newName.trim())}>{adding ? "Adding…" : "Add to library"}</button>
+      </div>
+      {overview.isError && <p className="panel mb-6 text-destructive">Couldn't load which venues hold each ingredient. {(overview.error as Error).message} <button className="underline" onClick={() => void overview.refetch()}>Try again</button></p>}
+      {overview.isLoading && <p className="mb-4 text-xs text-muted-foreground">Loading which venues hold each ingredient…</p>}
+      {s.ingredients.length === 0 && <p className="panel text-muted-foreground">The ingredient library is empty.</p>}
+      {s.ingredients.length > 0 && list.length === 0 && <p className="text-muted-foreground">No ingredients match.</p>}
       <div className="space-y-8">
         {Object.entries(groups).sort().map(([cat, items]) => (
           <section key={cat}>
             <h2 className="label mb-3">{cat}</h2>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {items.map((i) => {
-                const on = s.shelf.includes(i.name);
-                const uses = s.cocktails.filter((c) => c.ingredients.some((r) => r.name === i.name)).length;
-                return (
-                  <div key={i.name} className={`rounded-lg border p-4 transition ${on ? "border-primary/60 bg-primary/10" : "border-border bg-card"}`}>
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="font-medium">{i.name}</p>
-                        {i.product && <p className="text-xs text-primary">{i.product}</p>}
-                        <p className="text-xs text-muted-foreground">{i.category} · {i.abv ?? "—"}% · {money(i.price, s)}/{i.bottleMl ?? "—"}ml · in {uses} recipes</p>
-                      </div>
-                      <button className={`chip ${on ? "chip-on" : ""}`} onClick={() => setState((st) => ({ shelf: toggleIn(st.shelf, i.name) }))}>{on ? "✓ Have" : "Add"}</button>
-                    </div>
-                    <div className="mt-2 flex gap-3 text-xs">
-                      {admin && <button className="text-muted-foreground hover:text-primary" onClick={() => setEditing(editing === i.name ? null : i.name)}>Edit</button>}
-                      <button className="text-muted-foreground hover:text-primary" onClick={() => setState((st) => ({ shopping: toggleIn(st.shopping, i.name) }))}>{s.shopping.includes(i.name) ? "Remove from list" : "Add to list"}</button>
-                    </div>
-                    {admin && editing === i.name && (
-                      <div key={`${i.id}-${i.name}`} className="mt-3 grid grid-cols-2 gap-2">
-                        <label className="col-span-2"><span className="label">Name (renaming updates every organisation and recipe using it)</span><input className="field mt-1 w-full" defaultValue={i.name} onBlur={(e) => void rename(i, e.target.value)} /></label>
-                        <label className="col-span-2"><span className="label">Category (use / for subcategory)</span><input className="field mt-1 w-full" defaultValue={i.category} onBlur={(e) => e.target.value !== i.category && void upd(i, { category: e.target.value })} /></label>
-                        <label><span className="label">Reference price</span><input type="number" className="field mt-1 w-full" defaultValue={i.price ?? ""} onBlur={(e) => num(e.target.value) !== i.price && void upd(i, { reference_price: num(e.target.value) })} /></label>
-                        <label><span className="label">Bottle ml</span><input type="number" className="field mt-1 w-full" defaultValue={i.bottleMl ?? ""} onBlur={(e) => num(e.target.value) !== i.bottleMl && void upd(i, { bottle_ml: num(e.target.value) })} /></label>
-                        <label><span className="label">ABV %</span><input type="number" className="field mt-1 w-full" defaultValue={i.abv ?? ""} onBlur={(e) => num(e.target.value) !== i.abv && void upd(i, { abv: num(e.target.value) })} /></label>
-                        <label><span className="label">Substitutes</span><input className="field mt-1 w-full" defaultValue={(i.substitutes ?? []).join(", ")} onBlur={(e) => { const subs = e.target.value.split(",").map((x) => x.trim()).filter(Boolean); if (subs.join(",") !== (i.substitutes ?? []).join(",")) void upd(i, { substitutes: subs }); }} /></label>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+              {items.map((i) => <LibraryCard key={i.name} i={i} holders={heldBy.get(normName(i.name)) ?? []} open={editing === i.name} onToggle={() => setEditing(editing === i.name ? null : i.name)} onPick={onPick} />)}
             </div>
           </section>
         ))}
       </div>
-    </main>
+    </>
+  );
+}
+
+function LibraryCard({ i, holders, open, onToggle, onPick }: { i: Ingredient; holders: { venueId: string; venueName: string; qty: number | null; unit: string | null; low: boolean; rowId: string }[]; open: boolean; onToggle: () => void; onPick: (s: VenueScope) => void }) {
+  const s = useStore();
+  const on = s.shelf.includes(i.name);
+  const uses = recipesUsing(s.cocktails, i.name);
+  return (
+    <div className={cardClass(on)}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="break-words font-medium">{i.name}</p>
+          {i.product && <p className="text-xs text-primary">{i.product}</p>}
+          <p className="text-xs text-muted-foreground">{i.category} · {i.abv ?? "—"}% · {money(i.price, s)}/{i.bottleMl ?? "—"}ml · in {uses} recipes</p>
+        </div>
+        <button className={`chip shrink-0 ${on ? "chip-on" : ""}`} onClick={() => setState((st) => ({ shelf: toggleIn(st.shelf, i.name) }))}>{on ? "✓ Have" : "Add"}</button>
+      </div>
+      {holders.length > 0
+        ? <div className="mt-2 flex flex-wrap gap-1" aria-label={`Venues holding ${i.name}`}>{holders.map((v) => <button key={v.rowId} className={`chip ${v.low || v.qty === 0 ? "chip-on" : ""}`} onClick={() => onPick({ kind: "venue", id: v.venueId })}>{v.venueName}: {v.qty === null ? "Not counted" : `${v.qty}${v.unit ? ` × ${v.unit}` : ""}`}</button>)}</div>
+        : <p className="mt-2 text-xs text-muted-foreground">Not held by any venue.</p>}
+      <div className="mt-2 flex gap-3 text-xs">
+        <button className="text-muted-foreground hover:text-primary" onClick={onToggle}>Edit</button>
+        <button className="text-muted-foreground hover:text-primary" onClick={() => setState((st) => ({ shopping: toggleIn(st.shopping, i.name) }))}>{s.shopping.includes(i.name) ? "Remove from list" : "Add to list"}</button>
+      </div>
+      {open && i.id && <DefinitionEditor id={i.id} name={i.name} category={i.category} abv={i.abv} bottleMl={i.bottleMl} referencePrice={i.price} substitutes={i.substitutes ?? []} onChanged={refreshIngredients} />}
+    </div>
+  );
+}
+
+// ---- One brand (Super Admin): what its venues hold. Definitions are edited from a venue or All Venues. ----
+function BrandView({ scope, q, onPick }: { scope: VenueScope; q: string; onPick: (s: VenueScope) => void }) {
+  const s = useStore();
+  const overviewFn = useServerFn(getOverview);
+  const key = scopeParam(scope);
+  const overview = useQuery({ queryKey: ["inventory", "overview", key], queryFn: () => overviewFn({ data: { scope: key } }) });
+  const rows: OverviewRow[] = overview.data?.rows ?? [];
+  const holdings = useMemo(() => byIngredient(rows, scope), [rows, scope]);
+  if (overview.isLoading) return <p className="panel text-muted-foreground">Loading ingredients…</p>;
+  if (overview.isError) return <p className="panel text-destructive">Couldn't load ingredients. {(overview.error as Error).message} <button className="underline" onClick={() => void overview.refetch()}>Try again</button></p>;
+  if (!rows.length) return <p className="panel text-muted-foreground">No venue in this brand holds an ingredient yet.</p>;
+  const list = holdings.filter((h) => h.name.toLowerCase().includes(q.toLowerCase()));
+  const groups = byCategory(list, (h) => h.category ?? "Other");
+  return (
+    <>
+      <p className="mb-4 text-sm text-muted-foreground">Choose a venue to edit its ingredients, or All Venues to edit the shared library.</p>
+      {list.length === 0 && <p className="text-muted-foreground">No ingredients match.</p>}
+      <div className="space-y-8">
+        {Object.entries(groups).sort().map(([cat, items]) => (
+          <section key={cat}>
+            <h2 className="label mb-3">{cat}</h2>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {items.map((h) => (
+                <div key={h.key} className={cardClass(s.shelf.includes(h.name))}>
+                  <p className="break-words font-medium">{h.name}</p>
+                  <p className="text-xs text-muted-foreground">{h.category ?? "Other"} · held at {h.venues.length} venue{h.venues.length === 1 ? "" : "s"} · in {recipesUsing(s.cocktails, h.name)} recipes</p>
+                  <div className="mt-2 flex flex-wrap gap-1" aria-label={`Venues holding ${h.name}`}>
+                    {h.venues.map((v) => <button key={v.rowId} className={`chip ${v.low || v.qty === 0 ? "chip-on" : ""}`} title={v.product ?? undefined} onClick={() => onPick({ kind: "venue", id: v.venueId })}>{v.venueName}: {v.qty === null ? "Not counted" : `${v.qty}${v.unit ? ` × ${v.unit}` : ""}`}</button>)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+    </>
+  );
+}
+
+// ---- One venue: its catalogue ----
+function VenueCatalogue({ venueId, venueName, menus, q, onlyShelf }: { venueId: string; venueName: string; menus: string[] | null; q: string; onlyShelf: boolean }) {
+  const { isAdmin, role } = Route.useRouteContext();
+  const s = useStore();
+  const qc = useQueryClient();
+  const catalogueFn = useServerFn(getCatalogue), restoreFn = useServerFn(restoreVenueIngredient);
+  const showCosts = can(role, "seeCosts"), editor = can(role, "editCatalogue"), approver = can(role, "reviewRequests");
+  const catalogue = useQuery({ queryKey: ["inventory", "catalogue", venueId], queryFn: () => catalogueFn({ data: { venueId } }) });
+  const [editing, setEditing] = useState<string | null>(null);
+  const [history, setHistory] = useState<{ id: string; name: string } | null>(null);
+  const [dialog, setDialog] = useState<{ name?: string } | null>(null);
+  const [restoring, setRestoring] = useState<string | null>(null);
+  // Staff recipes are already their menus' (server-filtered); the Super Admin's are all, so filter to this venue's menus.
+  const menuNames = useMemo(() => menuIngredientNames(s.cocktails, isAdmin ? menus ?? [] : undefined), [s.cocktails, menus, isAdmin]);
+  const all = catalogue.data ?? [];
+  const active = useMemo(() => all.filter((r) => !r.removedAt), [all]);
+  const removed = useMemo(() => all.filter((r) => r.removedAt), [all]);
+  const missing = useMemo(() => missingFromCatalogue(menuNames, all), [menuNames, all]);
+  const match = (name: string, product?: string | null) => [name, product ?? ""].some((x) => x.toLowerCase().includes(q.toLowerCase()));
+  const list = active.filter((r) => match(r.name, r.product) && (!onlyShelf || s.shelf.includes(r.name)));
+  const groups = byCategory(list, (r) => r.category || "Other");
+  const changed = () => { void invalidate(qc); if (!isAdmin) void loadBar(false); };
+  const restore = async (r: CatalogueRow) => {
+    setRestoring(r.id);
+    try { await restoreFn({ data: { venueIngredientId: r.id } }); toast.success(`${r.name} restored`); changed(); }
+    catch (e) { toast.error(`${r.name} not restored`, { description: (e as Error).message }); }
+    finally { setRestoring(null); }
+  };
+
+  return (
+    <>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <p className="min-w-0 text-sm text-muted-foreground">{catalogue.data ? `${active.length} ingredient${active.length === 1 ? "" : "s"} at ${venueName}` : ""}</p>
+        <button className="btn" onClick={() => setDialog({})}>{approver ? "Add item" : "Request item"}</button>
+      </div>
+      {catalogue.isLoading && <p className="panel text-muted-foreground">Loading ingredients…</p>}
+      {catalogue.isError && <p className="panel text-destructive">Couldn't load this venue's ingredients. {(catalogue.error as Error).message} <button className="underline" onClick={() => void catalogue.refetch()}>Try again</button></p>}
+      {catalogue.data && active.length === 0 && <p className="panel text-muted-foreground">{venueName} doesn't have any ingredients yet.{approver ? " Add the first one above." : " Request one above."}</p>}
+      {active.length > 0 && list.length === 0 && <p className="mb-6 text-muted-foreground">No ingredients match.</p>}
+      <div className="space-y-8">
+        {Object.entries(groups).sort().map(([cat, items]) => (
+          <section key={cat}>
+            <h2 className="label mb-3">{cat}</h2>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {items.map((r) => <VenueCard key={r.id} r={r} venueName={venueName} showCosts={showCosts} editor={editor} open={editing === r.id} onToggle={() => setEditing(editing === r.id ? null : r.id)} onHistory={() => setHistory({ id: r.id, name: r.name })} onChanged={changed} />)}
+            </div>
+          </section>
+        ))}
+      </div>
+
+      {catalogue.data && missing.length > 0 && (
+        <section className="panel mt-8" aria-label="Used on your menus, not in your catalogue">
+          <h2 className="label mb-1">Used on your menus, not in your catalogue</h2>
+          <p className="mb-2 text-xs text-muted-foreground">Nothing is added automatically. {approver ? "Add puts it on this venue's list now." : "Add sends a request for a manager or supervisor to approve."}</p>
+          <ul className="divide-y divide-border">
+            {missing.map((n) => {
+              const gone = editor ? removed.find((r) => normName(r.name) === normName(n)) : undefined;
+              return (
+                <li key={n} className="flex items-center justify-between gap-2 py-2 text-sm">
+                  <span className="min-w-0 break-words">{n}{gone && <span className="text-xs text-muted-foreground"> · removed earlier</span>}</span>
+                  {gone
+                    ? <button className="btn-ghost py-1" disabled={restoring === gone.id} onClick={() => void restore(gone)}>{restoring === gone.id ? "Restoring…" : "Restore"}</button>
+                    : <button className="btn-ghost py-1" onClick={() => setDialog({ name: n })}>{approver ? "Add" : "Request"}</button>}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {editor && removed.length > 0 && (
+        <section className="panel mt-8" aria-label="Removed ingredients">
+          <h2 className="label mb-2">Removed ({removed.length})</h2>
+          <ul className="divide-y divide-border">
+            {removed.map((r) => (
+              <li key={r.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+                <span className="min-w-0 break-words">{r.name}{r.product && <span className="text-xs text-muted-foreground"> · {r.product}</span>}</span>
+                <span className="flex shrink-0 gap-2">
+                  <button className="btn-ghost py-1" onClick={() => setHistory({ id: r.id, name: r.name })}>History</button>
+                  <button className="btn-ghost py-1" disabled={restoring === r.id} onClick={() => void restore(r)}>{restoring === r.id ? "Restoring…" : "Restore"}</button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <StockHistory item={history} onClose={() => setHistory(null)} />
+      <RequestItemDialog open={!!dialog} onOpenChange={(o) => !o && setDialog(null)} venueId={venueId} venueName={venueName} existing={null} approver={approver} initialName={dialog?.name} onDone={changed} />
+    </>
+  );
+}
+
+function VenueCard({ r, venueName, showCosts, editor, open, onToggle, onHistory, onChanged }: { r: CatalogueRow; venueName: string; showCosts: boolean; editor: boolean; open: boolean; onToggle: () => void; onHistory: () => void; onChanged: () => void }) {
+  const { isAdmin } = Route.useRouteContext();
+  const s = useStore();
+  const updFn = useServerFn(updateVenueIngredient), removeFn = useServerFn(removeVenueIngredient);
+  const [st, setSt] = useState("");
+  const [removing, setRemoving] = useState(false);
+  const on = s.shelf.includes(r.name);
+  const status = stockStatus(r.qty, r.minQty ?? undefined);
+  const price = r.price ?? r.referencePrice;
+  const size = r.bottleMl ?? r.ingredientBottleMl;
+  const save = async (fields: Record<string, unknown>) => {
+    setSt("saving");
+    try { await updFn({ data: { venueIngredientId: r.id, fields } }); setSt("saved"); toast.success(`${r.name} saved`); onChanged(); }
+    catch (e) { setSt((e as Error).message); toast.error(`${r.name} not saved`, { description: (e as Error).message }); }
+  };
+  const remove = async () => {
+    if (!confirm(`Remove ${r.name} from ${venueName}?\n\nIts history is kept and a manager can restore it.`)) return;
+    setRemoving(true);
+    try { await removeFn({ data: { venueIngredientId: r.id } }); toast.success(`${r.name} removed`); onChanged(); }
+    catch (e) { toast.error(`${r.name} not removed`, { description: (e as Error).message }); setSt((e as Error).message); }
+    finally { setRemoving(false); }
+  };
+  const key = `${r.id}-${r.product}-${r.unit}-${r.bottleMl}-${r.price}-${r.supplier}-${r.itemCode}`;
+  return (
+    <div className={cardClass(on)}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="break-words font-medium">{r.name}</p>
+          {r.product && <p className="break-words text-xs text-primary">{r.product}</p>}
+          <p className="text-xs text-muted-foreground">{r.category ?? "Other"} · {r.abv ?? "—"}%{showCosts && <> · {money(price, s)}/{size ?? "—"}ml</>} · in {recipesUsing(s.cocktails, r.name)} recipes</p>
+          <p className="text-xs text-muted-foreground">{r.qty === null ? "Not counted" : `${r.qty}${r.unit ? ` × ${r.unit}` : ""}`} · {stockStatusLabel[status]}</p>
+          {showCosts && (r.supplier || r.itemCode) && <p className="break-words text-xs text-muted-foreground">{[r.supplier, r.itemCode].filter(Boolean).join(" · ")}</p>}
+        </div>
+        {isAdmin && <button className={`chip shrink-0 ${on ? "chip-on" : ""}`} onClick={() => setState((x) => ({ shelf: toggleIn(x.shelf, r.name) }))}>{on ? "✓ Have" : "Add"}</button>}
+      </div>
+      <div className="mt-2 flex flex-wrap gap-3 text-xs">
+        {(editor || isAdmin) && <button className="text-muted-foreground hover:text-primary" aria-expanded={open} onClick={onToggle}>Edit</button>}
+        <button className="text-muted-foreground hover:text-primary" onClick={onHistory}>History</button>
+        {isAdmin && <button className="text-muted-foreground hover:text-primary" onClick={() => setState((x) => ({ shopping: toggleIn(x.shopping, r.name) }))}>{s.shopping.includes(r.name) ? "Remove from list" : "Add to list"}</button>}
+        {editor && <button className="text-muted-foreground hover:text-destructive" disabled={removing} onClick={() => void remove()}>{removing ? "Removing…" : "Remove"}</button>}
+      </div>
+      {!open && st && st !== "saving" && st !== "saved" && <p className="mt-1 break-words text-xs text-destructive" role="alert">{st}</p>}
+      {open && (
+        <>
+          {editor && (
+            <div key={key} className="mt-3 grid grid-cols-2 gap-2">
+              <p className="label col-span-2">At {venueName}</p>
+              <label className="col-span-2"><span className="label">Product / brand</span><input className="field mt-1 w-full" defaultValue={r.product ?? ""} onBlur={(e) => txt(e.target.value) !== r.product && void save({ product: txt(e.target.value) })} /></label>
+              <label><span className="label">Unit</span><input className="field mt-1 w-full" defaultValue={r.unit ?? ""} onBlur={(e) => txt(e.target.value) !== r.unit && void save({ unit: txt(e.target.value) })} /></label>
+              <label><span className="label">Bottle ml</span><input type="number" className="field mt-1 w-full" defaultValue={r.bottleMl ?? ""} onBlur={(e) => num(e.target.value) !== r.bottleMl && void save({ bottle_ml: num(e.target.value) })} /></label>
+              {showCosts && <>
+                <label><span className="label">Price</span><input type="number" step="any" className="field mt-1 w-full" defaultValue={r.price ?? ""} onBlur={(e) => num(e.target.value) !== (r.price ?? null) && void save({ price: num(e.target.value) })} /></label>
+                <label><span className="label">Supplier</span><input className="field mt-1 w-full" defaultValue={r.supplier ?? ""} onBlur={(e) => txt(e.target.value) !== (r.supplier ?? null) && void save({ supplier: txt(e.target.value) })} /></label>
+                <label className="col-span-2"><span className="label">Item code</span><input className="field mt-1 w-full" defaultValue={r.itemCode ?? ""} onBlur={(e) => txt(e.target.value) !== (r.itemCode ?? null) && void save({ item_code: txt(e.target.value) })} /></label>
+              </>}
+              <Status st={st} />
+            </div>
+          )}
+          {isAdmin && <DefinitionEditor id={r.ingredientId} name={r.name} category={r.category} abv={r.abv} bottleMl={r.ingredientBottleMl} referencePrice={r.referencePrice} substitutes={r.substitutes} onChanged={() => { onChanged(); return refreshIngredients(); }} />}
+        </>
+      )}
+    </div>
   );
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { stockValue } from "@/lib/stock";
-import { byIngredient, CONFLICT_MESSAGE, DENIED_MESSAGE, isConflict, isLow, mapInventoryError, parseScope, scopeParam, requestItemProblem, summarise, validateRequestStockItem, type OverviewRow } from "@/lib/inventory";
+import { byIngredient, CONFLICT_MESSAGE, DENIED_MESSAGE, isConflict, isLow, mapInventoryError, menuIngredientNames, missingFromCatalogue, parseScope, scopeParam, requestItemProblem, summarise, validateRequestStockItem, type OverviewRow } from "@/lib/inventory";
 
 const ID = "3f2c1d4e-1111-4222-8333-444455556666";
 const row = (o: Partial<OverviewRow> & { venueId: string; name: string }): OverviewRow => ({
@@ -166,5 +166,29 @@ describe("requestItemProblem", () => {
   it("a new item needs a name; a quantity change for an existing item always needs a quantity above 0", () => {
     expect(requestItemProblem({ ...base, name: " ", quantity: "1" })).toMatch(/name/i);
     expect(requestItemProblem({ existing: true, direct: false, name: "", quantity: "" })).toMatch(/quantity/i);
+  });
+});
+
+describe("missingFromCatalogue (used on menus, not in the catalogue)", () => {
+  const cocktails = [
+    { name: "A", section: "Classics", ingredients: [{ name: "Gin" }, { name: "Lime  Juice" }, { name: "Mystery Bitters" }] },
+    { name: "B", section: "Tiki", ingredients: [{ name: "Rum" }, { name: "gin" }] },
+    { name: "C", ingredients: [{ name: "Vodka" }] },
+  ] as never[];
+  it("menuIngredientNames takes the recipes on the venue's menus (no section means Classics), once each by normalised name", () => {
+    expect(menuIngredientNames(cocktails, ["Classics"]).sort()).toEqual(["Gin", "Lime Juice", "Mystery Bitters", "Vodka"]);
+    expect(menuIngredientNames(cocktails, ["Tiki"]).sort()).toEqual(["Rum", "gin"]);
+    expect(menuIngredientNames(cocktails).length).toBe(5);
+  });
+  it("lists menu ingredients with no active catalogue row, matched ignoring case and spacing", () => {
+    const names = menuIngredientNames(cocktails, ["Classics"]);
+    expect(missingFromCatalogue(names, [{ name: "gin" }, { name: " lime juice", removedAt: null }])).toEqual(["Mystery Bitters", "Vodka"]);
+  });
+  it("a removed row does not count as being in the catalogue", () => {
+    expect(missingFromCatalogue(["Gin", "Rum"], [{ name: "Gin", removedAt: "2026-11-01T00:00:00Z" }, { name: "Rum", removedAt: null }])).toEqual(["Gin"]);
+  });
+  it("is empty when everything is held, and an empty catalogue lists everything once, sorted", () => {
+    expect(missingFromCatalogue(["Gin"], [{ name: "Gin" }])).toEqual([]);
+    expect(missingFromCatalogue(["Rum", "gin", "Gin", "rum "], [])).toEqual(["gin", "Rum"]);
   });
 });

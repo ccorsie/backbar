@@ -59,6 +59,24 @@ export function resolveRecipeLines<T extends { name: string }>(lines: readonly T
 /** How many recipes use this exact name (recipes link to ingredients by name). */
 export const recipesUsing = (cocktails: readonly Cocktail[], name: string) => cocktails.filter((c) => c.ingredients.some((r) => r.name === name)).length;
 
+/** The ingredient names on the recipes of a venue's menus (a recipe with no section is on Classics), one per normalised name with the first spelling kept. With no menus given, every recipe passed in counts. */
+export function menuIngredientNames(cocktails: readonly Cocktail[], menus?: readonly string[]): string[] {
+  const seen = new Map<string, string>();
+  for (const c of cocktails) {
+    if (menus && !menus.includes(c.section || "Classics")) continue;
+    for (const r of c.ingredients) { const k = normName(r.name); if (k && !seen.has(k)) seen.set(k, r.name.trim().replace(/\s+/g, " ")); }
+  }
+  return [...seen.values()];
+}
+
+/** "Used on your menus, not in your catalogue": the menu ingredient names with no active row in the venue's catalogue, matched by normalised name, in name order. */
+export function missingFromCatalogue(menuNames: Iterable<string>, catalogue: readonly { name: string; removedAt?: string | null | undefined }[]): string[] {
+  const held = new Set(catalogue.filter((r) => !r.removedAt).map((r) => normName(r.name)));
+  const out = new Map<string, string>();
+  for (const n of menuNames) { const k = normName(n); if (k && !held.has(k) && !out.has(k)) out.set(k, n.trim().replace(/\s+/g, " ")); }
+  return [...out.values()].sort((a, b) => a.localeCompare(b));
+}
+
 export type VenueScope = { kind: "all" } | { kind: "org"; id: string } | { kind: "venue"; id: string };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

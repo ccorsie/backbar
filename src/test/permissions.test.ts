@@ -9,6 +9,7 @@ const table: Record<Action, Record<Role, boolean>> = {
   editBar: { admin: true, venue_manager: false, supervisor: false, bartender: false, viewer: false },
   editStock: { admin: true, venue_manager: true, supervisor: true, bartender: false, viewer: false },
   reviewRequests: { admin: true, venue_manager: true, supervisor: true, bartender: false, viewer: false },
+  editCatalogue: { admin: true, venue_manager: true, supervisor: false, bartender: false, viewer: false },
 };
 
 describe("permissions", () => {

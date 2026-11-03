@@ -3,7 +3,7 @@ export type Role = (typeof ROLES)[number];
 
 export const roleLabel: Record<Role, string> = { admin: "Super Admin", venue_manager: "Venue Manager", supervisor: "Supervisor", bartender: "Bartender", viewer: "Viewer" };
 
-export type Action = "submitRequests" | "seeCosts" | "manageStaff" | "editBar" | "editStock" | "reviewRequests";
+export type Action = "submitRequests" | "seeCosts" | "manageStaff" | "editBar" | "editStock" | "reviewRequests" | "editCatalogue";
 
 const allowed: Record<Action, readonly Role[]> = {
   submitRequests: ["admin", "venue_manager", "supervisor", "bartender"],
@@ -14,6 +14,8 @@ const allowed: Record<Action, readonly Role[]> = {
   editStock: ["admin", "venue_manager", "supervisor"],
   /** Approve, amend and reject stock requests. */
   reviewRequests: ["admin", "venue_manager", "supervisor"],
+  /** Edit a venue ingredient (brand, size, unit, price, supplier, item code), remove and restore it. Prices are edited only by these two. */
+  editCatalogue: ["admin", "venue_manager"],
 };
 
 export const can = (role: Role, action: Action): boolean => allowed[action].includes(role);
