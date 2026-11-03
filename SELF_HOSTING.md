@@ -284,8 +284,13 @@ The website uses Supabase for logins and data. To stop relying on Lovable Cloud:
 2. Run `deploy/schema.sql` in its SQL editor.
 3. Copy `.env.example` to `.env` and fill in your Supabase URL, publishable/anon key
    and service-role key, then rebuild the site (step 5).
-4. Ask Lovable for a data export (More → Database) and import the `bar_state` row.
-   Accounts can't be moved with their passwords; re-invite each venue.
+4. Ask Lovable for a data export (More → Database) and import the `bar_state` row
+   and the inventory tables (organisations, ingredients, ingredient_costs,
+   venue_ingredients, venue_ingredient_costs, stock_movements, stock_item_requests).
+   If you only have an older `bar_state` that still holds ingredients and stock
+   lists, import it and run `scripts/migrate-inventory.ts` to move them into the
+   inventory tables (see README). Accounts can't be moved with their passwords;
+   re-invite each venue.
 5. Back up the Supabase `volumes/db` folder daily (e.g. `pg_dump` from cron) and
    keep a copy off the machine.
 
@@ -297,14 +302,16 @@ Not tested here: a fresh self-hosted Supabase install, and SMTP delivery.
 
 The server needs `SUPABASE_SERVICE_ROLE_KEY` in its `.env` (it already does for Accounts) — venue accounts get their menus through the server, which reads the full bar and hands each venue only its own menus.
 
-Setup order: 1) Accounts → create read-only staff accounts; 2) Venues → add a venue, tick its menus, tick its staff; 3) staff sign in, fill the Basket, press Submit; 4) you see it under Venue requests and change the status. Deactivating a venue immediately stops its staff seeing menus or sending requests.
+`deploy/schema.sql` also includes the inventory tables (the section starting at `-- ===== Multi-venue inventory`). Every venue belongs to an organisation (brand), chosen when you add it; each venue keeps its own ingredients, stock, minimums and history, and staff change them only through the app, as their role allows.
+
+Setup order: 1) Accounts → invite staff with their role; 2) Venues → add a venue in its organisation, tick its menus, tick its staff; 3) staff sign in, fill the Basket, press Submit; 4) you see it under Venue requests and change the status. Deactivating a venue immediately stops its staff seeing menus or sending requests.
 
 ## Customer QR menus, cocktail photos and venue deletion
 
 - **QR codes** are made in the browser by the `qrcode` package (installed by `bun install --frozen-lockfile`, nothing else to set up). Each code links to `https://your-domain/m/<venue code>`. Build and print them *after* you move to your own domain, because the code contains the web address it was made on.
 - **Customer menu** (`/m/...`) needs no login. It shows only that venue's menus, without prices, costs, stock or staff tools. It is loaded by the app server using the server key (`SUPABASE_SERVICE_ROLE_KEY`), so that key must be set in `.env` on your machine.
 - **Cocktail photos** live in a private storage bucket called `cocktail-images` (2 MB limit per file). On a self-hosted backend create that bucket (private) before running the photo section of `deploy/schema.sql`. Photos are shrunk to at most 1200px WebP in the admin's browser before upload — no image-processing software is needed on the server. Venues and customers get temporary links (valid 24 hours) made by the server.
-- **Deleting a venue**: if it has ever sent a supply request it is *archived* (hidden, staff unlinked, QR code switched off, past requests kept); if it never did, it is removed permanently. Either way the old QR code stops working at once.
+- **Deleting a venue**: if it holds any inventory or has ever sent a request it is *archived* (hidden, staff unlinked, QR code switched off, stock history and past requests kept); if not, it is removed permanently. Either way the old QR code stops working at once.
 
 ## Phase 1A operations
 

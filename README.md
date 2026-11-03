@@ -1,8 +1,10 @@
 # Back Bar 2.0
 
 Private cocktail and bar-management web app for a group of UK venues: one admin
-manages recipes, ingredients, menus and venues; venue staff get read-only access
-to their own menus and can send supply requests; customers see a no-login QR menu.
+manages recipes, ingredients, menus and venues; venue staff see their own menus,
+keep their own venue's ingredients and stock (what each role may do is in
+`src/lib/permissions.ts`), request new items and send supply requests; customers
+see a no-login QR menu.
 
 Back Bar 2.0 continues the original Lovable-built Back Bar independently. Nothing
 is synced to Lovable. Project documentation and work logs live in Notion
@@ -40,11 +42,22 @@ live. It is skipped unless all four variables below are set.
    for only these. Accounts the tests create are named `rbac-tmp-…` and removed
    afterwards.
 
+The inventory has its own integration files, which need the same variables and run
+the same way: `inventory.integration.test.ts` (tables, access rules and database
+functions), `inventory.server.integration.test.ts` (the server layer per role),
+`app-inventory.integration.test.ts` (the app on the inventory records) and
+`acceptance.integration.test.ts` (spec checks 1 to 8, across two organisations).
+Run them one file at a time, because each signs in every account and together they
+can hit the auth rate limit. Items they create are named `req …` and stay on the
+test project, because stock history can't be deleted.
+
 ### Smoke test of a real build
 
 `src/test/served.smoke.test.ts` sends real HTTP requests to a production build
 running locally against `back-bar-test`, so it covers the auth middleware,
-validators and server imports. It is skipped unless `scripts/smoke-served.ts` runs
+validators and server imports, and per role the inventory: catalogue, overview,
+a request and its approval, stock and minimum updates, and the refusals for other
+venues and for Bartender or Viewer edits and approvals. It is skipped unless `scripts/smoke-served.ts` runs
 it. Build it away from the live `.env`, in a throwaway worktree outside the repo:
 
 1. `git worktree add --detach <folder> HEAD`
@@ -63,7 +76,18 @@ it. Build it away from the live `.env`, in a throwaway worktree outside the repo
 
 ## Database
 
-- Schema: `drizzle/migrations/0000`–`0009`, applied in order.
+- Schema: `drizzle/migrations/0000`–`0017`, applied in order (`deploy/schema.sql`
+  holds the same for a fresh project). `0018` (venues must have an organisation)
+  is applied only after the inventory switch on live, and isn't in the journal yet.
+- Inventory: organisations, shared ingredient definitions, each venue's own
+  catalogue and stock (`venue_ingredients`), costs in two separate tables, an
+  append-only `stock_movements` history and `stock_item_requests`. Signed-in users
+  can't write these tables directly; every change goes through a database function
+  that checks the role and venue from the session.
+- `scripts/migrate-inventory.ts` moves ingredients and stock lists out of
+  `bar_state` into those tables and checks every value. `--target test` or
+  `--target live --confirm-live` is required; it is a dry run unless `--apply` is
+  given, `--check` only compares, and it is safe to re-run.
 - Menu data: `supabase/seed/`. `scripts/import_sbn_menus.py` rebuilds the Six by
   Nico seed from `SBN Cocktail Master.xlsx` and prints a check report;
   `bun scripts/seed-sql.ts` prints SQL that loads an empty database (classics +
