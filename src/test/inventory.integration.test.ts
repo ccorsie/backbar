@@ -83,10 +83,10 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
 
   describe("reads", () => {
     it.each(staff1)("%s reads exactly their own venue's inventory, organisation and history", async (k) => {
-      const rows = (await db(k).from("venue_ingredients").select("id, venue_id")).data!;
+      const rows = ((await db(k).from("venue_ingredients").select("id, venue_id, ingredients(name)")).data as unknown as { id: string; venue_id: string; ingredients: { name: string } }[]).filter((r) => !/^req /i.test(r.ingredients.name));
       expect(rows.map((r) => r.id).sort()).toEqual(SEED_HOLDINGS.filter((h) => h.venue === "one").map((h) => viOf("one", h.ingredient)).sort());
       expect(rows.every((r) => r.venue_id === venueId.one)).toBe(true);
-      expect((await db(k).from("ingredients").select("name")).data!.map((r) => r.name).sort()).toEqual(["Inv Counter", "Inv Gin", "Inv Rum"]);
+      expect((await db(k).from("ingredients").select("name")).data!.map((r) => r.name).filter((n) => !/^req /i.test(n)).sort()).toEqual(["Inv Counter", "Inv Gin", "Inv Rum"]);
       expect((await db(k).from("organisations").select("id")).data).toEqual([{ id: orgId.a }]);
       const moves = (await db(k).from("stock_movements").select("venue_id")).data!;
       expect(moves.length).toBeGreaterThan(0);
@@ -102,7 +102,7 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
     });
     it.each(["manager2", "supervisor2", "bartender2", "viewer2"])("%s is equally walled off from Org A", async (k) => {
       const rows = (await db(k).from("venue_ingredients").select("venue_id")).data!;
-      expect(rows.length).toBe(1);
+      expect(rows.length).toBe(1); // nothing in these tests ever approves a request at Test Two
       expect(rows.every((r) => r.venue_id === venueId.two)).toBe(true);
       noRows(await db(k).from("ingredients").select("id").eq("organisation_id", orgId.a));
       noRows(await db(k).from("stock_movements").select("id").eq("venue_id", venueId.one));
@@ -130,7 +130,9 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
 
   describe("cost tables", () => {
     it.each(["manager1", "supervisor1"])("%s reads their own venue's and organisation's costs only", async (k) => {
-      const mine = (await db(k).from("venue_ingredient_costs").select("venue_ingredient_id, price, supplier, item_code")).data!;
+      const seeded = new Set(SEED_HOLDINGS.map((h) => viOf(h.venue, h.ingredient)));
+      // Items approved by the request tests have, at most, a price a manager added later; only the seeded rows are compared.
+      const mine = (await db(k).from("venue_ingredient_costs").select("venue_ingredient_id, price, supplier, item_code")).data!.filter((r) => seeded.has(r.venue_ingredient_id));
       expect(mine.map((r) => r.venue_ingredient_id).sort()).toEqual(SEED_HOLDINGS.filter((h) => h.venue === "one").map((h) => viOf("one", h.ingredient)).sort());
       expect(mine.find((r) => r.venue_ingredient_id === viOf("one", "Inv Gin"))).toMatchObject({ price: holding("one", "Inv Gin").price, supplier: "Inv Supplier", item_code: "INV-001" });
       const refs = (await db(k).from("ingredient_costs").select("ingredient_id, reference_price")).data!;
@@ -417,6 +419,325 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
     });
   });
 
+  describe("stock item requests", () => {
+    // Names are unique per run: approved items keep their history for good, so they can never be cleaned up.
+    const run = Date.now().toString(36);
+    const nm = (s: string) => `Req ${s} ${run}`;
+    const emailOf = (k: string) => testAccounts.find((a) => a.key === k)!.email;
+    const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+    const requestNew = (k: string, name: string, qty: number | null = 3, venue: string = venueId.one) => db(k).rpc("request_stock_item", { _venue: venue, _name: name, _category: "Spirit", _product: "Brand X", _unit: "700ml", _note: "please", _quantity: qty });
+    const requestQty = (k: string, item: string, qty: number | null = 4, venue: string = venueId.one) => db(k).rpc("request_stock_item", { _venue: venue, _name: null, _category: null, _product: null, _unit: null, _note: "recount", _quantity: qty, _venue_ingredient: item });
+    const review = (k: string, id: string, approve: boolean, reason: string | null = null, qty: number | null = null) => db(k).rpc("review_stock_item", { _id: id, _approve: approve, _reason: reason, _quantity: qty });
+    const reqRow = async (id: string) => {
+      const { data, error } = await service().from("stock_item_requests").select("*").eq("id", id).single();
+      if (error) throw new Error(error.message);
+      return data;
+    };
+    const orgIngredients = async (org: string, name: string) => ((await service().from("ingredients").select("id, name, category").eq("organisation_id", org)).data ?? []).filter((i) => norm(i.name) === norm(name));
+    const heldAt = async (venue: string, ingredient: string) => (await service().from("venue_ingredients").select("*").eq("venue_id", venue).eq("ingredient_id", ingredient).maybeSingle()).data;
+    const id = (r: Result) => {
+      ok(r);
+      return r.data as string;
+    };
+
+    it.each(["bartender1", "viewer1"])("%s's request is Pending with their email, and is not in the catalogue or stock (check 11)", async (k) => {
+      const name = nm(`pending ${k}`);
+      const rid = id(await requestNew(k, name, 6));
+      expect(await reqRow(rid)).toMatchObject({ venue_id: venueId.one, kind: "new", name, category: "Spirit", product: "Brand X", unit: "700ml", note: "please", quantity: 6, status: "pending", requester_email: emailOf(k), reviewer_email: null, reviewed_at: null, venue_ingredient_id: null });
+      expect(await orgIngredients(orgId.a, name)).toEqual([]);
+      // They can read their own venue's request, and it is not part of what the catalogue returns.
+      expect((await db(k).from("stock_item_requests").select("id").eq("id", rid)).data).toEqual([{ id: rid }]);
+      expect((await db(k).from("venue_ingredients").select("id, ingredients(name)")).data!.some((r) => (r as unknown as { ingredients: { name: string } }).ingredients.name === name)).toBe(false);
+      ok(await review("manager1", rid, false, "cleanup"));
+    });
+    it("a request needs a quantity above 0, a finite one, and a name", async () => {
+      const n = (await service().from("stock_item_requests").select("id", { count: "exact", head: true })).count;
+      for (const bad of [0, -1, null, "NaN", "Infinity", "-Infinity"]) code(await requestNew("bartender1", nm("badqty"), bad as number | null), "22023");
+      code(await requestNew("bartender1", "   ", 1), "22023");
+      code(await requestNew("bartender1", null as unknown as string, 1), "22023");
+      code(await requestQty("bartender1", viOf("one", "Inv Counter"), 0), "22023");
+      expect((await service().from("stock_item_requests").select("id", { count: "exact", head: true })).count).toBe(n);
+    });
+    it("the table itself refuses a zero quantity and an unknown kind or status", async () => {
+      const row = { venue_id: venueId.one, kind: "new", name: nm("direct"), quantity: 1, requested_by: crypto.randomUUID(), requester_email: "x@y.z" };
+      code(await service().from("stock_item_requests").insert({ ...row, quantity: 0 }), "23514");
+      code(await service().from("stock_item_requests").insert({ ...row, kind: "other" }), "23514");
+      code(await service().from("stock_item_requests").insert({ ...row, status: "done" }), "23514");
+      code(await service().from("stock_item_requests").insert({ ...row, kind: "quantity" }), "23514");
+    });
+    it("name matching ignores case and runs of spaces, tabs and new lines, against the catalogue and against pending requests", async () => {
+      code(await requestNew("bartender1", "  inv   GIN "), "22023");
+      code(await requestNew("bartender1", "inv\tgin"), "22023");
+      const rid = id(await requestNew("bartender1", nm("Dup Name")));
+      code(await requestNew("viewer1", `  ${nm("dup   name").toUpperCase()}  `), "22023");
+      code(await requestNew("manager1", nm("dup\nname")), "22023");
+      // The same name at another venue (another organisation) is its own request.
+      const other = id(await requestNew("bartender2", nm("Dup Name"), 1, venueId.two));
+      ok(await review("manager2", other, false));
+      // Once the first is reviewed the name is free again.
+      ok(await review("manager1", rid, false, "dup"));
+      ok(await review("manager1", id(await requestNew("viewer1", nm("dup name"))), false));
+    });
+    it("a rejection carries a reason and changes nothing in the catalogue", async () => {
+      const name = nm("reject");
+      const before = (await service().from("venue_ingredients").select("id", { count: "exact", head: true })).count;
+      const rid = id(await requestNew("bartender1", name));
+      ok(await review("supervisor1", rid, false, "not stocked here"));
+      expect(await reqRow(rid)).toMatchObject({ status: "rejected", reason: "not stocked here", reviewer_email: emailOf("supervisor1"), venue_ingredient_id: null });
+      expect((await reqRow(rid)).reviewed_at).not.toBeNull();
+      expect(await orgIngredients(orgId.a, name)).toEqual([]);
+      expect((await service().from("venue_ingredients").select("id", { count: "exact", head: true })).count).toBe(before);
+      code(await review("manager1", rid, true), "22023");
+    });
+    it("a Supervisor's approval creates the item at that venue with the quantity, one added movement naming both emails, and no cost row (check 12)", async () => {
+      const name = nm("sup approve");
+      const spaced = `  ${name.toLowerCase().replace(/ /g, "   ")} `;
+      const rid = id(await requestNew("bartender1", spaced, 5));
+      ok(await review("supervisor1", rid, true));
+      const r = await reqRow(rid);
+      expect(r).toMatchObject({ status: "approved", reviewer_email: emailOf("supervisor1"), requester_email: emailOf("bartender1"), quantity: 5, approved_quantity: 5 });
+      const ings = await orgIngredients(orgId.a, name);
+      expect(ings).toHaveLength(1);
+      expect(ings[0]).toMatchObject({ name: norm(name), category: "Spirit" });
+      const held = await heldAt(venueId.one, ings[0]!.id);
+      expect(held).toMatchObject({ id: r.venue_ingredient_id, qty: 5, product: "Brand X", unit: "700ml", removed_at: null });
+      expect(held!.counted_at).not.toBeNull();
+      const m = await movements(held!.id);
+      expect(m).toHaveLength(1);
+      expect(m[0]).toMatchObject({ reason: "added", qty_before: null, qty_after: 5, actor_email: emailOf("supervisor1"), venue_id: venueId.one });
+      expect(m[0]!.note).toContain(emailOf("bartender1"));
+      expect(m[0]!.note).toContain(emailOf("supervisor1"));
+      // Nothing reached Venue Two or its organisation, and there is no price anywhere.
+      expect((await service().from("venue_ingredients").select("id").eq("venue_id", venueId.two).eq("ingredient_id", ings[0]!.id)).data).toEqual([]);
+      expect(await orgIngredients(orgId.b, name)).toEqual([]);
+      expect((await service().from("venue_ingredient_costs").select("*").eq("venue_ingredient_id", held!.id)).data).toEqual([]);
+      expect((await service().from("ingredient_costs").select("*").eq("ingredient_id", ings[0]!.id)).data).toEqual([]);
+      expect((await db("supervisor1").from("venue_ingredient_costs").select("*").eq("venue_ingredient_id", held!.id)).data).toEqual([]);
+      // A Supervisor cannot set the price. A Venue Manager can, later, and then the Supervisor can read it.
+      code(await db("supervisor1").rpc("update_venue_ingredient", { _vi: held!.id, _fields: { price: 12.5 } }), RLS);
+      expect((await service().from("venue_ingredient_costs").select("*").eq("venue_ingredient_id", held!.id)).data).toEqual([]);
+      ok(await db("manager1").rpc("update_venue_ingredient", { _vi: held!.id, _fields: { price: 12.5 } }));
+      expect((await db("supervisor1").from("venue_ingredient_costs").select("price").eq("venue_ingredient_id", held!.id).single()).data).toEqual({ price: 12.5 });
+      expect((await movements(held!.id)).map((x) => x.reason)).toEqual(["added"]);
+    });
+    it("an approver may amend the quantity before approving; the request keeps what was asked", async () => {
+      const rid = id(await requestNew("viewer1", nm("amend"), 2));
+      ok(await review("manager1", rid, true, null, 9));
+      expect(await reqRow(rid)).toMatchObject({ quantity: 2, approved_quantity: 9, status: "approved" });
+      const held = await service().from("venue_ingredients").select("id, qty").eq("id", (await reqRow(rid)).venue_ingredient_id).single();
+      expect(held.data!.qty).toBe(9);
+      expect((await movements(held.data!.id)).map((x) => [x.reason, x.qty_after])).toEqual([["added", 9]]);
+      const bad = id(await requestNew("viewer1", nm("amend bad"), 2));
+      for (const q of [0, -3, "NaN", "Infinity"]) code(await review("manager1", bad, true, null, q as number), "22023");
+      expect((await reqRow(bad)).status).toBe("pending");
+      ok(await review("manager1", bad, false));
+    });
+    it("approval links to an existing shared definition rather than making a duplicate", async () => {
+      const name = nm("Shared Def");
+      const made = await service().from("ingredients").insert({ organisation_id: orgId.a, name }).select("id").single();
+      ok(made);
+      const rid = id(await requestNew("bartender1", `${name.toUpperCase()}  `, 2));
+      ok(await review("manager1", rid, true));
+      const ings = await orgIngredients(orgId.a, name);
+      expect(ings).toHaveLength(1);
+      expect(ings[0]!.id).toBe(made.data!.id);
+      expect((await heldAt(venueId.one, made.data!.id))).toMatchObject({ qty: 2, id: (await reqRow(rid)).venue_ingredient_id });
+    });
+    it("a name already active at the venue is refused on request, and on approval if it became active meanwhile", async () => {
+      const name = nm("Became Active");
+      const first = id(await requestNew("bartender1", name));
+      ok(await review("manager1", first, true));
+      code(await requestNew("viewer1", name), "22023");
+      // Make it clash after the request was made: the Super Admin adds it directly while a request is pending.
+      const late = nm("Late Clash");
+      const pendingId = id(await requestNew("bartender1", late));
+      await service().from("stock_item_requests").update({ status: "rejected", reviewed_by: crypto.randomUUID(), reviewer_email: "x@y.z", reviewed_at: new Date().toISOString() }).eq("id", pendingId);
+      const ing = await service().from("ingredients").insert({ organisation_id: orgId.a, name: late }).select("id").single();
+      await service().from("venue_ingredients").insert({ venue_id: venueId.one, ingredient_id: ing.data!.id });
+      const again = await service().from("stock_item_requests").insert({ venue_id: venueId.one, kind: "new", name: late, quantity: 1, requested_by: crypto.randomUUID(), requester_email: "x@y.z" }).select("id").single();
+      ok(again);
+      code(await review("manager1", again.data!.id, true), "22023");
+      expect((await reqRow(again.data!.id)).status).toBe("pending");
+      ok(await review("manager1", again.data!.id, false));
+    });
+    it("approving twice is refused and adds nothing", async () => {
+      const rid = id(await requestNew("bartender1", nm("twice")));
+      ok(await review("manager1", rid, true));
+      const vid = (await reqRow(rid)).venue_ingredient_id;
+      code(await review("manager1", rid, true), "22023");
+      code(await review("supervisor1", rid, true), "22023");
+      code(await review("admin", rid, false), "22023");
+      expect(await movements(vid)).toHaveLength(1);
+      expect((await reqRow(rid)).status).toBe("approved");
+    });
+    it("two approvers at once: one wins, one movement", async () => {
+      const rid = id(await requestNew("bartender1", nm("race"), 3));
+      const rs = await Promise.all([review("manager1", rid, true, null, 4), review("supervisor1", rid, true, null, 5), review("admin", rid, true, null, 6)]);
+      expect(rs.filter((r) => !r.error)).toHaveLength(1);
+      rs.filter((r) => r.error).forEach((r) => code(r, "22023"));
+      const row = await reqRow(rid);
+      expect(await movements(row.venue_ingredient_id)).toHaveLength(1);
+      expect((await heldAt(venueId.one, (await service().from("venue_ingredients").select("ingredient_id").eq("id", row.venue_ingredient_id).single()).data!.ingredient_id))!.qty).toBe(row.approved_quantity);
+    });
+    it.each(["bartender1", "viewer1", "manager2", "supervisor2", "bartender2", "manager0", "manager3", "bartender3"])("%s can never approve, reject or amend a Test One request, not even their own (check 13)", async (k) => {
+      const rid = id(await requestNew(k.endsWith("1") ? k : "bartender1", nm(`nope ${k}`), 3));
+      code(await review(k, rid, true), RLS);
+      code(await review(k, rid, true, null, 99), RLS);
+      code(await review(k, rid, false, "no"), RLS);
+      expect(await reqRow(rid)).toMatchObject({ status: "pending", quantity: 3, approved_quantity: null, reviewer_email: null });
+      ok(await review("manager1", rid, false));
+    });
+    it("anonymous callers and unknown requests are refused the same way", async () => {
+      const rid = id(await requestNew("bartender1", nm("anon")));
+      code(await anon().rpc("review_stock_item", { _id: rid, _approve: true, _reason: null, _quantity: null }), RLS);
+      code(await review("manager1", crypto.randomUUID(), true), RLS);
+      ok(await review("manager1", rid, false));
+    });
+    it("a Bartender can't decide their own request, and the Super Admin can", async () => {
+      const rid = id(await requestNew("bartender1", nm("own")));
+      code(await review("bartender1", rid, true), RLS);
+      ok(await review("admin", rid, false));
+    });
+    it("a quantity request is Pending and changes nothing until approved; any role can ask", async () => {
+      const item = viOf("one", "Inv Counter");
+      for (const k of ["bartender1", "viewer1"]) {
+        const before = { q: await qtyOf(item), n: (await movements(item)).length };
+        const rid = id(await requestQty(k, item, 8));
+        expect(await reqRow(rid)).toMatchObject({ kind: "quantity", venue_ingredient_id: item, quantity: 8, status: "pending", name: "Inv Counter", requester_email: emailOf(k) });
+        expect({ q: await qtyOf(item), n: (await movements(item)).length }).toEqual(before);
+        code(await requestQty(k === "viewer1" ? "bartender1" : "viewer1", item, 2), "22023"); // one pending per item
+        ok(await review("manager1", rid, false));
+      }
+    });
+    it("approving a quantity request goes through adjust_stock: the amended number, reason count, both emails, and a manager or Super Admin can do it", async () => {
+      const item = viOf("one", "Inv Counter");
+      for (const approver of ["supervisor1", "manager1", "admin"]) {
+        const n = (await movements(item)).length;
+        const rid = id(await requestQty("bartender1", item, 4));
+        ok(await review(approver, rid, true, null, 14));
+        expect(await qtyOf(item)).toBe(14);
+        const m = (await movements(item)).slice(n);
+        expect(m).toHaveLength(1);
+        expect(m[0]).toMatchObject({ reason: "count", qty_after: 14, actor_email: emailOf(approver) });
+        expect(m[0]!.note).toContain(emailOf("bartender1"));
+        expect(m[0]!.note).toContain(emailOf(approver));
+        expect(await reqRow(rid)).toMatchObject({ status: "approved", quantity: 4, approved_quantity: 14, reviewer_email: emailOf(approver) });
+      }
+    });
+    it("a quantity request approved without amendment uses the requested number; amending below the old value works", async () => {
+      const item = viOf("one", "Inv Counter");
+      const rid = id(await requestQty("viewer1", item, 3));
+      ok(await review("manager1", rid, true));
+      expect(await qtyOf(item)).toBe(3);
+    });
+    it("a quantity request on a Not counted item sets its first count", async () => {
+      const item = viOf("one", "Inv Rum");
+      expect(await qtyOf(item)).toBeNull();
+      const rid = id(await requestQty("bartender1", item, 5));
+      ok(await review("manager1", rid, true));
+      expect((await movements(item)).at(-1)).toMatchObject({ qty_before: null, qty_after: 5, reason: "count" });
+      await service().from("venue_ingredients").update({ qty: null, counted_at: null }).eq("id", item);
+    });
+    it("quantity requests for another venue's item, an unknown item, or a removed item are refused", async () => {
+      code(await requestQty("bartender1", viOf("two", "Inv Tequila"), 2, venueId.two), RLS);
+      code(await requestQty("bartender1", viOf("two", "Inv Tequila"), 2), RLS);
+      code(await requestQty("bartender2", viOf("one", "Inv Counter"), 2, venueId.one), RLS);
+      code(await requestQty("bartender1", crypto.randomUUID(), 2), RLS);
+      code(await requestQty("bartender1", viOf("three", "Inv Gin"), 2), RLS);
+      const item = viOf("one", "Inv Rum");
+      ok(await db("manager1").rpc("remove_venue_ingredient", { _vi: item }));
+      try {
+        code(await requestQty("bartender1", item, 2), "22023");
+      } finally {
+        ok(await db("manager1").rpc("restore_venue_ingredient", { _vi: item }));
+      }
+    });
+    it("an item removed after the request was made is refused at approval and the request stays pending", async () => {
+      const item = viOf("one", "Inv Rum");
+      const rid = id(await requestQty("bartender1", item, 2));
+      ok(await db("manager1").rpc("remove_venue_ingredient", { _vi: item }));
+      try {
+        code(await review("manager1", rid, true), "22023");
+        expect((await reqRow(rid)).status).toBe("pending");
+      } finally {
+        ok(await db("manager1").rpc("restore_venue_ingredient", { _vi: item }));
+      }
+      ok(await review("manager1", rid, false));
+    });
+    it("staff can't request for, or read requests from, another venue (check 14)", async () => {
+      const mine = id(await requestNew("bartender1", nm("walled"), 1));
+      code(await requestNew("bartender1", nm("elsewhere"), 1, venueId.two), RLS);
+      code(await requestNew("bartender1", nm("elsewhere"), 1, venueId.three), RLS);
+      code(await requestNew("manager1", nm("elsewhere"), 1, venueId.two), RLS);
+      code(await requestNew("manager0", nm("novenue"), 1), RLS);
+      code(await requestNew("bartender3", nm("inactive"), 1, venueId.three), RLS);
+      code(await anon().rpc("request_stock_item", { _venue: venueId.one, _name: nm("anon"), _category: null, _product: null, _unit: null, _note: null, _quantity: 1 }), RLS);
+      for (const k of ["manager2", "supervisor2", "bartender2", "viewer2", "manager0", "manager3", "bartender3"]) noRows(await db(k).from("stock_item_requests").select("id").eq("id", mine));
+      for (const k of ["manager2", "bartender2"]) expect((await db(k).from("stock_item_requests").select("venue_id")).data!.every((r) => r.venue_id === venueId.two)).toBe(true);
+      noCosts(await anon().from("stock_item_requests").select("id"));
+      expect((await db("manager1").from("stock_item_requests").select("venue_id")).data!.every((r) => r.venue_id === venueId.one)).toBe(true);
+      expect((await db("admin").from("stock_item_requests").select("id").eq("id", mine)).data).toHaveLength(1);
+      ok(await review("manager1", mine, false));
+    });
+    it("the Super Admin may request for any venue, and the request stays with that venue", async () => {
+      const rid = id(await requestNew("admin", nm("admin two"), 2, venueId.two));
+      expect(await reqRow(rid)).toMatchObject({ venue_id: venueId.two, status: "pending", requester_email: emailOf("admin") });
+      noRows(await db("manager1").from("stock_item_requests").select("id").eq("id", rid));
+      ok(await review("manager2", rid, false));
+    });
+    it("nobody writes the requests table directly, not even the Super Admin", async () => {
+      const row = { venue_id: venueId.one, kind: "new", name: nm("sneaky"), quantity: 1, requested_by: crypto.randomUUID(), requester_email: "x@y.z" };
+      const rid = id(await requestNew("bartender1", nm("direct writes"), 1));
+      for (const k of ["admin", ...staff1, "manager2"]) {
+        insertDenied(await db(k).from("stock_item_requests").insert(row));
+        blocked(await db(k).from("stock_item_requests").update({ status: "approved" }).eq("id", rid).select());
+        blocked(await db(k).from("stock_item_requests").delete().eq("id", rid).select());
+      }
+      expect((await reqRow(rid)).status).toBe("pending");
+      ok(await review("manager1", rid, false));
+    });
+    it("the email comes from the session, not from anything sent", async () => {
+      const rid = id(await requestNew("bartender1", nm("who")));
+      expect((await reqRow(rid)).requester_email).toBe(emailOf("bartender1"));
+      const r = await db("bartender1").rpc("request_stock_item", { _venue: venueId.one, _name: nm("who2"), _category: null, _product: null, _unit: null, _note: null, _quantity: 1, requester_email: "evil@x.y" });
+      expect(r.error).not.toBeNull();
+      ok(await review("manager1", rid, false));
+    });
+    describe("add_venue_ingredient", () => {
+      const add = (k: string, name: string, qty: number | null = 2, venue: string = venueId.one) => db(k).rpc("add_venue_ingredient", { _venue: venue, _name: name, _category: "Spirit", _product: "Brand Y", _unit: "700ml", _note: "direct", _quantity: qty });
+      it.each(["manager1", "supervisor1", "admin"])("%s adds directly, with their email in the movement", async (k) => {
+        const name = nm(`direct ${k}`);
+        const rid = id(await add(k, name, 4));
+        const r = await reqRow(rid);
+        expect(r).toMatchObject({ status: "approved", requester_email: emailOf(k), reviewer_email: emailOf(k), kind: "new" });
+        const ings = await orgIngredients(orgId.a, name);
+        expect(ings).toHaveLength(1);
+        const held = await heldAt(venueId.one, ings[0]!.id);
+        expect(held).toMatchObject({ qty: 4, id: r.venue_ingredient_id });
+        const m = await movements(held!.id);
+        expect(m).toHaveLength(1);
+        expect(m[0]).toMatchObject({ reason: "added", qty_after: 4, actor_email: emailOf(k) });
+        expect((await service().from("venue_ingredient_costs").select("*").eq("venue_ingredient_id", held!.id)).data).toEqual([]);
+        code(await add(k, `  ${name.toUpperCase()} `, 1), "22023");
+      });
+      it.each(["bartender1", "viewer1"])("%s only creates a pending request", async (k) => {
+        const name = nm(`indirect ${k}`);
+        const rid = id(await add(k, name, 4));
+        expect(await reqRow(rid)).toMatchObject({ status: "pending", requester_email: emailOf(k), reviewer_email: null });
+        expect(await orgIngredients(orgId.a, name)).toEqual([]);
+        ok(await review("manager1", rid, false));
+      });
+      it("refuses other venues, a bad quantity, and a clash with a pending request", async () => {
+        code(await add("manager1", nm("x"), 1, venueId.two), RLS);
+        code(await add("supervisor1", nm("x"), 1, venueId.three), RLS);
+        code(await add("manager1", nm("x"), 0), "22023");
+        const rid = id(await requestNew("bartender1", nm("pend then add")));
+        code(await add("manager1", nm("PEND then   add")), "22023");
+        ok(await review("manager1", rid, false));
+      });
+    });
+  });
+
   describe("function grants", () => {
     // "permission denied for function" is the execute-privilege error itself, not one of the function's own checks.
     const noExecute = (r: Result) => {
@@ -431,6 +752,9 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
       ["remove_venue_ingredient", { _vi: one() }],
       ["restore_venue_ingredient", { _vi: one() }],
       ["update_ingredient", { _id: ingId.get("a:Inv Gin")!, _fields: {} }],
+      ["request_stock_item", { _venue: venueId.one, _name: "x", _category: null, _product: null, _unit: null, _note: null, _quantity: 1 }],
+      ["review_stock_item", { _id: crypto.randomUUID(), _approve: false }],
+      ["add_venue_ingredient", { _venue: venueId.one, _name: "x", _category: null, _product: null, _unit: null, _note: null, _quantity: 1 }],
     ];
     // Real arguments, so a missing revoke would let the call run (and a Super Admin would succeed) instead of failing on a misspelt name.
     const helperCalls = (): [string, Record<string, unknown>][] => [
@@ -438,6 +762,8 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
       ["inventory_lock_row", { _vi: one(), _roles: ["venue_manager"] }],
       ["inventory_log", { _vi: one(), _venue: venueId.one, _before: 1, _after: 1, _reason: "count", _note: null }],
       ["inventory_check_fields", { _fields: {}, _numeric: [], _text: [], _arrays: [] }],
+      ["inventory_email", {}],
+      ["inventory_norm_name", { _name: "x" }],
     ];
     it.each(publicCalls().map(([fn]) => fn))("anonymous callers have no execute privilege on %s", async (fn) => {
       noExecute(await anon().rpc(fn, publicCalls().find(([n]) => n === fn)![1]));
