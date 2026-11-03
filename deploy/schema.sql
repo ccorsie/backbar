@@ -982,6 +982,6 @@ END $$;
 REVOKE EXECUTE ON FUNCTION public.save_bar_state(jsonb), public.rename_ingredient(uuid, text), public.rename_ingredient_impact(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.save_bar_state(jsonb), public.rename_ingredient(uuid, text), public.rename_ingredient_impact(uuid) TO authenticated, service_role;
 
--- ---- 0018_inventory_switch.sql: NOT applied here. ----
+-- ---- 0018_inventory_switch.sql: NOT included here; applied to live by hand on 3 Nov 2026. Run it last on a fresh project. ----
 -- On a database moved from the old document it is the last step (Plan B1 Task 9 Step 7): venues.organisation_id NOT NULL, the direct bar_state write policies dropped,
 -- and the old ingredients and stock removed from bar_state, in one transaction. Read its header first and run it from drizzle/migrations/0018_inventory_switch.sql.

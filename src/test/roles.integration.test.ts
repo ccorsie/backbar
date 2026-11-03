@@ -125,12 +125,13 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
       expect((await db("admin").from("venue_requests").select("id")).data!.length).toBeGreaterThanOrEqual(3);
       expect((await db("admin").from("bar_state").select("id")).data).toHaveLength(1);
     });
-    it("admin can write bar_state and venue_members", async () => {
+    it("admin writes bar_state only through save_bar_state, and can write venue_members", async () => {
       const before = (await stateOf("bar_state", "id", 1))[0].data;
-      const w = await db("admin").from("bar_state").update({ data: { ...before, adminWrite: run } }).eq("id", 1).select();
-      ok(w);
-      expect(w.data).toHaveLength(1);
-      ok(await db("admin").from("bar_state").update({ data: before }).eq("id", 1));
+      // After 0018 the direct write policies are gone: an update matches no rows.
+      blocked(await db("admin").from("bar_state").update({ data: { ...before, adminWrite: run } }).eq("id", 1).select());
+      ok(await db("admin").rpc("save_bar_state", { _data: { ...before, adminWrite: run } }));
+      expect((await stateOf("bar_state", "id", 1))[0].data.adminWrite).toBe(run);
+      ok(await db("admin").rpc("save_bar_state", { _data: before }));
       expect((await stateOf("bar_state", "id", 1))[0].data).toEqual(before);
       const m = await db("admin").from("venue_members").insert({ user_id: ids.get("manager0"), venue_id: venueId.one }).select();
       ok(m);
@@ -222,9 +223,7 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
       blocked(await db(k).from("bar_state").delete().eq("id", 1).select());
       expect((await stateOf("bar_state", "id", 1))[0]).toEqual(before);
     });
-    it("the seeded 9.99 price is visible only to admin", async () => {
-      expect(JSON.stringify((await db("admin").from("bar_state").select("data")).data)).toContain("9.99");
-    });
+    // No 9.99 canary here any more: after 0018 bar_state holds no costs; they live in the cost tables, whose access is tested in inventory.integration.
   });
 
   describe("roles and membership writes", () => {

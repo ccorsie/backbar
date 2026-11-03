@@ -77,8 +77,9 @@ it. Build it away from the live `.env`, in a throwaway worktree outside the repo
 ## Database
 
 - Schema: `drizzle/migrations/0000`–`0017`, applied in order (`deploy/schema.sql`
-  holds the same for a fresh project). `0018_inventory_switch.sql` is the last
-  step of the switch on live and isn't in the journal: read its header first. It
+  holds the same for a fresh project). `0018_inventory_switch.sql` was the last
+  step of the switch, applied by hand to live on 3 Nov 2026, and isn't in the
+  journal: on a fresh project run it after the rest (read its header first). It
   makes venues need an organisation, leaves `save_bar_state` as the only way to
   write `bar_state`, and removes the old ingredients and stock from it, so the
   migrate script can't run after it.

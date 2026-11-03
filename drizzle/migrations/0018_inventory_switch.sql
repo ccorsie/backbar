@@ -1,4 +1,4 @@
--- Plan B1 Task 9 Step 7: the inventory switch. NOT in the journal; apply it by hand, last, once.
+-- Plan B1 Task 9 Step 7: the inventory switch. NOT in the journal; apply it by hand, last, once. Applied to live (and the test project) on 3 Nov 2026.
 -- Apply only when ALL of these hold:
 --   1. The new code is live and Cam has confirmed the new Ingredients and Stock pages work.
 --   2. No tab is open on old code (everyone has hard-refreshed), so nothing still writes bar_state directly or relies on its ingredients and stock.
@@ -24,6 +24,6 @@ DROP POLICY "Admins insert bar" ON public.bar_state;
 DROP POLICY "Admins update bar" ON public.bar_state;
 
 -- The old copies; the backup keeps them.
-UPDATE public.bar_state SET data = data - 'ingredients' - 'stock' WHERE id = 1;
+UPDATE public.bar_state SET data = data - 'ingredients' - 'stock' - 'venueStock' WHERE id = 1;
 
 COMMIT;
