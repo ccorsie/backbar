@@ -4,7 +4,7 @@ import { ChevronDown, Menu as MenuIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { supabase } from "@/integrations/supabase/client";
-import { navSections } from "@/lib/nav";
+import { navSections, venueChipLabel } from "@/lib/nav";
 import type { Role } from "@/lib/permissions";
 import { useAccess, useVenue } from "@/lib/store";
 
@@ -12,9 +12,9 @@ const linkClass = "inline-flex items-center gap-1 whitespace-nowrap rounded-full
 const activeClass = "bg-primary/15 text-primary";
 const isHere = (path: string, to: string) => path === to || path.startsWith(`${to}/`);
 
-/** True when the full row of links doesn't fit in `slot`. `row` is an invisible copy, so its width
+/** True when the full row of sections doesn't fit in `slot`. `row` is an invisible copy, so its width
  *  doesn't change with the mode and the bar can't flip back and forth. Admin and staff have
- *  different links, so this measures them rather than using a fixed screen size. */
+ *  different sections, so this measures them rather than using a fixed screen size. */
 function useTooNarrow() {
   const slot = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLDivElement>(null);
@@ -42,7 +42,7 @@ export function AppNav({ role }: { role: Role }) {
   const { slot, row, narrow } = useTooNarrow();
   const sections = navSections(role);
   const current = sections.flatMap((s) => s.links).find((l) => isHere(path, l.to))?.label ?? "Menu";
-  const venueLabel = `${venue ? venue.name : "No venue"} · Read-only`;
+  const venueLabel = venueChipLabel(venue?.name, role);
   const signOut = async () => {
     await qc.cancelQueries(); qc.clear();
     await supabase.auth.signOut();

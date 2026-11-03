@@ -1,4 +1,4 @@
-import type { Role } from "@/lib/permissions";
+import { roleLabel, type Role } from "@/lib/permissions";
 
 /** Pages the top bar can link to. A union (not `string`) so `<Link to>` type-checks. */
 export type NavTo = "/home" | "/cocktails" | "/wines" | "/ingredients" | "/collections" | "/planner" | "/menu" | "/calculators" | "/stock" | "/shopping" | "/requests" | "/basket" | "/venues" | "/users" | "/data";
@@ -6,6 +6,9 @@ export type NavLink = { to: NavTo; label: string };
 export type NavSection = { label: string; links: NavLink[] };
 
 const L = (to: NavTo, label: string): NavLink => ({ to, label });
+
+/** The signed-in staff member's venue and role, shown in the top bar. */
+export const venueChipLabel = (venue: string | null | undefined, role: Role) => `${venue || "No venue"} · ${roleLabel[role]}`;
 
 /** The top bar sections for a role. Sections with no links are omitted. */
 export function navSections(role: Role): NavSection[] {
