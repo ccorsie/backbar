@@ -148,6 +148,13 @@
       "when": 1793700013000,
       "tag": "0021_request_lines",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1793700014000,
+      "tag": "0022_migrate_purchasing",
+      "breakpoints": true
     }
   ]
 }
