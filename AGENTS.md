@@ -12,6 +12,10 @@ Code changes happen in this folder; documentation and work logs go in Notion
 - App pages live under src/routes/_authenticated (client-only gate redirecting to /auth).
 - Recipe maths (missing ingredients, substitutes, cost, ABV) live as pure helpers in the store module so they can be unit tested.
 - Self-hosting is supported through `NITRO_PRESET=node-server` builds (see SELF_HOSTING.md and deploy/); vite.config.ts still uses the Lovable Vite preset package (pending replacement with an explicit config once the npm registry is reachable).
+- Roles: the stored role `admin` is the Super Admin; the others are venue_manager, supervisor, bartender and viewer, and src/lib/permissions.ts is the one table of what each may do. An account has exactly one role row and one venue.
+- Venue and role always come from the verified session (my_role, my_venue_id), never from anything the browser sends. A deactivated venue counts as no venue. Costs go to Super Admin, and to a Venue Manager for their own venue, nobody else; suppliers and item codes never leave the server for any venue role.
+- Staff changes happen only through the server functions in src/lib/users.functions.ts, checked by checkStaffChange. user_roles and venue_members have no write policies for venue users, so nothing else may change them; replaceRole swaps a role and never adds a second row.
+- Server function logic lives in src/lib/*.server.ts and takes the auth context, with createServerFn a thin wrapper in *.functions.ts, so src/test/roles.integration.test.ts can call the real logic with each role's real session.
 - Venue accounts never read bar_state directly (RLS is admin-only); getVenueBar in src/lib/venues.functions.ts returns venueView() of their assigned menus, so venue isolation is enforced server-side.
 - Venue supply requests store a snapshot of item names/details (snapshotBasket) plus a unique client_key, so menu edits don't rewrite history and retries can't create duplicates.
 - Customer QR menus are served by the public getPublicMenu server fn keyed on venues.public_token (unguessable uuid); it returns only customerMenu() fields (no prices) for active, non-deleted venues.

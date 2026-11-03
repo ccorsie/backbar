@@ -21,9 +21,28 @@ Supabase (Postgres with row-level security, Auth, private Storage), project
 2. `bun install --frozen-lockfile` (Bun 1.4.4), then `bun run dev`.
 3. `bun run test` runs the test suite.
 
+## Role tests
+
+`src/test/roles.integration.test.ts` proves that nobody can reach another venue,
+or a cost they shouldn't see, through the database or the server logic. It signs
+in as every role against the disposable `back-bar-test` project (ref
+`xyujoujlldsmnoavutep`), and refuses to run against any other project, including
+live. It is skipped unless all four variables below are set.
+
+1. Set these for the one shell that runs the tests, keeping the values outside the
+   repo: `RBAC_TEST_URL`, `RBAC_TEST_PUBLISHABLE_KEY`, `RBAC_TEST_SECRET_KEY` and
+   `RBAC_TEST_PASSWORD_SEED` (any long random string; test passwords are derived
+   from it and never stored).
+2. `bun scripts/seed-rbac-test.ts` creates the made-up venues, accounts, menu and
+   stock lists. It sends no email and is safe to re-run. Re-run it if you change
+   the seed.
+3. `bun run test` runs everything, or `bun run test src/test/roles.integration.test.ts`
+   for only these. Accounts the tests create are named `rbac-tmp-…` and removed
+   afterwards.
+
 ## Database
 
-- Schema: `drizzle/migrations/0000`–`0006`, applied in order.
+- Schema: `drizzle/migrations/0000`–`0009`, applied in order.
 - Menu data: `supabase/seed/`. `scripts/import_sbn_menus.py` rebuilds the Six by
   Nico seed from `SBN Cocktail Master.xlsx` and prints a check report;
   `bun scripts/seed-sql.ts` prints SQL that loads an empty database (classics +
