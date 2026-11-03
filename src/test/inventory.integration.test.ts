@@ -70,9 +70,10 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
       orgId[venueOrg[v]] = data.organisation_id;
     }
     for (const o of ["a", "b"] as const) expect((await svc.from("organisations").select("id").eq("name", orgNames[o]).single()).data?.id).toBe(orgId[o]);
-    const ings = await svc.from("ingredients").select("id, name, organisation_id");
+    // The test project also holds the data-move organisations (thousands of rows), so look only at the two test organisations; a bare select stops at 1000 rows.
+    const ings = await svc.from("ingredients").select("id, name, organisation_id").in("organisation_id", [orgId.a, orgId.b]);
     for (const i of ings.data!) ingId.set(`${i.organisation_id === orgId.a ? "a" : "b"}:${i.name}`, i.id);
-    const rows = await svc.from("venue_ingredients").select("id, venue_id, ingredient_id, ingredients(name)");
+    const rows = await svc.from("venue_ingredients").select("id, venue_id, ingredient_id, ingredients(name)").in("venue_id", Object.values(venueId));
     if (rows.error) throw new Error(rows.error.message);
     for (const r of rows.data as unknown as { id: string; venue_id: string; ingredients: { name: string } }[]) {
       const v = (["one", "two", "three"] as const).find((x) => venueId[x] === r.venue_id);
@@ -118,7 +119,7 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
       noRows(await db(k).from("stock_movements").select("id"));
       noRows(await db(k).from("organisations").select("id"));
       noCosts(await db(k).from("venue_ingredient_costs").select("price"));
-    });
+    }, 60000); // unfiltered reads evaluate row-level security on every row, which is slow once the test project holds the 2,700-row data move
     it("an anonymous caller reads nothing", async () => {
       for (const t of ["organisations", "ingredients", "ingredient_costs", "venue_ingredients", "venue_ingredient_costs", "stock_movements"]) {
         const r = await anon().from(t).select("*");

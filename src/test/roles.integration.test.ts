@@ -118,7 +118,9 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
       }
     });
     it("admin reads every venue, member, request and bar_state", async () => {
-      expect((await db("admin").from("venues").select("id")).data).toHaveLength(3);
+      // The test project also holds the venues the inventory data move created, so at least the three test venues.
+      expect((await db("admin").from("venues").select("id")).data!.length).toBeGreaterThanOrEqual(3);
+      expect((await db("admin").from("venues").select("name").in("name", Object.values(venueNames))).data).toHaveLength(3);
       expect((await db("admin").from("venue_members").select("user_id")).data!.length).toBeGreaterThanOrEqual(10);
       expect((await db("admin").from("venue_requests").select("id")).data!.length).toBeGreaterThanOrEqual(3);
       expect((await db("admin").from("bar_state").select("id")).data).toHaveLength(1);
@@ -589,9 +591,9 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
       const stockNames = (b: Awaited<ReturnType<typeof venueBarFor>>) => b.state!.venueStock!.rows.map((r) => r.name).sort();
       const qtyOf = (b: Awaited<ReturnType<typeof venueBarFor>>, name: string) => b.state!.venueStock!.rows.find((r) => r.name === name)?.qty;
 
-      it("a Venue Manager gets prices, suppliers and item codes for their own venue only", async () => {
-        const b = await venueBarFor(await as("manager1"));
-        expect(b.role).toBe("venue_manager");
+      it.each([["manager1", "venue_manager"], ["supervisor1", "supervisor"]] as const)("%s gets prices, suppliers and item codes for their own venue only", async (k, role) => {
+        const b = await venueBarFor(await as(k));
+        expect(b.role).toBe(role);
         expect(b.venue).toEqual({ id: venueId.one, name: venueNames.one });
         expect(b.state!.ingredients.find((i) => i.name === TEST_INGREDIENT.name)?.price).toBe(9.99);
         expect(b.state!.wines.find((w) => w.id === TEST_WINE.id)?.price).toBe(33.33);
@@ -604,7 +606,7 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         const json = JSON.stringify(b);
         for (const m of ["22.22", TEST_TWO_ITEM.name, TEST_TWO_WINE.name, TEST_TWO_ITEM.itemCode]) expect(json).not.toContain(m);
       });
-      it.each([["supervisor1", "supervisor", "one"], ["bartender1", "bartender", "one"], ["viewer1", "viewer", "one"], ["supervisor2", "supervisor", "two"], ["bartender2", "bartender", "two"], ["viewer2", "viewer", "two"]] as const)("%s gets no price, supplier or item code anywhere", async (k, role, v) => {
+      it.each([["bartender1", "bartender", "one"], ["viewer1", "viewer", "one"], ["bartender2", "bartender", "two"], ["viewer2", "viewer", "two"]] as const)("%s gets no price, supplier or item code anywhere", async (k, role, v) => {
         const b = await venueBarFor(await as(k));
         expect(b.role).toBe(role);
         expect(b.venue?.id).toBe(venueId[v]);

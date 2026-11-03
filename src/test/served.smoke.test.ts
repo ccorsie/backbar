@@ -61,7 +61,7 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
 
   beforeAll(async () => {
     readFnIds();
-    for (const k of ["admin", "manager1", "bartender1", "viewer1"]) {
+    for (const k of ["admin", "manager1", "supervisor1", "bartender1", "viewer1"]) {
       const a = accountByKey(k);
       const c = createClient(url!, key!, { auth: { persistSession: false, autoRefreshToken: false } });
       const { data, error } = await c.auth.signInWithPassword({ email: a.email, password: testPassword(seed!, a.email) });
@@ -95,6 +95,11 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
       expect(bar.state!.cocktails.map((c) => c.id)).toEqual([TEST_COCKTAIL.id]);
       expect(bar.state!.venueStock!.rows.length).toBeGreaterThan(0);
       for (const m of TEST_COST_MARKERS) expect(r.text).not.toContain(m);
+    });
+    it("a Supervisor's getVenueBar succeeds and includes their venue's costs", async () => {
+      const r = await call("getVenueBar", { token: token("supervisor1") });
+      expect(result<Bar>(r).role).toBe("supervisor");
+      expect(r.text).toContain("9.99");
     });
     it("a Venue Manager's listUsers succeeds with only their venue", async () => {
       const rows = result<{ email: string; role: string }[]>(await call("listUsers", { token: token("manager1") }));

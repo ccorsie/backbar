@@ -7,7 +7,7 @@ export type Action = "submitRequests" | "seeCosts" | "manageStaff" | "editBar";
 
 const allowed: Record<Action, readonly Role[]> = {
   submitRequests: ["admin", "venue_manager", "supervisor", "bartender"],
-  seeCosts: ["admin", "venue_manager"],
+  seeCosts: ["admin", "venue_manager", "supervisor"],
   manageStaff: ["admin", "venue_manager"],
   editBar: ["admin"],
 };

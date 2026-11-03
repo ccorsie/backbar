@@ -4,7 +4,7 @@ import { assignableRoles, can, canManageRole, ROLES, roleLabel, type Action, typ
 
 const table: Record<Action, Record<Role, boolean>> = {
   submitRequests: { admin: true, venue_manager: true, supervisor: true, bartender: true, viewer: false },
-  seeCosts: { admin: true, venue_manager: true, supervisor: false, bartender: false, viewer: false },
+  seeCosts: { admin: true, venue_manager: true, supervisor: true, bartender: false, viewer: false },
   manageStaff: { admin: true, venue_manager: true, supervisor: false, bartender: false, viewer: false },
   editBar: { admin: true, venue_manager: false, supervisor: false, bartender: false, viewer: false },
 };
@@ -30,7 +30,8 @@ describe("permissions", () => {
 
   it("pins the headline cases", () => {
     expect(can("viewer", "submitRequests")).toBe(false);
-    expect(can("supervisor", "seeCosts")).toBe(false);
+    expect(can("supervisor", "seeCosts")).toBe(true);
+    expect(can("bartender", "seeCosts")).toBe(false);
     expect(can("venue_manager", "seeCosts")).toBe(true);
     expect(can("venue_manager", "editBar")).toBe(false);
   });
