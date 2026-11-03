@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 
-// Opt-in live read-only RLS checks. Supply a caller token externally; never persist it.
+import { isTestProjectUrl } from "./rbac-fixtures";
+
+// Opt-in read-only RLS checks against the back-bar-test project, as its admin. Supply a caller token externally; never persist it.
 const url = process.env['BACK_BAR_TEST_URL'];
 const key = process.env['BACK_BAR_TEST_PUBLISHABLE_KEY'];
 const token = process.env['BACK_BAR_TEST_ACCESS_TOKEN'];
 const userId = process.env['BACK_BAR_TEST_USER_ID'];
+if (url && !isTestProjectUrl(url)) throw new Error("Refusing to run these checks against anything but the back-bar-test project.");
 describe.skipIf(!url || !key || !token || !userId)("live function grants and admin RLS", () => {
   const client = (authenticated: boolean) => {
     if (!url || !key || !token) throw new Error("Integration environment missing");

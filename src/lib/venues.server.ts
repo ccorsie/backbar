@@ -47,7 +47,7 @@ export async function submitRequestAs(ctx: AuthContext, data: { lines: BasketLin
   const venue = await myVenue(ctx.supabase);
   if (!venue) throw new Error("Your account isn't linked to an active venue. Ask the admin.");
   const items = snapshotBasket(venueView(await loadState(), venue.menus, venue), data.lines);
-  const email = (ctx.claims as { email?: string }).email ?? "";
+  const email = ctx.claims.email ?? "";
   const { data: row, error } = await ctx.supabase.from("venue_requests").insert({
     venue_id: venue.id, venue_name: venue.name, user_id: ctx.userId, user_email: email,
     notes: data.notes.trim(), items: items as never, client_key: data.clientKey,

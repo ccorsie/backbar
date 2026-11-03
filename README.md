@@ -40,6 +40,27 @@ live. It is skipped unless all four variables below are set.
    for only these. Accounts the tests create are named `rbac-tmp-…` and removed
    afterwards.
 
+### Smoke test of a real build
+
+`src/test/served.smoke.test.ts` sends real HTTP requests to a production build
+running locally against `back-bar-test`, so it covers the auth middleware,
+validators and server imports. It is skipped unless `scripts/smoke-served.ts` runs
+it. Build it away from the live `.env`, in a throwaway worktree outside the repo:
+
+1. `git worktree add --detach <folder> HEAD`
+2. Link dependencies with a junction, from cmd:
+   `mklink /J <folder>\node_modules <repo>\node_modules`
+3. In `<folder>`, create a `.env` with only test-project values, using the names in
+   `.env.example`. Leave `SUPABASE_SERVICE_ROLE_KEY` out.
+4. In `<folder>`: `NITRO_PRESET=node-server bun run build:selfhost`
+5. In `<folder>`, with the four `RBAC_TEST_*` variables set for that shell:
+   `bun scripts/smoke-served.ts`. It refuses to start if the URL, `.env` or build
+   aren't test-project only, and gives the secret key to the server process alone.
+6. Remove the junction first, from cmd: `rmdir <folder>\node_modules`. Never delete
+   it with a recursive delete, which could empty the real `node_modules`.
+7. `git worktree remove --force <folder>`, then check `git worktree list` shows only
+   the main checkout.
+
 ## Database
 
 - Schema: `drizzle/migrations/0000`–`0009`, applied in order.

@@ -6,7 +6,7 @@ import { myRole } from "./venue";
 // The handler logic behind users.functions.ts, which stays a thin wrapper. Server only: everything here is decided from the caller's verified session.
 
 /** What requireSupabaseAuth hands a server function: a client carrying the caller's token, and their verified id. */
-export type AuthContext = { supabase: any; userId: string; claims?: unknown };
+export type AuthContext = { supabase: any; userId: string; claims: { email?: string | undefined } };
 export type CreateStaffInput = { email: string; password?: string; invite: boolean; origin: string; role: Role; venueId?: string };
 
 /** Who is calling, from their verified session (role and active venue come from the database, never from the request). */

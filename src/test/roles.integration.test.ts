@@ -495,8 +495,21 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         await setStaffRoleAs(ctx, { id: t.id, role: "venue_manager" });
         expect(await rolesOf(t.id)).toEqual(["venue_manager"]);
         await expect(setStaffRoleAs(ctx, { id: adminId(), role: "viewer" })).rejects.toThrow("You can't change or remove your own account.");
+        await expect(setStaffRoleAs(ctx, { id: other.id, role: "viewer" })).rejects.toThrow("A Super Admin account can't be changed or removed here.");
         await expect(deleteUserAs(ctx, { id: other.id })).rejects.toThrow("A Super Admin account can't be changed or removed here.");
+        await expect(deleteUserAs(ctx, { id: adminId() })).rejects.toThrow("You can't change or remove your own account.");
         expect(await rolesOf(other.id)).toEqual(["admin"]);
+        expect(await rolesOf(adminId())).toEqual(["admin"]);
+      });
+    });
+
+    describe("creating an account as a Super Admin", () => {
+      it("uses the venue in the payload", async () => {
+        const email = tmpEmail();
+        expect(await createStaffAs(await as("admin"), staffInput(email, "venue_manager", { venueId: venueId.two }))).toEqual({ emailed: false });
+        const id = (await accountId(email))!;
+        expect(await venueOf(id)).toEqual([venueId.two]);
+        expect(await rolesOf(id)).toEqual(["venue_manager"]);
       });
     });
 
@@ -509,13 +522,17 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         expect(await rolesOf(t.id)).toEqual([]);
         expect(await venueOf(t.id)).toEqual([]);
       });
-      it("a session still held by a deleted account reaches nothing", async () => {
+      // The token itself stays verifiable until it expires, so the context is built after deletion, as a new request would. It must carry no power.
+      it("an old token used after deletion has no role and no venue", async () => {
         const t = await tmp("venue_manager", "one");
         const { data } = await signIn(t.email, pw(t.email));
-        const stale = await contextFor(data.session!.access_token);
         await deleteUserAs(await as("admin"), { id: t.id });
-        await expect(listUsersAs(stale)).rejects.toThrow();
-        expect((await venueBarFor(stale)).state).toBeNull();
+        const late = await contextFor(data.session!.access_token);
+        const role = await late.supabase.rpc("my_role");
+        expect(role.error).toBeNull();
+        expect(role.data).toBeNull();
+        await expect(listUsersAs(late)).rejects.toThrow("You can't manage accounts.");
+        expect(await venueBarFor(late)).toEqual({ venue: null, state: null, role: "viewer" });
       });
       it("staff who have sent requests can be deleted, and the request history stays", async () => {
         const t = await tmp("bartender", "one");
@@ -580,10 +597,8 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         expect(b.state!.stock).toEqual([]);
         expect(b.state!.wines.map((w) => w.id).sort()).toEqual([TEST_TWO_WINE.id, TEST_WINE.id].sort());
       });
-      it.each(["manager0", "manager3", "bartender3"])("%s has no active venue, so gets nothing", async (k) => {
-        const b = await venueBarFor(await as(k));
-        expect(b.venue).toBeNull();
-        expect(b.state).toBeNull();
+      it.each([["manager0", "venue_manager"], ["manager3", "venue_manager"], ["bartender3", "bartender"]] as const)("%s has no active venue, so gets nothing", async (k, role) => {
+        expect(await venueBarFor(await as(k))).toEqual({ venue: null, state: null, role });
       });
     });
 
