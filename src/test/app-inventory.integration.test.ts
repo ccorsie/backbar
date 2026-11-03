@@ -4,11 +4,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { LIBRARY_ORGANISATION } from "@/lib/inventory";
-import { addLibraryIngredientsAs, addVenueIngredientAs, getIngredientsAs, importLibraryAs, removeVenueIngredientAs, renameIngredientAs, restoreVenueIngredientAs, updateIngredientAs, updateVenueIngredientAs } from "@/lib/inventory.server";
+import { addLibraryIngredientsAs, addVenueIngredientAs, getIngredientsAs, importLibraryAs, removeVenueIngredientAs, renameImpactAs, renameIngredientAs, restoreVenueIngredientAs, updateIngredientAs, updateVenueIngredientAs } from "@/lib/inventory.server";
 import { costOf, initialState } from "@/lib/store";
 import type { AuthContext } from "@/lib/users.server";
-import { listOrganisationsAs, removeVenueAs, venueBarFor } from "@/lib/venues.server";
-import { isTestProjectUrl, TEST_INGREDIENT, TEST_ONE_ITEM, TEST_TWO_ITEM, TEST_TWO_WINE, testAccounts, testPassword, venueNames, type TestVenue } from "./rbac-fixtures";
+import { addVenueAs, listOrganisationsAs, removeVenueAs, venueBarFor } from "@/lib/venues.server";
+import { isTestProjectUrl, TEST_INGREDIENT, TEST_MENU, TEST_ONE_ITEM, TEST_TWO_ITEM, TEST_TWO_WINE, testAccounts, testPassword, venueNames, type TestVenue } from "./rbac-fixtures";
 
 // Opt-in: the app reading the inventory records (Plan B1 Task 5), against the disposable back-bar-test project seeded by scripts/seed-rbac-test.ts.
 const url = process.env["RBAC_TEST_URL"];
@@ -188,17 +188,39 @@ describe.skipIf(!url || !key || !seed || !secret)("the app on the inventory reco
       expect((await service().from("ingredients").select("name").eq("id", id).single()).data!.name).toBe(to);
       await setDoc(before);
     });
-    it("renaming another organisation's definition leaves the shared recipes alone", async () => {
+    const def = async (org: string, name: string) => {
+      const { data, error } = await (await as("admin")).supabase.rpc("add_ingredient_definition", { _org: org, _name: name });
+      if (error) throw new Error(error.message);
+      made.push(data as string);
+      return data as string;
+    };
+    const nameOf = async (id: string) => (await service().from("ingredients").select("name").eq("id", id).single()).data!.name as string;
+    it("a rename covers every organisation holding the name, so their venues keep the ingredient in recipes", async () => {
       const admin = await as("admin");
-      const from = nm("Org A Only");
-      const { data: id, error } = await admin.supabase.rpc("add_ingredient_definition", { _org: orgA, _name: from });
-      expect(error).toBeNull();
-      made.push(id as string);
+      const from = nm("Shared Syrup"), to = nm("House Syrup");
+      const sbn = await def(libraryOrg, from);
+      const a = await def(orgA, `  ${from.toUpperCase()} `); // same name in Org A, spelt differently
+      expect(await renameImpactAs(admin, { ingredientId: sbn })).toEqual([LIBRARY_ORGANISATION, "Test Org A"].sort());
       const before = await doc();
-      await setDoc({ ...before, cocktails: [...before["cocktails"], { ...initialState.cocktails[0], id: `rn-${run}-a`, ingredients: [{ name: from, amount: 10, unit: "ml" }] }] });
-      expect(await renameIngredientAs(admin, { ingredientId: id as string, name: nm("Org A Renamed") })).toBe(0);
-      expect(JSON.stringify(await doc())).toContain(`"${from}"`);
-      await setDoc(before);
+      await setDoc({ ...before, cocktails: [...before["cocktails"], { ...initialState.cocktails[0], id: `rn-${run}-x`, section: TEST_MENU, ingredients: [{ name: from, amount: 10, unit: "ml" }] }] });
+      try {
+        expect(await renameIngredientAs(admin, { ingredientId: sbn, name: to })).toBe(1);
+        expect([await nameOf(sbn), await nameOf(a)]).toEqual([to, to]);
+        // A Test One (Org A) view still finds the recipe's ingredient under its new name.
+        expect((await venueBarFor(await as("manager1"))).state!.ingredients.map((i) => i.name)).toContain(to);
+      } finally {
+        await setDoc(before);
+      }
+    });
+    it("a rename is refused as a whole when the new name exists in any organisation involved, naming it", async () => {
+      const admin = await as("admin");
+      const from = nm("Clash From"), to = nm("Clash To");
+      const sbn = await def(libraryOrg, from);
+      const a = await def(orgA, from);
+      await def(orgA, to);
+      await fails(renameIngredientAs(admin, { ingredientId: sbn, name: to }), `An ingredient named ${to} already exists in Test Org A`);
+      expect([await nameOf(sbn), await nameOf(a)]).toEqual([from, from]);
+      await fails(renameImpactAs(await as("manager1"), { ingredientId: sbn }), "You can't do that at this venue.");
     });
     it("a rename can't take a name already in use, and only the Super Admin can rename", async () => {
       const admin = await as("admin");
@@ -206,7 +228,7 @@ describe.skipIf(!url || !key || !seed || !secret)("the app on the inventory reco
       const ids = (await service().from("ingredients").select("id, name").eq("organisation_id", libraryOrg).in("name", [a!, b!])).data!;
       made.push(...ids.map((r) => r.id));
       const idA = ids.find((r) => r.name === a)!.id;
-      await fails(renameIngredientAs(admin, { ingredientId: idA, name: b!.toLowerCase() }), "An ingredient with this name already exists in this organisation");
+      await fails(renameIngredientAs(admin, { ingredientId: idA, name: b!.toLowerCase() }), `An ingredient named ${b!.toLowerCase()} already exists in ${LIBRARY_ORGANISATION}`);
       await fails(renameIngredientAs(await as("manager1"), { ingredientId: idA, name: nm("Hijack") }), "You can't do that at this venue.");
       // A rename never goes through the plain definition edit, which can't update recipes.
       await fails(updateIngredientAs(admin, { ingredientId: idA, fields: { name: nm("Sneaky") } }), /Rename/);
@@ -257,6 +279,18 @@ describe.skipIf(!url || !key || !seed || !secret)("the app on the inventory reco
     it("the Add venue form lists organisations for the Super Admin only", async () => {
       expect((await listOrganisationsAs(await as("admin"))).map((o) => o.name)).toEqual(expect.arrayContaining([LIBRARY_ORGANISATION]));
       await fails(listOrganisationsAs(await as("manager1")), "Only the Super Admin can manage venues.");
+    });
+    it("Add venue needs an existing organisation, checked on the server, and the Super Admin", async () => {
+      const admin = await as("admin");
+      const v = await addVenueAs(admin, { name: nm("Added"), organisationId: orgA });
+      expect((await service().from("venues").select("name, organisation_id, menus").eq("id", v).single()).data).toEqual({ name: nm("Added"), organisation_id: orgA, menus: ["Classics"] });
+      expect(await removeVenueAs(admin, { venueId: v })).toBe("deleted");
+      const none = async (name: string) => expect((await service().from("venues").select("id").eq("name", name)).data).toEqual([]);
+      await fails(addVenueAs(admin, { name: nm("No org"), organisationId: undefined as unknown as string }), "Invalid organisation.");
+      await fails(addVenueAs(admin, { name: nm("No org"), organisationId: "" }), "Invalid organisation.");
+      await fails(addVenueAs(admin, { name: nm("Unknown org"), organisationId: crypto.randomUUID() }), "Choose an organisation that exists.");
+      await fails(addVenueAs(await as("manager1"), { name: nm("By manager"), organisationId: orgA }), "Only the Super Admin can manage venues.");
+      for (const n of ["No org", "Unknown org", "By manager"]) await none(nm(n));
     });
   });
 

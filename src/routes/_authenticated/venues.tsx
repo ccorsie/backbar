@@ -8,7 +8,7 @@ import { meta } from "@/lib/meta";
 import { supabase } from "@/integrations/supabase/client";
 import { useStore } from "@/lib/store";
 import { listUsers } from "@/lib/users.functions";
-import { listOrganisations, removeVenue } from "@/lib/venues.functions";
+import { addVenue, listOrganisations, removeVenue } from "@/lib/venues.functions";
 import { VenueQr } from "@/components/VenueQr";
 import { announceBarChange } from "@/lib/live";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -27,6 +27,9 @@ function Venues() {
   const list = useServerFn(listUsers);
   const orgsFn = useServerFn(listOrganisations);
   const removeFn = useServerFn(removeVenue);
+  const addFn = useServerFn(addVenue);
+  // Server functions throw; run expects a { error } result like the direct table writes.
+  const viaServer = (fn: () => Promise<unknown>) => async () => { try { await fn(); return { error: null }; } catch (e) { return { error: { message: (e as Error).message } }; } };
   const [name, setName] = useState("");
   const [org, setOrg] = useState("");
   const orgs = useQuery({ queryKey: ["organisations"], enabled: isAdmin, queryFn: () => orgsFn() });
@@ -56,7 +59,7 @@ function Venues() {
   return (
     <main className="mx-auto max-w-4xl px-5 py-10">
       <PageTitle title="Venues" sub="Each venue sees only the menus you tick, and its staff can send you supply requests." />
-      <form className="panel mb-6 flex flex-wrap gap-3" onSubmit={(e) => { e.preventDefault(); if (!name.trim() || !org) return; run.mutate(() => supabase.from("venues").insert({ name: name.trim(), menus: ["Classics"], organisation_id: org })); setName(""); }}>
+      <form className="panel mb-6 flex flex-wrap gap-3" onSubmit={(e) => { e.preventDefault(); if (!name.trim() || !org) return; const n = name.trim(); run.mutate(viaServer(() => addFn({ data: { name: n, organisationId: org } })), { onSuccess: () => setName("") }); }}>
         <input className="field min-w-0 flex-1" placeholder="New venue name, e.g. The Crown, Leeds" value={name} onChange={(e) => setName(e.target.value)} />
         <select className="field" aria-label="Organisation" required value={org} onChange={(e) => setOrg(e.target.value)}>
           <option value="">{orgs.isLoading ? "Loading organisations…" : orgs.isError ? "Couldn't load organisations" : "Organisation…"}</option>

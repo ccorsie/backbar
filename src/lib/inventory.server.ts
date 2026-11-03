@@ -169,7 +169,7 @@ export const updateIngredientAs = async (ctx: AuthContext, d: { ingredientId: st
   if ("name" in d.fields) throw new Error("Rename an ingredient with Rename, so recipes that use it change too.");
   return call<void>(ctx, "update_ingredient", { _id: d.ingredientId, _fields: d.fields });
 };
-/** Super Admin only. Renames a shared definition and, for the Six by Nico library, every recipe line, stock wine link, shelf and shopping entry using the old name, in one database transaction. Returns how many recipes changed. */
+/** Super Admin only. Renames a shared definition and the same-named one in every other organisation, and every recipe line, stock wine link, shelf and shopping entry using the old name, in one database transaction; refused as a whole if the new name exists in any of those organisations. Returns how many recipes changed. */
 export const renameIngredientAs = (ctx: AuthContext, d: { ingredientId: string; name: string }) => call<number>(ctx, "rename_ingredient", { _id: d.ingredientId, _name: d.name });
 
 export type NewItem = { venueId: string; name: string; category?: string | null | undefined; product?: string | null | undefined; unit?: string | null | undefined; note?: string | null | undefined };
@@ -234,4 +234,11 @@ export async function importLibraryAs(ctx: AuthContext, d: { rows: LibraryRow[] 
     }
   }
   return { added, updated };
+}
+
+/** Super Admin: the organisations whose definition a rename would change (every one holding the same name, ignoring case and spacing), for the warning. */
+export async function renameImpactAs(ctx: AuthContext, d: { ingredientId: string }): Promise<string[]> {
+  const { data, error } = await ctx.supabase.rpc("rename_ingredient_impact", { _id: d.ingredientId });
+  if (error) throw mapInventoryError(error, "read");
+  return (data as { organisation: string }[]).map((r) => r.organisation);
 }

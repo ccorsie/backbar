@@ -84,3 +84,5 @@ export const importLibrary = createServerFn({ method: "POST" }).middleware([requ
     };
   })
   .handler(async ({ data, context }) => (await server()).importLibraryAs(context, data));
+export const renameImpact = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator((d: { ingredientId: string }) => ({ ingredientId: id(d?.ingredientId, "ingredient") }))
+  .handler(async ({ data, context }) => (await server()).renameImpactAs(context, data));

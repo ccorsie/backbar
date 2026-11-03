@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { fromDocument, type State } from "./store";
 import { loadInventory } from "./inventory.server";
+import { id, text } from "./inventory";
 import { can, type Role } from "./permissions";
 import type { AuthContext } from "./users.server";
 import { assertCanSubmit, customerMenu, myRole, snapshotBasket, venueRemoval, venueView, type BasketLine } from "./venue";
@@ -99,4 +100,17 @@ export async function removeVenueAs(ctx: AuthContext, d: { venueId: string }): P
   if (error) throw new Error(error.code === "23503" ? "This venue now holds stock or requests. Try again to archive it." : error.message);
   if (!data?.length) throw new Error("That venue wasn't found.");
   return "deleted";
+}
+
+/** Super Admin: adds a venue in an existing organisation, checked here on the server (the database can't require one until Plan B1 Task 9, while old code may still insert). */
+export async function addVenueAs(ctx: AuthContext, d: { name: string; organisationId: string }): Promise<string> {
+  if ((await myRole(ctx.supabase)) !== "admin") throw new Error("Only the Super Admin can manage venues.");
+  const name = text(d?.name, "Venue name");
+  const organisationId = id(d?.organisationId, "organisation");
+  const { data: org, error: e1 } = await ctx.supabase.from("organisations").select("id").eq("id", organisationId).maybeSingle();
+  if (e1) throw new Error(e1.message);
+  if (!org) throw new Error("Choose an organisation that exists.");
+  const { data, error } = await ctx.supabase.from("venues").insert({ name: name.trim(), menus: ["Classics"], organisation_id: organisationId }).select("id").single();
+  if (error) throw new Error(error.message);
+  return data.id as string;
 }

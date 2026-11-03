@@ -6,7 +6,7 @@ import type { Ingredient } from "@/lib/cocktails";
 import { hasPendingSave, loadBar, money, recommendations, refreshIngredients, setState, toggleIn, useAccess, useStore } from "@/lib/store";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { addLibraryIngredients, renameIngredient, updateIngredient } from "@/lib/inventory.functions";
+import { addLibraryIngredients, renameImpact, renameIngredient, updateIngredient } from "@/lib/inventory.functions";
 import { recipesUsing } from "@/lib/inventory";
 import { announceBarChange } from "@/lib/live";
 
@@ -34,6 +34,7 @@ function Ingredients() {
   const updFn = useServerFn(updateIngredient);
   const addFn = useServerFn(addLibraryIngredients);
   const renameFn = useServerFn(renameIngredient);
+  const impactFn = useServerFn(renameImpact);
   const upd = async (i: Ingredient, fields: Record<string, unknown>) => {
     if (!i.id) return;
     try { await updFn({ data: { ingredientId: i.id, fields } }); toast.success(`${i.name} saved`); }
@@ -49,8 +50,11 @@ function Ingredients() {
     const name = to.trim();
     if (!i.id || !name || name === i.name) return;
     if (hasPendingSave()) { toast("Wait a moment", { description: "Your last change is still saving. Try the rename again in a second." }); return; }
+    let orgs: string[];
+    try { orgs = await impactFn({ data: { ingredientId: i.id } }); }
+    catch (e) { toast.error("Not renamed", { description: (e as Error).message }); return; }
     const n = recipesUsing(s.cocktails, i.name);
-    if (!confirm(`Rename ${i.name} to ${name}?${n ? ` ${n} recipe${n === 1 ? " uses" : "s use"} it and will be updated to the new name.` : ""}`)) return;
+    if (!confirm(`Rename ${i.name} to ${name}?\n\nThis renames it in ${orgs.join(", ")}.${n ? ` ${n} recipe${n === 1 ? " uses" : "s use"} it and will be updated to the new name.` : ""}`)) return;
     try {
       const changed = await renameFn({ data: { ingredientId: i.id, name } });
       toast.success(`Renamed to ${name}`, { description: changed ? `${changed} recipe${changed === 1 ? "" : "s"} updated.` : undefined });
@@ -113,7 +117,7 @@ function Ingredients() {
                     </div>
                     {admin && editing === i.name && (
                       <div key={`${i.id}-${i.name}`} className="mt-3 grid grid-cols-2 gap-2">
-                        <label className="col-span-2"><span className="label">Name (renaming updates the recipes that use it)</span><input className="field mt-1 w-full" defaultValue={i.name} onBlur={(e) => void rename(i, e.target.value)} /></label>
+                        <label className="col-span-2"><span className="label">Name (renaming updates every organisation and recipe using it)</span><input className="field mt-1 w-full" defaultValue={i.name} onBlur={(e) => void rename(i, e.target.value)} /></label>
                         <label className="col-span-2"><span className="label">Category (use / for subcategory)</span><input className="field mt-1 w-full" defaultValue={i.category} onBlur={(e) => e.target.value !== i.category && void upd(i, { category: e.target.value })} /></label>
                         <label><span className="label">Reference price</span><input type="number" className="field mt-1 w-full" defaultValue={i.price ?? ""} onBlur={(e) => num(e.target.value) !== i.price && void upd(i, { reference_price: num(e.target.value) })} /></label>
                         <label><span className="label">Bottle ml</span><input type="number" className="field mt-1 w-full" defaultValue={i.bottleMl ?? ""} onBlur={(e) => num(e.target.value) !== i.bottleMl && void upd(i, { bottle_ml: num(e.target.value) })} /></label>

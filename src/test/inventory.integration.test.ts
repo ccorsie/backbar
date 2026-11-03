@@ -416,9 +416,10 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
     it.each(["manager1", "supervisor1", "bartender1", "viewer1"])("%s is refused", async (k) => {
       code(await db(k).rpc("update_ingredient", { _id: gin(), _fields: { category: "x" } }), RLS);
     });
-    it("refuses unknown fields, a changed organisation, and a duplicate name", async () => {
+    it("refuses unknown fields, a changed organisation, and any name change", async () => {
       code(await db("admin").rpc("update_ingredient", { _id: gin(), _fields: { organisation_id: orgId.b } }), "22023");
-      code(await db("admin").rpc("update_ingredient", { _id: gin(), _fields: { name: "INV  rum" } }), "23505");
+      // Renames go only through rename_ingredient (0017), which also updates the recipes; duplicates are refused there.
+      code(await db("admin").rpc("update_ingredient", { _id: gin(), _fields: { name: "INV  rum" } }), "22023");
     });
   });
 
