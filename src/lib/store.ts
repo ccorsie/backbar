@@ -4,7 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { unitMl, type Cocktail, type Ingredient } from "./cocktails";
 import { initialState } from "./initial-state";
 import { announceBarChange } from "./live";
-import type { StockCount, VenueStock } from "./stock";
+import type { VenueStock } from "./stock";
 import { STOCK_WINES, type Wine } from "./wines";
 
 export type Collection = { id: string; name: string; cocktailIds: string[] };
@@ -12,10 +12,9 @@ export type MenuItem = { cocktailId: string; price: number };
 export type State = {
   cocktails: Cocktail[];
   wines: Wine[];
+  /** Loaded from the inventory records, never saved in bar_state: the Six by Nico library (reference prices) for the Super Admin, the venue's own for staff. */
   ingredients: Ingredient[];
-  /** Every venue's stock list. Admin only: venues receive venueStock instead. */
-  stock: StockCount[];
-  /** The signed-in venue's own list, filled in by the server. */
+  /** The signed-in venue's own list, filled in by the server from the inventory records. */
   venueStock: VenueStock | null;
   shelf: string[];
   shopping: string[];
@@ -48,12 +47,34 @@ export function normalize(raw: Partial<State>): State {
   const cocktails = merged.cocktails.map((c) => ({ ...c, section: c.section || "Classics" }));
   const wines = (merged.wines ?? []).map((w) => ({ ...w, section: w.section || "Classics" }));
   const sections = [...new Set([...(merged.sections ?? []), ...cocktails.map((c) => c.section!), ...wines.map((w) => w.section!).filter((x) => x !== STOCK_WINES)])];
-  return { ...merged, cocktails, wines, sections: sections.length ? sections : ["Classics"] };
+  const { stock: _old, ...rest } = { ...merged, cocktails, wines, sections: sections.length ? sections : ["Classics"] } as State & { stock?: unknown };
+  return rest;
+}
+
+/** The bar as stored in bar_state. Ingredients and stock live in the inventory records now, so an old document's copies are ignored (not used, not shown) and ingredients start empty until the loader fills them. */
+export function fromDocument(raw: Record<string, unknown>): State {
+  const { ingredients: _i, stock: _s, venueStock: _v, ...rest } = raw;
+  return { ...normalize(rest as Partial<State>), ingredients: [], venueStock: null };
+}
+/** What a save writes to bar_state: everything but ingredients and stock. (save_bar_state also strips them server-side and keeps the old document's own copies.) */
+export function toDocument(s: State): Omit<State, "ingredients" | "venueStock"> {
+  const { ingredients: _i, venueStock: _v, ...doc } = s as State & { stock?: unknown };
+  delete (doc as { stock?: unknown }).stock;
+  return doc;
 }
 
 /** Load the shared bar from the backend. The admin seeds it on first run. */
 export type VenueInfo = { id: string; name: string } | null;
 let venue: VenueInfo = null;
+/** The Super Admin's ingredient library, from the inventory records (Six by Nico's definitions and reference prices). */
+export async function refreshIngredients() {
+  const { getIngredients } = await import("./inventory.functions");
+  try {
+    const ingredients = await getIngredients();
+    state = { ...state, ingredients };
+    emit();
+  } catch (e) { toast.error("Couldn't load ingredients", { description: (e as Error).message }); }
+}
 export async function loadBar(admin: boolean) {
   canEdit = admin;
   if (!admin) {
@@ -67,15 +88,17 @@ export async function loadBar(admin: boolean) {
     ready = true; emit(); return;
   }
   const { data } = await supabase.from("bar_state").select("data").eq("id", 1).maybeSingle();
-  const remote = (data?.data ?? {}) as Partial<State>;
-  if (!remote.cocktails && admin) {
-    let local: Partial<State> = {};
+  const remote = (data?.data ?? {}) as Record<string, unknown>;
+  if (!remote["cocktails"] && admin) {
+    let local: Record<string, unknown> = {};
     try { local = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch {}
-    state = normalize(local);
-    await supabase.from("bar_state").upsert({ id: 1, data: state as never, updated_at: new Date().toISOString() });
+    state = fromDocument(local);
+    await supabase.rpc("save_bar_state", { _data: toDocument(state) as never });
   } else {
-    state = normalize(remote);
+    // A reload keeps the library already loaded; a first load starts empty (never the built-in defaults) until the inventory records arrive.
+    state = { ...fromDocument(remote), ingredients: ready ? state.ingredients : [] };
   }
+  await refreshIngredients();
   ready = true;
   emit();
 }
@@ -89,7 +112,8 @@ export function setState(fn: (s: State) => Partial<State>) {
   clearTimeout(saveTimer);
   pendingSave = true;
   saveTimer = setTimeout(async () => {
-    const { error } = await supabase.from("bar_state").update({ data: state as never, updated_at: new Date().toISOString() }).eq("id", 1);
+    // Never ingredients or stock: they live in the inventory records.
+    const { error } = await supabase.rpc("save_bar_state", { _data: toDocument(state) as never });
     pendingSave = false;
     if (error) toast.error("Couldn't save changes", { description: error.message });
     else void announceBarChange();

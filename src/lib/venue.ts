@@ -1,6 +1,6 @@
 import type { State } from "./store";
 import { can, ROLES, type Role } from "./permissions";
-import { venueStock } from "./stock";
+import type { VenueStock } from "./stock";
 import { poursAt, STOCK_WINES, wineLabel, wineOrigin } from "./wines";
 
 export type BasketLine = { kind: "cocktail" | "ingredient" | "wine"; id: string; qty: number };
@@ -14,17 +14,20 @@ export const venueLocation = (name: string) => name.replace(/^Six by Nico\s+/i, 
 
 /** The slice of the bar a venue may see: only cocktails on its menus, the ingredients they use,
  *  the wines poured at its site or held on its own stock list, and that stock list. Prices and ingredient suppliers and item codes only when opts.costs is true.
+ *  s.ingredients and opts.stock come from the venue's own inventory records (see loadInventory); a stock wine shows only when its item is active on that list.
  *  Supplier names on recipe lines stay visible to every role. */
-export function venueView(s: State, menus: string[], venue?: { id: string; name: string }, opts: { costs?: boolean } = {}): State {
+export function venueView(s: State, menus: string[], venue?: { id: string; name: string }, opts: { costs?: boolean; stock?: VenueStock | null } = {}): State {
   const costs = opts.costs === true;
   const cocktails = s.cocktails.filter((c) => menus.includes(c.section || "Classics"));
   const used = new Set(cocktails.flatMap((c) => c.ingredients.map((r) => r.name)));
-  const own = venue && s.stock.find((c) => c.venueId === venue.id);
+  const own = venue ? (opts.stock ?? null) : null;
+  const held = new Set(own?.rows.map((r) => r.name) ?? []);
+  const { stock: _legacy, ...base } = s as State & { stock?: unknown };
   return {
-    ...s,
+    ...base,
     cocktails,
     wines: s.wines.filter((w) => {
-      if (w.section === STOCK_WINES) return !!w.stockItem && !!own?.items[w.stockItem];
+      if (w.section === STOCK_WINES) return !!w.stockItem && held.has(w.stockItem);
       return menus.includes(w.section || "Classics") && (!venue || poursAt(w, venueLocation(venue.name)));
     }).map((w) => ({ ...w, price: costs ? w.price : null })),
     ingredients: s.ingredients.filter((i) => used.has(i.name)).map((i) => {
@@ -34,9 +37,13 @@ export function venueView(s: State, menus: string[], venue?: { id: string; name:
     }),
     shelf: s.shelf.filter((n) => used.has(n)),
     sections: s.sections.filter((x) => menus.includes(x)),
-    stock: [], venueStock: venue ? venueStock(s, venue.id, { costs }) : null, collections: [], menu: [], shopping: [], favs: [], ratings: {}, notes: {},
+    venueStock: own ? { asOf: own.asOf, rows: own.rows.map((r) => { const { price, ...rest } = r; return costs ? r : rest; }) } : null, collections: [], menu: [], shopping: [], favs: [], ratings: {}, notes: {},
   };
 }
+
+/** A venue that holds inventory or has any request is archived (kept for history and the database's links), never deleted. */
+export const venueRemoval = (held: { requests: number; stockRequests: number; inventory: number }): "archive" | "delete" =>
+  held.requests || held.stockRequests || held.inventory ? "archive" : "delete";
 
 /** The caller's role, read from the verified session. Anything unrecognised is treated as the least powerful role. */
 export async function myRole(supabase: any): Promise<Role> {

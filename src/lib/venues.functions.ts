@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { BasketLine } from "./venue";
+import { id } from "./inventory";
 
 /** Public customer menu behind a venue's QR code. Only active, non-deleted venues; only safe fields. */
 export const getPublicMenu = createServerFn({ method: "GET" })
@@ -24,3 +25,14 @@ export const submitRequest = createServerFn({ method: "POST" })
     return d;
   })
   .handler(async ({ data, context }) => (await import("./venues.server")).submitRequestAs(context, data));
+
+/** Super Admin: organisations for the Add venue form. */
+export const listOrganisations = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => (await import("./venues.server")).listOrganisationsAs(context));
+
+/** Super Admin: archive a venue that holds inventory or requests, else delete it. */
+export const removeVenue = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: { venueId: string }) => ({ venueId: id(d?.venueId, "venue") }))
+  .handler(async ({ data, context }) => (await import("./venues.server")).removeVenueAs(context, data));

@@ -1,8 +1,9 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { normalize, type State } from "./store";
-import { can } from "./permissions";
+import { fromDocument, type State } from "./store";
+import { loadInventory } from "./inventory.server";
+import { can, type Role } from "./permissions";
 import type { AuthContext } from "./users.server";
-import { assertCanSubmit, customerMenu, myRole, snapshotBasket, venueView, type BasketLine } from "./venue";
+import { assertCanSubmit, customerMenu, myRole, snapshotBasket, venueRemoval, venueView, type BasketLine } from "./venue";
 
 // The handler logic behind venues.functions.ts, which stays a thin wrapper. Server only.
 
@@ -12,9 +13,15 @@ async function myVenue(supabase: any) {
   const { data } = await supabase.from("venues").select("id, name, menus").eq("id", id).maybeSingle();
   return data as { id: string; name: string; menus: string[] } | null;
 }
+/** Recipes, menus and wines from bar_state. Its old ingredients and stock, if still there, are ignored. */
 async function loadState(): Promise<State> {
   const { data } = await supabaseAdmin.from("bar_state").select("data").eq("id", 1).maybeSingle();
-  return normalize((data?.data ?? {}) as Partial<State>);
+  return fromDocument((data?.data ?? {}) as Record<string, unknown>);
+}
+/** A venue's view: bar_state for recipes, and its own inventory records (read through the caller's client, so row-level security decides costs) for ingredients and stock. */
+async function viewFor(ctx: AuthContext, role: Role, venue: { id: string; name: string; menus: string[] }, costs: boolean): Promise<State> {
+  const [s, inv] = await Promise.all([loadState(), loadInventory(ctx.supabase, role, venue.id)]);
+  return venueView({ ...s, ingredients: inv.ingredients }, venue.menus, venue, { costs, stock: inv.stock });
 }
 
 /** Swap private photo paths for signed links (valid a day) so venues and customers can load them. */
@@ -39,14 +46,15 @@ export async function venueBarFor(ctx: AuthContext) {
   const role = await myRole(ctx.supabase);
   const venue = await myVenue(ctx.supabase);
   if (!venue) return { venue: null, state: null, role };
-  return { venue: { id: venue.id, name: venue.name }, role, state: await (async () => { const v = venueView(await loadState(), venue.menus, venue, { costs: can(role, "seeCosts") }); return JSON.parse(JSON.stringify({ ...v, cocktails: await signImages(v.cocktails), wines: await signImages(v.wines) })) as State; })() };
+  return { venue: { id: venue.id, name: venue.name }, role, state: await (async () => { const v = await viewFor(ctx, role, venue, can(role, "seeCosts")); return JSON.parse(JSON.stringify({ ...v, cocktails: await signImages(v.cocktails), wines: await signImages(v.wines) })) as State; })() };
 }
 
 export async function submitRequestAs(ctx: AuthContext, data: { lines: BasketLine[]; notes: string; clientKey: string }) {
-  assertCanSubmit(await myRole(ctx.supabase));
+  const role = await myRole(ctx.supabase);
+  assertCanSubmit(role);
   const venue = await myVenue(ctx.supabase);
   if (!venue) throw new Error("Your account isn't linked to an active venue. Ask the admin.");
-  const items = snapshotBasket(venueView(await loadState(), venue.menus, venue), data.lines);
+  const items = snapshotBasket(await viewFor(ctx, role, venue, false), data.lines);
   const email = ctx.claims.email ?? "";
   const { data: row, error } = await ctx.supabase.from("venue_requests").insert({
     venue_id: venue.id, venue_name: venue.name, user_id: ctx.userId, user_email: email,
@@ -59,4 +67,36 @@ export async function submitRequestAs(ctx: AuthContext, data: { lines: BasketLin
   }
   if (error) throw new Error(error.message);
   return { id: row.id as string, duplicate: false };
+}
+
+/** Super Admin: every organisation, for the Add venue form. */
+export async function listOrganisationsAs(ctx: AuthContext): Promise<{ id: string; name: string }[]> {
+  if ((await myRole(ctx.supabase)) !== "admin") throw new Error("Only the Super Admin can manage venues.");
+  const { data, error } = await ctx.supabase.from("organisations").select("id, name").order("name");
+  if (error) throw new Error(error.message);
+  return data;
+}
+
+/** Super Admin: removes a venue. One holding inventory or with any request is archived (hidden, QR switched off, history and the database's links kept), and its staff are unlinked only once that has succeeded. An empty venue is deleted, which unlinks its staff with it. */
+export async function removeVenueAs(ctx: AuthContext, d: { venueId: string }): Promise<"archived" | "deleted"> {
+  if ((await myRole(ctx.supabase)) !== "admin") throw new Error("Only the Super Admin can manage venues.");
+  const count = async (table: string) => {
+    const { count: n, error } = await ctx.supabase.from(table).select("id", { count: "exact", head: true }).eq("venue_id", d.venueId);
+    if (error) throw new Error(`Couldn't check the venue's ${table.replace(/_/g, " ")}: ${error.message}`);
+    return n ?? 0;
+  };
+  const [requests, stockRequests, inventory] = await Promise.all([count("venue_requests"), count("stock_item_requests"), count("venue_ingredients")]);
+  if (venueRemoval({ requests, stockRequests, inventory }) === "archive") {
+    const { data, error } = await ctx.supabase.from("venues").update({ active: false, deleted_at: new Date().toISOString(), public_token: crypto.randomUUID() }).eq("id", d.venueId).select("id");
+    if (error) throw new Error(error.message);
+    if (!data?.length) throw new Error("That venue wasn't found.");
+    const { error: unlink } = await ctx.supabase.from("venue_members").delete().eq("venue_id", d.venueId);
+    if (unlink) throw new Error(`The venue is archived, but its staff couldn't be unlinked: ${unlink.message}`);
+    return "archived";
+  }
+  // The database refuses this if inventory or a stock request arrived since the check (foreign keys), and nothing changes.
+  const { data, error } = await ctx.supabase.from("venues").delete().eq("id", d.venueId).select("id");
+  if (error) throw new Error(error.code === "23503" ? "This venue now holds stock or requests. Try again to archive it." : error.message);
+  if (!data?.length) throw new Error("That venue wasn't found.");
+  return "deleted";
 }

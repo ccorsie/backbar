@@ -34,6 +34,8 @@ export type Cocktail = {
 
 export const GLASSES = ["Highball", "Collins", "Coupe", "Rocks", "Martini", "Nick & Nora", "Wine", "Flute", "Hurricane", "Copper mug", "Tiki", "Shot", "Teacup and saucer"];
 export type Ingredient = {
+  /** The shared definition's id in the inventory records, when loaded from them. */
+  id?: string | undefined;
   name: string;
   category: string;
   /** null = not known yet. Unknown values are shown as "—", never as zero. */

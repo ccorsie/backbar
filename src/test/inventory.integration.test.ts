@@ -2,7 +2,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { INVENTORY_COST_MARKERS, isTestProjectUrl, orgNames, SEED_HOLDINGS, testAccounts, testPassword, venueNames, venueOrg, type TestVenue } from "./rbac-fixtures";
+import { APP_HOLDINGS, APP_ITEM_NAMES, INVENTORY_COST_MARKERS, isTestProjectUrl, orgNames, SEED_HOLDINGS, testAccounts, testPassword, venueNames, venueOrg, type TestVenue } from "./rbac-fixtures";
 
 // Opt-in: runs against the disposable back-bar-test project seeded by scripts/seed-rbac-test.ts. Only that project is allowed.
 const url = process.env["RBAC_TEST_URL"];
@@ -33,6 +33,8 @@ const code = (r: Result, c: string) => expect(r.error?.code, r.error?.message).t
 
 const staff1 = ["manager1", "supervisor1", "bartender1", "viewer1"];
 const holding = (venue: TestVenue, ingredient: string) => SEED_HOLDINGS.find((h) => h.venue === venue && h.ingredient === ingredient)!;
+// The bar's own made-up items (APP_HOLDINGS) are seeded as inventory too, for the app tests; these exact-set checks name them.
+const appNames = (org: "a" | "b") => [...new Set(APP_HOLDINGS.filter((h) => venueOrg[h.venue] === org).map((h) => h.item.name))];
 
 describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the test project", () => {
   const anon = () => createClient(url!, key!, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -84,10 +86,10 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
 
   describe("reads", () => {
     it.each(staff1)("%s reads exactly their own venue's inventory, organisation and history", async (k) => {
-      const rows = ((await db(k).from("venue_ingredients").select("id, venue_id, ingredients(name)")).data as unknown as { id: string; venue_id: string; ingredients: { name: string } }[]).filter((r) => !/^req /i.test(r.ingredients.name));
+      const rows = ((await db(k).from("venue_ingredients").select("id, venue_id, ingredients(name)")).data as unknown as { id: string; venue_id: string; ingredients: { name: string } }[]).filter((r) => !/^req /i.test(r.ingredients.name) && !APP_ITEM_NAMES.includes(r.ingredients.name));
       expect(rows.map((r) => r.id).sort()).toEqual(SEED_HOLDINGS.filter((h) => h.venue === "one").map((h) => viOf("one", h.ingredient)).sort());
       expect(rows.every((r) => r.venue_id === venueId.one)).toBe(true);
-      expect((await db(k).from("ingredients").select("name")).data!.map((r) => r.name).filter((n) => !/^req /i.test(n)).sort()).toEqual(["Inv Counter", "Inv Gin", "Inv Rum"]);
+      expect((await db(k).from("ingredients").select("name")).data!.map((r) => r.name).filter((n) => !/^req /i.test(n) && !APP_ITEM_NAMES.includes(n)).sort()).toEqual(["Inv Counter", "Inv Gin", "Inv Rum"]);
       expect((await db(k).from("organisations").select("id")).data).toEqual([{ id: orgId.a }]);
       const moves = (await db(k).from("stock_movements").select("venue_id")).data!;
       expect(moves.length).toBeGreaterThan(0);
@@ -103,7 +105,7 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
     });
     it.each(["manager2", "supervisor2", "bartender2", "viewer2"])("%s is equally walled off from Org A", async (k) => {
       const rows = (await db(k).from("venue_ingredients").select("venue_id")).data!;
-      expect(rows.length).toBe(1); // nothing in these tests ever approves a request at Test Two
+      expect(rows.length).toBe(1 + APP_HOLDINGS.filter((h) => h.venue === "two").length); // the seed only: nothing in these tests ever approves a request at Test Two
       expect(rows.every((r) => r.venue_id === venueId.two)).toBe(true);
       noRows(await db(k).from("ingredients").select("id").eq("organisation_id", orgId.a));
       noRows(await db(k).from("stock_movements").select("id").eq("venue_id", venueId.one));
@@ -137,14 +139,14 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
       expect(mine.map((r) => r.venue_ingredient_id).sort()).toEqual(SEED_HOLDINGS.filter((h) => h.venue === "one").map((h) => viOf("one", h.ingredient)).sort());
       expect(mine.find((r) => r.venue_ingredient_id === viOf("one", "Inv Gin"))).toMatchObject({ price: holding("one", "Inv Gin").price, supplier: "Inv Supplier", item_code: "INV-001" });
       const refs = (await db(k).from("ingredient_costs").select("ingredient_id, reference_price")).data!;
-      expect(refs.map((r) => r.ingredient_id).sort()).toEqual(["Inv Counter", "Inv Gin", "Inv Rum"].map((n) => ingId.get(`a:${n}`)!).sort());
+      expect(refs.map((r) => r.ingredient_id).sort()).toEqual(["Inv Counter", "Inv Gin", "Inv Rum", ...appNames("a")].map((n) => ingId.get(`a:${n}`)!).sort());
       noRows(await db(k).from("venue_ingredient_costs").select("price").eq("venue_ingredient_id", viOf("three", "Inv Gin")));
       noRows(await db(k).from("venue_ingredient_costs").select("price").eq("venue_ingredient_id", viOf("two", "Inv Tequila")));
       noRows(await db(k).from("ingredient_costs").select("reference_price").eq("ingredient_id", ingId.get("b:Inv Tequila")!));
     });
     it.each(["manager2", "supervisor2"])("%s cannot read Org A's costs", async (k) => {
       const costs = (await db(k).from("venue_ingredient_costs").select("venue_ingredient_id")).data!;
-      expect(costs).toEqual([{ venue_ingredient_id: viOf("two", "Inv Tequila") }]);
+      expect(costs.map((c) => c.venue_ingredient_id).sort()).toEqual(["Inv Tequila", ...appNames("b")].map((n) => viOf("two", n)).sort());
       noRows(await db(k).from("ingredient_costs").select("reference_price").eq("ingredient_id", ingId.get("a:Inv Gin")!));
     });
     it.each(["bartender1", "viewer1", "bartender2", "viewer2"])("%s gets 42501 or zero rows from both cost tables", async (k) => {

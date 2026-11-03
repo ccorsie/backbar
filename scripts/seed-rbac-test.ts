@@ -8,7 +8,7 @@
  */
 import { createClient } from "@supabase/supabase-js";
 
-import { isTestProjectUrl, orgNames, SEED_HOLDINGS, SEED_INGREDIENTS, TEST_MENU, testAccounts, testBarState, testPassword, venueNames, venueOrg, type TestOrg, type TestVenue } from "../src/test/rbac-fixtures";
+import { APP_HOLDINGS, isTestProjectUrl, orgNames, SEED_HOLDINGS, SEED_INGREDIENTS, TEST_MENU, testAccounts, testBarState, testPassword, venueNames, venueOrg, type TestOrg, type TestVenue } from "../src/test/rbac-fixtures";
 
 const url = process.env["RBAC_TEST_URL"];
 const secret = process.env["RBAC_TEST_SECRET_KEY"];
@@ -98,4 +98,24 @@ for (const h of SEED_HOLDINGS) {
   must(await db.from("venue_ingredient_costs").upsert({ venue_ingredient_id: id, price: h.price, supplier: h.supplier, item_code: h.itemCode }), `costs ${h.ingredient}`);
 }
 
-console.log(`Seeded ${testAccounts.length} accounts, ${Object.keys(orgNames).length} organisations, ${SEED_HOLDINGS.length} inventory holdings, ${Object.keys(venueIds).length} venues, ${Object.keys(venueIds).length} requests and bar_state.`);
+// The bar's own made-up items, held as inventory (the app reads ingredients and stock from these tables). Reference price = the item's price.
+for (const h of APP_HOLDINGS) {
+  const org = orgIds[venueOrg[h.venue]];
+  const i = h.item;
+  const found = must(await db.from("ingredients").select("id").eq("organisation_id", org).eq("name", i.name).maybeSingle(), `find ingredient ${i.name}`);
+  const def = { organisation_id: org, name: i.name, category: i.category, abv: i.abv, bottle_ml: i.bottleMl, substitutes: [] };
+  const ingredient_id = (found?.id as string | undefined) ?? must(await db.from("ingredients").insert(def).select("id").single(), `create ingredient ${i.name}`).id as string;
+  if (found) must(await db.from("ingredients").update(def).eq("id", ingredient_id), `reset ingredient ${i.name}`);
+  must(await db.from("ingredient_costs").upsert({ ingredient_id, reference_price: i.price }), `reference price ${i.name}`);
+  const row = { venue_id: venueIds[h.venue], ingredient_id, unit: h.unit, bottle_ml: i.bottleMl, qty: h.qty, min_qty: h.min, removed_at: null, counted_at: "2026-01-01T00:00:00Z" };
+  const held = must(await db.from("venue_ingredients").select("id").eq("venue_id", row.venue_id).eq("ingredient_id", ingredient_id).maybeSingle(), `find holding ${i.name}`);
+  let id = held?.id as string | undefined;
+  if (id) must(await db.from("venue_ingredients").update(row).eq("id", id), `reset holding ${i.name}`);
+  else {
+    id = must(await db.from("venue_ingredients").insert(row).select("id").single(), `create holding ${i.name}`).id as string;
+    must(await db.from("stock_movements").insert({ venue_id: row.venue_id, venue_ingredient_id: id, qty_before: null, qty_after: h.qty, reason: "migrated", actor_email: "seed" }), `movement ${i.name}`);
+  }
+  must(await db.from("venue_ingredient_costs").upsert({ venue_ingredient_id: id, price: h.price, supplier: i.supplier, item_code: i.itemCode }), `costs ${i.name}`);
+}
+
+console.log(`Seeded ${testAccounts.length} accounts, ${Object.keys(orgNames).length} organisations, ${SEED_HOLDINGS.length + APP_HOLDINGS.length} inventory holdings, ${Object.keys(venueIds).length} venues, ${Object.keys(venueIds).length} requests and bar_state.`);

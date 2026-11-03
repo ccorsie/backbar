@@ -4,7 +4,9 @@ import { PageTitle } from "@/components/AppNav";
 import { meta } from "@/lib/meta";
 import type { Ingredient } from "@/lib/cocktails";
 import { wineToMarkdown } from "@/lib/wines";
-import { initialState, normalize, setState, toMarkdown, useAccess, useStore, type State } from "@/lib/store";
+import { fromDocument, initialState, refreshIngredients, setState, toDocument, toMarkdown, useAccess, useStore } from "@/lib/store";
+import { useServerFn } from "@tanstack/react-start";
+import { importLibrary } from "@/lib/inventory.functions";
 
 export const Route = createFileRoute("/_authenticated/data")({
   head: () => meta("Import & export", "Back up, export and import your cocktail data."),
@@ -31,21 +33,35 @@ function Data() {
   const [msg, setMsg] = useState("");
   const [text, setText] = useState("");
   const admin = useAccess() === "admin";
+  const importLib = useServerFn(importLibrary);
   const [target, setTarget] = useState("existing");
   const [existingMenu, setExistingMenu] = useState("");
   const [newMenu, setNewMenu] = useState("");
   const menuName = target === "new" ? newMenu.trim() : existingMenu || s.sections[0] || "Classics";
 
+  // Ingredients live in the inventory records: a backup's or CSV's ingredients go into the Six by Nico library (definitions and reference prices). Venue catalogues, stock and history are never touched.
+  const toLibrary = async (rows: Ingredient[]) => {
+    const r = await importLib({ data: { rows: rows.map((i) => ({ name: i.name, category: i.category || "Other", abv: i.abv ?? null, price: i.price ?? null, bottleMl: i.bottleMl ?? null, ...(i.substitutes ? { substitutes: i.substitutes } : {}) })) } });
+    void refreshIngredients();
+    return r;
+  };
   const importJson = async (f: File) => {
+    let data: Record<string, unknown>;
     try {
-      const data = JSON.parse(await f.text()) as Partial<State>;
-      setState(() => normalize(data)); setMsg("Backup restored.");
-    } catch { setMsg("That file isn't a valid backup."); }
+      data = JSON.parse(await f.text());
+      if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error();
+    } catch { setMsg("That file isn't a valid backup."); return; }
+    setState((st) => ({ ...fromDocument(data), ingredients: st.ingredients, venueStock: st.venueStock }));
+    const ings = Array.isArray(data["ingredients"]) ? (data["ingredients"] as Ingredient[]).filter((i) => i && typeof i.name === "string" && i.name.trim()) : [];
+    if (!ings.length) { setMsg("Backup restored. Stock was not changed."); return; }
+    setMsg("Backup restored. Restoring its ingredients…");
+    try { const r = await toLibrary(ings); setMsg(`Backup restored, with ${r.added} ingredients added and ${r.updated} updated. Stock was not changed.`); }
+    catch (e) { setMsg(`Backup restored, but its ingredients weren't: ${(e as Error).message}`); }
   };
   const importCsv = async (f: File) => {
     const rows = parseIngredientCsv(await f.text());
-    setState((st) => ({ ingredients: [...st.ingredients.filter((i) => !rows.some((r) => r.name === i.name)), ...rows] }));
-    setMsg(`Imported ${rows.length} ingredients.`);
+    try { const r = await toLibrary(rows); setMsg(`Imported ${rows.length} ingredients: ${r.added} added, ${r.updated} updated.`); }
+    catch (e) { setMsg(`Ingredients not imported: ${(e as Error).message}`); }
   };
   const importRecipe = () => {
     const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -73,7 +89,7 @@ function Data() {
       <div className="grid gap-4 md:grid-cols-2">
         <section className="panel space-y-3">
           <h2 className="font-display text-2xl">Export</h2>
-          <button className="btn w-full" onClick={() => download("backbar-backup.json", JSON.stringify(s, null, 2), "application/json")}>Full backup (JSON)</button>
+          <button className="btn w-full" onClick={() => download("backbar-backup.json", JSON.stringify({ ...toDocument(s), ingredients: s.ingredients }, null, 2), "application/json")}>Full backup (JSON)</button>
           <button className="btn-ghost w-full" onClick={() => download("cocktails.md", s.cocktails.map(toMarkdown).join("\n---\n\n"), "text/markdown")}>All recipes (Markdown)</button>
           <button className="btn-ghost w-full" onClick={() => download("wines.md", s.wines.map(wineToMarkdown).join("\n---\n\n"), "text/markdown")}>All wines (Markdown)</button>
           <button className="btn-ghost w-full" onClick={() => download("ingredients.csv", "name,category,abv,price,bottleMl\n" + s.ingredients.map((i) => [i.name, i.category, i.abv, i.price, i.bottleMl].join(",")).join("\n"), "text/csv")}>Ingredients (CSV)</button>
@@ -100,7 +116,8 @@ function Data() {
           <button className="btn" onClick={importRecipe} disabled={!text.trim() || !menuName}>Import recipe</button>
         </section>
         <section className="panel md:col-span-2">
-          <button className="btn-ghost" onClick={() => confirm("Reset everything to the starting recipes?") && (setState(() => initialState), setMsg("Reset done."))}>Reset all data</button>
+          <button className="btn-ghost" onClick={() => confirm("Reset recipes, menus and lists to the starting recipes? Ingredients and stock aren't changed.") && (setState((st) => ({ ...fromDocument(initialState as unknown as Record<string, unknown>), ingredients: st.ingredients, venueStock: st.venueStock })), setMsg("Reset done. Ingredients and stock were not changed."))}>Reset all data</button>
+          <p className="mt-2 text-xs text-muted-foreground">Ingredients and stock live in each venue's records with their history, so a reset never touches them.</p>
         </section>
         </>}
       </div>

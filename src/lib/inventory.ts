@@ -1,6 +1,63 @@
+import type { Cocktail, Ingredient } from "./cocktails";
 import { stockValue } from "./stock";
 
 // Pure inventory helpers, shared by the server layer and the pages. No database, no browser.
+
+/** The organisation whose shared definitions and reference prices make up the admin recipe library. Found by name; a missing one is an error, never a guess. */
+export const LIBRARY_ORGANISATION = "Six by Nico";
+export const LIBRARY_MISSING_MESSAGE = `The ${LIBRARY_ORGANISATION} organisation isn't set up yet, so the ingredient library can't load. Run the inventory data move first.`;
+
+/** One venue's holding of one ingredient, as the catalogue reads it. Cost fields are present only when the caller may see them. */
+export type CatalogueRow = {
+  id: string; venueId: string; ingredientId: string; name: string; category: string | null; abv: number | null; substitutes: string[]; ingredientBottleMl: number | null;
+  product: string | null; bottleMl: number | null; unit: string | null; qty: number | null; minQty: number | null; countedAt: string | null; removedAt: string | null;
+  /** Present only when the caller may see costs. */
+  price?: number | null; supplier?: string | null; itemCode?: string | null; referencePrice?: number | null;
+};
+/** A shared definition in one organisation. referencePrice is present only when the caller may see costs. */
+export type DefinitionRow = { id: string; name: string; category: string | null; abv: number | null; substitutes: string[]; bottleMl: number | null; referencePrice?: number | null };
+
+/** The admin library in the Ingredient shape recipes use: definitions and reference prices only, so a venue's own price never changes a drink's cost. */
+export const libraryIngredients = (defs: readonly DefinitionRow[]): Ingredient[] =>
+  defs.map((d) => ({ id: d.id, name: d.name, category: d.category || "Other", abv: d.abv, price: d.referencePrice ?? null, bottleMl: d.bottleMl, substitutes: d.substitutes }));
+
+/** A venue's ingredients: its organisation's definitions, with the venue's own brand, size and costs where it holds the item. Prices (the venue's, else the reference) and suppliers and item codes only with costs. */
+export function venueIngredients(defs: readonly DefinitionRow[], rows: readonly CatalogueRow[], opts: { costs?: boolean } = {}): Ingredient[] {
+  const costs = opts.costs === true;
+  const held = new Map(rows.filter((r) => !r.removedAt).map((r) => [r.ingredientId, r]));
+  return defs.map((d) => {
+    const r = held.get(d.id);
+    const own = costs ? (r?.price ?? null) : null;
+    const price = costs ? (own ?? d.referencePrice ?? r?.referencePrice ?? null) : null;
+    // The size that goes with the price used: the venue's own when its own price is used, else the definition's.
+    const bottleMl = own !== null ? (r?.bottleMl ?? d.bottleMl) : (d.bottleMl ?? r?.bottleMl ?? null);
+    const i: Ingredient = { id: d.id, name: d.name, category: d.category || "Other", abv: d.abv, price, bottleMl, substitutes: d.substitutes };
+    if (r?.product) i.product = r.product;
+    if (costs && r?.supplier) i.supplier = r.supplier;
+    if (costs && r?.itemCode) i.itemCode = r.itemCode;
+    return i;
+  });
+}
+
+/** Same matching as the database: ignore case and runs of spaces. */
+export const normName = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+
+/** Recipe lines as the editor saves them: a name that differs from a library name only by case or spacing takes the library's spelling; names with no match are listed (once) to be created. */
+export function resolveRecipeLines<T extends { name: string }>(lines: readonly T[], library: readonly { name: string }[]): { lines: T[]; missing: string[] } {
+  const known = new Map(library.map((i) => [normName(i.name), i.name]));
+  const missing = new Map<string, string>();
+  const out = lines.map((l) => {
+    const clean = l.name.trim().replace(/\s+/g, " ");
+    const k = normName(clean);
+    const name = known.get(k) ?? missing.get(k) ?? clean;
+    if (!known.has(k) && !missing.has(k)) missing.set(k, clean);
+    return { ...l, name };
+  });
+  return { lines: out, missing: [...missing.values()] };
+}
+
+/** How many recipes use this exact name (recipes link to ingredients by name). */
+export const recipesUsing = (cocktails: readonly Cocktail[], name: string) => cocktails.filter((c) => c.ingredients.some((r) => r.name === name)).length;
 
 export type VenueScope = { kind: "all" } | { kind: "org"; id: string } | { kind: "venue"; id: string };
 
@@ -86,12 +143,13 @@ export const DENIED_MESSAGE = "You can't do that at this venue.";
 export const CONFLICT_MESSAGE = "Someone else changed this quantity. Refresh and try again.";
 export const isConflict = (e: unknown): boolean => e instanceof Error && e.message === CONFLICT_MESSAGE;
 
-/** Turns a database error into the error a page shows: 42501 denied, 22023 the database's own message, BB409 a conflict. */
-export function mapInventoryError(error: { code?: string | undefined; message?: string | undefined }): Error {
+/** Turns a database error into the error a page shows: 42501 denied, 22023 the database's own message, BB409 a conflict. Anything else gets a plain read or save message, and the original goes to the server log. */
+export function mapInventoryError(error: { code?: string | undefined; message?: string | undefined }, kind: "read" | "save" = "save"): Error {
   if (error.code === "42501") return new Error(DENIED_MESSAGE);
   if (error.code === "22023") return new Error(error.message || "That isn't allowed.");
   if (error.code === "BB409") return new Error(CONFLICT_MESSAGE);
-  return new Error("Something went wrong saving that. Try again.");
+  console.error(`[inventory ${kind}]`, error.code, error.message);
+  return new Error(kind === "read" ? "Something went wrong loading that. Try again." : "Something went wrong saving that. Try again.");
 }
 
 // ---- Input validation shared by the server function wrappers (pure, so it can be tested) ----

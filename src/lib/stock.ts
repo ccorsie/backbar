@@ -1,9 +1,7 @@
-import type { State } from "./store";
+import type { CatalogueRow } from "./inventory";
 
-/** One line of a venue's stock list. qty null = on the list but not counted yet. min is the running-low level, set per item by the admin. */
+/** One line of a stock count. qty null = on the list but not counted yet. min is the running-low level. */
 export type StockEntry = { qty: number | null; unit?: string | undefined; min?: number | undefined };
-/** A venue's stock list, keyed by ingredient name. asOf is null until the venue has been counted. */
-export type StockCount = { venueId: string; asOf: string | null; items: Record<string, StockEntry> };
 export type StockStatus = "in" | "low" | "out" | "uncounted";
 export const STOCK_STATUSES: StockStatus[] = ["in", "low", "out", "uncounted"];
 export const stockStatusLabel: Record<StockStatus, string> = { in: "In stock", low: "Running low", out: "Out of stock", uncounted: "Not counted" };
@@ -19,17 +17,21 @@ export function stockStatus(qty: number | null, min?: number): StockStatus {
   return min != null && qty < min ? "low" : "in";
 }
 
-/** Prices come from the full bar, so they show even for items no ticked menu uses. Only this venue's list is read. */
-export function venueStock(s: State, venueId: string, opts: { costs?: boolean } = {}): VenueStock | null {
-  const count = s.stock.find((c) => c.venueId === venueId);
-  if (!count) return null;
-  const rows = Object.entries(count.items).map(([name, e]): StockRow => {
-    const i = s.ingredients.find((x) => x.name === name);
-    const row: StockRow = { name, product: i?.product, category: i?.category ?? "Other", qty: e.qty, unit: e.unit, min: e.min, status: stockStatus(e.qty, e.min) };
-    if (opts.costs) row.price = i?.price ?? null;
+/** A venue's stock list, from its own active catalogue rows (inventory records). Null when it holds nothing. asOf is the latest count date, null until something is counted.
+ *  With costs, each row's price is the venue's own, falling back to the reference price. Rows never carry suppliers or item codes. */
+export function venueStock(catalogue: readonly CatalogueRow[], opts: { costs?: boolean } = {}): VenueStock | null {
+  const active = catalogue.filter((r) => !r.removedAt);
+  if (!active.length) return null;
+  const rows = active.map((r): StockRow => {
+    const row: StockRow = { name: r.name, category: r.category || "Other", qty: r.qty, status: stockStatus(r.qty, r.minQty ?? undefined) };
+    if (r.product) row.product = r.product;
+    if (r.unit) row.unit = r.unit;
+    if (r.minQty !== null) row.min = r.minQty;
+    if (opts.costs) row.price = r.price ?? r.referencePrice ?? null;
     return row;
   });
-  return { asOf: count.asOf, rows: rows.sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name)) };
+  const counted = active.map((r) => r.countedAt).filter((d): d is string => !!d).sort();
+  return { asOf: counted.length ? counted[counted.length - 1]!.slice(0, 10) : null, rows: rows.sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name)) };
 }
 
 export const stockTotals = (rows: StockRow[]): Record<StockStatus, number> => {
@@ -37,6 +39,13 @@ export const stockTotals = (rows: StockRow[]): Record<StockStatus, number> => {
   for (const r of rows) t[r.status]++;
   return t;
 };
+
+/** One venue's four status counts from overview rows (Home). Null when the venue holds nothing; counted is false while nothing there has been counted. */
+export function venueTotals(rows: readonly { venueId: string; qty: number | null; minQty: number | null }[], venueId: string): { totals: Record<StockStatus, number>; counted: boolean } | null {
+  const mine = rows.filter((r) => r.venueId === venueId);
+  if (!mine.length) return null;
+  return { totals: stockTotals(mine.map((r) => ({ name: "", category: "", qty: r.qty, status: stockStatus(r.qty, r.minQty ?? undefined) }))), counted: mine.some((r) => r.qty !== null) };
+}
 
 /** "24x330ml" holds 24 bottles. Stock is counted in these units; prices are per bottle. */
 export const packCount = (unit?: string) => Number(unit?.match(/^(\d+)x/)?.[1] ?? 1);

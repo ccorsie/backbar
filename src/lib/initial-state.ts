@@ -8,7 +8,6 @@ export const initialState: State = {
   cocktails: defaultCocktails.map((c) => ({ ...c, section: "Classics" })),
   wines: [],
   ingredients: defaultIngredients,
-  stock: [],
   venueStock: null,
   shelf: ["Gin", "Campari", "Sweet Vermouth", "Lime Juice", "Simple Syrup", "Bourbon"],
   shopping: [],

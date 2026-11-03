@@ -60,3 +60,27 @@ export const addIngredientDefinition = createServerFn({ method: "POST" }).middle
     return { organisationId: id(d?.organisationId, "organisation"), name: text(d?.name, "Name"), category: optText(d?.category, "Category"), abv: optNum(d?.abv, "ABV"), bottleMl: optNum(d?.bottleMl, "Bottle size"), referencePrice: optNum(d?.referencePrice, "Price"), substitutes: d?.substitutes };
   })
   .handler(async ({ data, context }) => (await server()).addIngredientDefinitionAs(context, data));
+
+// ---- The app's ingredients and the Super Admin's recipe library ----
+/** The caller's ingredients in the shape recipes use: the Six by Nico library for Super Admin, their own venue's for staff. Role and venue come from the session. */
+export const getIngredients = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => (await server()).getIngredientsAs(context));
+export const addLibraryIngredients = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
+  .inputValidator((d: { names: string[] }) => {
+    if (!Array.isArray(d?.names) || d.names.length > 100) throw new Error("Invalid names.");
+    return { names: d.names.map((n) => text(n, "Name")) };
+  })
+  .handler(async ({ data, context }) => (await server()).addLibraryIngredientsAs(context, data));
+export const renameIngredient = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator((d: { ingredientId: string; name: string }) => ({ ingredientId: id(d?.ingredientId, "ingredient"), name: text(d?.name, "Name") }))
+  .handler(async ({ data, context }) => (await server()).renameIngredientAs(context, data));
+export const importLibrary = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
+  .inputValidator((d: { rows: { name: string; category: string; abv: number | null; price: number | null; bottleMl: number | null; substitutes?: string[] }[] }) => {
+    if (!Array.isArray(d?.rows) || d.rows.length > 2000) throw new Error("Invalid ingredients.");
+    return {
+      rows: d.rows.map((r) => {
+        if (r?.substitutes !== undefined && (!Array.isArray(r.substitutes) || r.substitutes.length > 50 || r.substitutes.some((s) => typeof s !== "string" || s.length > 200))) throw new Error("Invalid substitutes.");
+        return { name: text(r?.name, "Name"), category: optText(r?.category, "Category") ?? "Other", abv: optNum(r?.abv, "ABV"), price: optNum(r?.price, "Price"), bottleMl: optNum(r?.bottleMl, "Bottle size"), substitutes: r?.substitutes };
+      }),
+    };
+  })
+  .handler(async ({ data, context }) => (await server()).importLibraryAs(context, data));

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { initialState, normalize, type State } from "@/lib/store";
 import { packCount, stockStatus, stockTotals, stockValue, venueStock, type StockRow, type StockStatus } from "@/lib/stock";
+import type { CatalogueRow } from "@/lib/inventory";
 import { assertCanSubmit, customerMenu, snapshotBasket, venueLocation, venueView } from "@/lib/venue";
 import { STOCK_WINES, type Wine } from "@/lib/wines";
 
@@ -90,6 +91,7 @@ describe("stock status", () => {
 });
 
 describe("venue stock access", () => {
+  // Each venue's list now comes from its own inventory records (catalogue rows), read by the server for that venue only.
   const stockWine = { id: "w1", name: "House Red", producer: "", region: "", country: "", tags: [], pairings: [], abv: null, price: 7, bottleMl: 750, section: STOCK_WINES, stockItem: "House Red" } as Wine;
   const courseWine = { ...stockWine, id: "w2", name: "Course Red", section: "AMM", stockItem: undefined, pairings: [{ course: "02", dish: "Soup", locations: ["Leeds"] }] } as Wine;
   const bar: State = normalize({
@@ -97,80 +99,81 @@ describe("venue stock access", () => {
     wines: [stockWine, courseWine],
     sections: ["Classics", "AMM"],
     ingredients: [...initialState.ingredients, { name: "House Red", category: "Wine / Red", abv: null, price: 7, bottleMl: 750, product: "Secret Label", supplier: "Tan&Ns", itemCode: "X-1" }],
-    stock: [
-      { venueId: "aberdeen", asOf: "2026-11-01", items: { Aperol: { qty: 16.5, unit: "1x70cl", min: 20 }, "House Red": { qty: 0, unit: "1x75cl" } } },
-      { venueId: "leeds", asOf: "2026-11-01", items: { Campari: { qty: 3 } } },
-    ],
   });
+  const row = (venueId: string, name: string, extra: Partial<CatalogueRow> = {}): CatalogueRow => ({
+    id: `${venueId}-${name}`, venueId, ingredientId: name, name, category: "Other", abv: null, substitutes: [], ingredientBottleMl: null,
+    product: null, bottleMl: null, unit: null, qty: null, minQty: null, countedAt: null, removedAt: null, ...extra,
+  });
+  const catalogue = {
+    aberdeen: [row("aberdeen", "Aperol", { qty: 16.5, unit: "1x70cl", minQty: 20, countedAt: "2026-11-01T09:00:00Z", price: 16, supplier: "Tan&Ns", itemCode: "X-2" }), row("aberdeen", "House Red", { qty: 0, unit: "1x75cl", countedAt: "2026-11-01T09:00:00Z", price: 7, supplier: "Tan&Ns", itemCode: "X-1" })],
+    leeds: [row("leeds", "Campari", { qty: 3, countedAt: "2026-11-01T09:00:00Z" })],
+  };
   const aberdeen = { id: "aberdeen", name: "Six by Nico Aberdeen" };
   const leeds = { id: "leeds", name: "Six by Nico Leeds" };
+  const view = (v: { id: string; name: string }, menus: string[], costs = false) => venueView(bar, menus, v, { costs, stock: venueStock(catalogue[v.id as keyof typeof catalogue] ?? [], { costs }) });
 
   it("a venue gets only its own stock list", () => {
-    const v = venueView(bar, ["Classics"], aberdeen);
+    const v = view(aberdeen, ["Classics"]);
     expect(v.venueStock?.rows.map((r) => r.name).sort()).toEqual(["Aperol", "House Red"]);
-    expect(v.stock).toEqual([]);
+    expect(v).not.toHaveProperty("stock");
     expect(JSON.stringify(v.venueStock)).not.toMatch(/Campari/);
-    expect(venueView(bar, ["Classics"], leeds).venueStock?.rows.map((r) => r.name)).toEqual(["Campari"]);
+    expect(view(leeds, ["Classics"]).venueStock?.rows.map((r) => r.name)).toEqual(["Campari"]);
   });
   it("works out status from the venue's own minimum", () => {
-    expect(venueStock(bar, "aberdeen")?.rows.map((r) => [r.name, r.status]).sort()).toEqual([["Aperol", "low"], ["House Red", "out"]]);
+    expect(venueStock(catalogue.aberdeen)?.rows.map((r) => [r.name, r.status]).sort()).toEqual([["Aperol", "low"], ["House Red", "out"]]);
   });
   it("a venue with an item list but no count shows every item as not counted", () => {
-    const listed = normalize({ ...bar, stock: [...bar.stock, { venueId: "cardiff", asOf: null, items: { Aperol: { qty: null, unit: "1x70cl" }, "House Red": { qty: null, unit: "1x75cl" } } }] });
-    const v = venueView(listed, [], { id: "cardiff", name: "Six by Nico Cardiff" });
+    const v = venueView(bar, [], { id: "cardiff", name: "Six by Nico Cardiff" }, { stock: venueStock([row("cardiff", "Aperol", { unit: "1x70cl" }), row("cardiff", "House Red", { unit: "1x75cl" })]) });
     expect(v.venueStock?.asOf).toBeNull();
     expect(v.venueStock?.rows.every((r) => r.status === "uncounted")).toBe(true);
     expect(v.wines.map((w) => w.name)).toEqual(["House Red"]);
   });
   it("a new venue with no list has none", () => {
-    expect(venueView(bar, [], { id: "new", name: "Beat 6" }).venueStock).toBeNull();
+    expect(view({ id: "new", name: "Beat 6" }, []).venueStock).toBeNull();
   });
   it("venues never receive a price, supplier or item code", () => {
-    const v = venueView(bar, ["Classics", "AMM"], aberdeen);
+    const v = venueView(bar, ["Classics", "AMM"], aberdeen, { stock: venueStock(catalogue.aberdeen, { costs: true }) });
     expect(v.ingredients.every((i) => i.price === null)).toBe(true);
     expect(v.wines.every((w) => w.price === null)).toBe(true);
     expect(JSON.stringify({ ...v, cocktails: [] })).not.toMatch(/Tan&Ns|X-1/);
     expect(JSON.stringify(v.venueStock)).not.toMatch(/price|supplier|itemCode/);
   });
   it("a venue sees a stock wine only when it's on its own list", () => {
-    expect(venueView(bar, [], aberdeen).wines.map((w) => w.name)).toEqual(["House Red"]);
-    expect(venueView(bar, [], leeds).wines).toEqual([]);
+    expect(view(aberdeen, []).wines.map((w) => w.name)).toEqual(["House Red"]);
+    expect(view(leeds, []).wines).toEqual([]);
   });
   it("a venue sees course wines poured at its own site, on a ticked menu", () => {
-    expect(venueView(bar, ["AMM"], leeds).wines.map((w) => w.name)).toEqual(["Course Red"]);
-    expect(venueView(bar, ["AMM"], aberdeen).wines.map((w) => w.name)).toEqual(["House Red"]);
-    expect(venueView(bar, [], leeds).wines).toEqual([]);
+    expect(view(leeds, ["AMM"]).wines.map((w) => w.name)).toEqual(["Course Red"]);
+    expect(view(aberdeen, ["AMM"]).wines.map((w) => w.name)).toEqual(["House Red"]);
+    expect(view(leeds, []).wines).toEqual([]);
   });
   it("staff can request a wine from their own stock list, but not another venue's", () => {
     const line = { kind: "wine" as const, id: "w1", qty: 1 };
-    expect(snapshotBasket(venueView(bar, [], aberdeen), [line])[0]?.name).toBe("House Red");
-    expect(() => snapshotBasket(venueView(bar, [], leeds), [line])).toThrow();
+    expect(snapshotBasket(view(aberdeen, []), [line])[0]?.name).toBe("House Red");
+    expect(() => snapshotBasket(view(leeds, []), [line])).toThrow();
   });
   it("keeps prices, suppliers and item codes for roles that see costs, in the ingredients only", () => {
     const stocked = { ...bar, ingredients: bar.ingredients.map((i) => ({ ...i, supplier: "Tan&Ns", itemCode: "X-1" })) };
-    const v = venueView(stocked, ["Classics", "AMM"], aberdeen, { costs: true });
+    const v = venueView(stocked, ["Classics", "AMM"], aberdeen, { costs: true, stock: venueStock(catalogue.aberdeen, { costs: true }) });
     expect(v.ingredients[0]?.price).not.toBeNull();
     expect(v.wines.map((w) => w.price)).toEqual([7]);
     expect(v.ingredients[0]).toMatchObject({ supplier: "Tan&Ns", itemCode: "X-1" });
     expect(JSON.stringify(v.venueStock)).not.toMatch(/Tan&Ns|X-1/);
-    const staff = venueView(stocked, ["Classics", "AMM"], aberdeen, { costs: false });
+    const staff = venueView(stocked, ["Classics", "AMM"], aberdeen, { costs: false, stock: venueStock(catalogue.aberdeen, { costs: false }) });
     expect(staff.ingredients.length).toBeGreaterThan(0);
     expect(staff.ingredients.every((i) => i.price === null)).toBe(true);
     expect(JSON.stringify({ ...staff, cocktails: [] })).not.toMatch(/Tan&Ns|X-1/);
   });
   it("costs show a price even for an item no ticked menu uses, without other venues' data", () => {
-    const rows = venueView(bar, [], aberdeen, { costs: true }).venueStock!.rows;
+    const rows = view(aberdeen, [], true).venueStock!.rows;
     expect(rows.find((r) => r.name === "House Red")?.price).toBe(7);
-    expect(venueStock(bar, "aberdeen", { costs: true })?.rows.find((r) => r.name === "Aperol")?.price).toBeTypeOf("number");
-    for (const opts of [{ costs: true }, { costs: false }, undefined]) {
-      expect(JSON.stringify(venueView(bar, [], aberdeen, opts).venueStock)).not.toMatch(/Campari/);
-      expect(venueView(bar, [], aberdeen, opts).stock).toEqual([]);
-    }
-    expect(JSON.stringify(venueStock(bar, "aberdeen", { costs: false }))).not.toMatch(/price/);
+    expect(venueStock(catalogue.aberdeen, { costs: true })?.rows.find((r) => r.name === "Aperol")?.price).toBeTypeOf("number");
+    for (const costs of [true, false]) expect(JSON.stringify(view(aberdeen, [], costs).venueStock)).not.toMatch(/Campari/);
+    expect(JSON.stringify(venueStock(catalogue.aberdeen, { costs: false }))).not.toMatch(/price/);
   });
   it("counts rows in each of the four statuses", () => {
-    const row = (status: StockStatus): StockRow => ({ name: status, category: "x", qty: null, status });
-    expect(stockTotals([row("in"), row("in"), row("low"), row("out"), row("uncounted")])).toEqual({ in: 2, low: 1, out: 1, uncounted: 1 });
+    const r = (status: StockStatus): StockRow => ({ name: status, category: "x", qty: null, status });
+    expect(stockTotals([r("in"), r("in"), r("low"), r("out"), r("uncounted")])).toEqual({ in: 2, low: 1, out: 1, uncounted: 1 });
     expect(stockTotals([])).toEqual({ in: 0, low: 0, out: 0, uncounted: 0 });
   });
   it("rejects a request from a role that can't submit", () => {
@@ -184,8 +187,8 @@ describe("venue stock access", () => {
   it("stock wines don't become a menu venues can tick", () => {
     expect(bar.sections).not.toContain(STOCK_WINES);
   });
-  it("older saved data with no stock still loads", () => {
-    expect(normalize({ cocktails: [] }).stock).toEqual([]);
+  it("older saved data with a stock list still loads, without it", () => {
+    expect(normalize({ cocktails: [], stock: [{ venueId: "x", asOf: null, items: {} }] } as never)).not.toHaveProperty("stock");
   });
   it("customers never receive stock", () => {
     expect(JSON.stringify(customerMenu(bar, ["Classics"]))).not.toMatch(/16\.5|Aperol.*min/);

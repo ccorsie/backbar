@@ -3,7 +3,12 @@ import { useState } from "react";
 import { PageTitle } from "@/components/AppNav";
 import { meta } from "@/lib/meta";
 import type { Ingredient } from "@/lib/cocktails";
-import { money, recommendations, setState, toggleIn, useStore } from "@/lib/store";
+import { hasPendingSave, loadBar, money, recommendations, refreshIngredients, setState, toggleIn, useAccess, useStore } from "@/lib/store";
+import { useServerFn } from "@tanstack/react-start";
+import { toast } from "sonner";
+import { addLibraryIngredients, renameIngredient, updateIngredient } from "@/lib/inventory.functions";
+import { recipesUsing } from "@/lib/inventory";
+import { announceBarChange } from "@/lib/live";
 
 export const Route = createFileRoute("/_authenticated/ingredients")({
   head: () => meta("Ingredients", "Your bar inventory: what's on your shelf, prices, categories and what to buy next."),
@@ -15,6 +20,7 @@ const num = (v: string) => (v.trim() === "" || !Number.isFinite(+v) ? null : +v)
 
 function Ingredients() {
   const s = useStore();
+  const admin = useAccess() === "admin";
   const [q, setQ] = useState("");
   const [onlyShelf, setOnlyShelf] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
@@ -24,7 +30,35 @@ function Ingredients() {
   const list = s.ingredients.filter((i) => [i.name, i.product ?? ""].some((x) => x.toLowerCase().includes(q.toLowerCase())) && (!onlyShelf || s.shelf.includes(i.name)));
   const groups = list.reduce<Record<string, Ingredient[]>>((g, i) => ((g[i.category.split(" / ")[0]!] ??= []).push(i), g), {});
   const shelfValue = s.ingredients.filter((i) => s.shelf.includes(i.name)).reduce((t, i) => t + (i.price ?? 0), 0);
-  const upd = (name: string, p: Partial<Ingredient>) => setState((st) => ({ ingredients: st.ingredients.map((x) => (x.name === name ? { ...x, ...p } : x)) }));
+  // The Super Admin edits the Six by Nico library's shared definitions (reference price, size, strength, substitutes). Each change saves on leaving the box. (Task 7 rebuilds this page per venue.)
+  const updFn = useServerFn(updateIngredient);
+  const addFn = useServerFn(addLibraryIngredients);
+  const renameFn = useServerFn(renameIngredient);
+  const upd = async (i: Ingredient, fields: Record<string, unknown>) => {
+    if (!i.id) return;
+    try { await updFn({ data: { ingredientId: i.id, fields } }); toast.success(`${i.name} saved`); }
+    catch (e) { toast.error(`${i.name} not saved`, { description: (e as Error).message }); }
+    await refreshIngredients();
+  };
+  const add = async (name: string) => {
+    try { await addFn({ data: { names: [name] } }); await refreshIngredients(); setEditing(name); setNewName(""); }
+    catch (e) { toast.error(`${name} not added`, { description: (e as Error).message }); }
+  };
+  /** Recipes link by name, so a rename changes every recipe using it in the same database step, after a warning. */
+  const rename = async (i: Ingredient, to: string) => {
+    const name = to.trim();
+    if (!i.id || !name || name === i.name) return;
+    if (hasPendingSave()) { toast("Wait a moment", { description: "Your last change is still saving. Try the rename again in a second." }); return; }
+    const n = recipesUsing(s.cocktails, i.name);
+    if (!confirm(`Rename ${i.name} to ${name}?${n ? ` ${n} recipe${n === 1 ? " uses" : "s use"} it and will be updated to the new name.` : ""}`)) return;
+    try {
+      const changed = await renameFn({ data: { ingredientId: i.id, name } });
+      toast.success(`Renamed to ${name}`, { description: changed ? `${changed} recipe${changed === 1 ? "" : "s"} updated.` : undefined });
+      setEditing(name);
+    } catch (e) { toast.error("Not renamed", { description: (e as Error).message }); }
+    await loadBar(true);
+    void announceBarChange();
+  };
 
   return (
     <main className="mx-auto max-w-6xl px-5 py-10">
@@ -48,11 +82,11 @@ function Ingredients() {
       <div className="mb-6 flex flex-wrap gap-3">
         <input className="field flex-1" placeholder="Search ingredients…" value={q} onChange={(e) => setQ(e.target.value)} />
         <button className={`chip ${onlyShelf ? "chip-on" : ""}`} onClick={() => setOnlyShelf(!onlyShelf)}>On my shelf</button>
-        <div className="flex gap-2">
+        {admin && <div className="flex gap-2">
           <input className="field" placeholder="New ingredient" value={newName} onChange={(e) => setNewName(e.target.value)} />
-          <button className="btn" disabled={!newName.trim() || s.ingredients.some((i) => i.name === newName.trim())}
-            onClick={() => { setState((st) => ({ ingredients: [...st.ingredients, { name: newName.trim(), category: "Other", abv: null, price: null, bottleMl: null }] })); setEditing(newName.trim()); setNewName(""); }}>Add</button>
-        </div>
+          <button className="btn" disabled={!newName.trim() || s.ingredients.some((i) => i.name.toLowerCase() === newName.trim().toLowerCase())}
+            onClick={() => void add(newName.trim())}>Add</button>
+        </div>}
       </div>
 
       <div className="space-y-8">
@@ -74,16 +108,17 @@ function Ingredients() {
                       <button className={`chip ${on ? "chip-on" : ""}`} onClick={() => setState((st) => ({ shelf: toggleIn(st.shelf, i.name) }))}>{on ? "✓ Have" : "Add"}</button>
                     </div>
                     <div className="mt-2 flex gap-3 text-xs">
-                      <button className="text-muted-foreground hover:text-primary" onClick={() => setEditing(editing === i.name ? null : i.name)}>Edit</button>
+                      {admin && <button className="text-muted-foreground hover:text-primary" onClick={() => setEditing(editing === i.name ? null : i.name)}>Edit</button>}
                       <button className="text-muted-foreground hover:text-primary" onClick={() => setState((st) => ({ shopping: toggleIn(st.shopping, i.name) }))}>{s.shopping.includes(i.name) ? "Remove from list" : "Add to list"}</button>
                     </div>
-                    {editing === i.name && (
-                      <div className="mt-3 grid grid-cols-2 gap-2">
-                        <label className="col-span-2"><span className="label">Category (use / for subcategory)</span><input className="field mt-1 w-full" value={i.category} onChange={(e) => upd(i.name, { category: e.target.value })} /></label>
-                        <label><span className="label">Price</span><input type="number" className="field mt-1 w-full" value={i.price ?? ""} onChange={(e) => upd(i.name, { price: num(e.target.value) })} /></label>
-                        <label><span className="label">Bottle ml</span><input type="number" className="field mt-1 w-full" value={i.bottleMl ?? ""} onChange={(e) => upd(i.name, { bottleMl: num(e.target.value) })} /></label>
-                        <label><span className="label">ABV %</span><input type="number" className="field mt-1 w-full" value={i.abv ?? ""} onChange={(e) => upd(i.name, { abv: num(e.target.value) })} /></label>
-                        <label><span className="label">Substitutes</span><input className="field mt-1 w-full" value={(i.substitutes ?? []).join(", ")} onChange={(e) => upd(i.name, { substitutes: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} /></label>
+                    {admin && editing === i.name && (
+                      <div key={`${i.id}-${i.name}`} className="mt-3 grid grid-cols-2 gap-2">
+                        <label className="col-span-2"><span className="label">Name (renaming updates the recipes that use it)</span><input className="field mt-1 w-full" defaultValue={i.name} onBlur={(e) => void rename(i, e.target.value)} /></label>
+                        <label className="col-span-2"><span className="label">Category (use / for subcategory)</span><input className="field mt-1 w-full" defaultValue={i.category} onBlur={(e) => e.target.value !== i.category && void upd(i, { category: e.target.value })} /></label>
+                        <label><span className="label">Reference price</span><input type="number" className="field mt-1 w-full" defaultValue={i.price ?? ""} onBlur={(e) => num(e.target.value) !== i.price && void upd(i, { reference_price: num(e.target.value) })} /></label>
+                        <label><span className="label">Bottle ml</span><input type="number" className="field mt-1 w-full" defaultValue={i.bottleMl ?? ""} onBlur={(e) => num(e.target.value) !== i.bottleMl && void upd(i, { bottle_ml: num(e.target.value) })} /></label>
+                        <label><span className="label">ABV %</span><input type="number" className="field mt-1 w-full" defaultValue={i.abv ?? ""} onBlur={(e) => num(e.target.value) !== i.abv && void upd(i, { abv: num(e.target.value) })} /></label>
+                        <label><span className="label">Substitutes</span><input className="field mt-1 w-full" defaultValue={(i.substitutes ?? []).join(", ")} onBlur={(e) => { const subs = e.target.value.split(",").map((x) => x.trim()).filter(Boolean); if (subs.join(",") !== (i.substitutes ?? []).join(",")) void upd(i, { substitutes: subs }); }} /></label>
                       </div>
                     )}
                   </div>

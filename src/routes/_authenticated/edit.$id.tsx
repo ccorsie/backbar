@@ -6,7 +6,10 @@ import { toast } from "sonner";
 import { GLASSES, type Cocktail, type RecipeIngredient, type Unit } from "@/lib/cocktails";
 import { deleteCocktailImage, uploadCocktailImage } from "@/lib/images";
 import { CocktailImage } from "@/components/CocktailImage";
-import { setState, slug, useAccess, useStore } from "@/lib/store";
+import { refreshIngredients, setState, slug, useAccess, useStore } from "@/lib/store";
+import { useServerFn } from "@tanstack/react-start";
+import { addLibraryIngredients } from "@/lib/inventory.functions";
+import { resolveRecipeLines } from "@/lib/inventory";
 
 export const Route = createFileRoute("/_authenticated/edit/$id")({
   head: () => meta("Edit cocktail", "Create or edit a cocktail recipe."),
@@ -27,6 +30,8 @@ function Editor() {
   const [tags, setTags] = useState(c.tags.join(", "));
   const [preview, setPreview] = useState<string | null | undefined>(undefined);
   const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const addLibrary = useServerFn(addLibraryIngredients);
   const pick = async (file?: File) => {
     if (!file) return;
     setUploading(true);
@@ -41,15 +46,21 @@ function Editor() {
 
   const upd = (i: number, p: Partial<RecipeIngredient>) => setC({ ...c, ingredients: c.ingredients.map((r, j) => (j === i ? { ...r, ...p } : r)) });
 
-  const save = () => {
-    const ings = c.ingredients.filter((r) => r.name.trim());
+  const save = async () => {
+    // A name matching a library ingredient apart from case or spacing takes the library's spelling; any other new name becomes a Six by Nico definition first, so the recipe never points at nothing.
+    const { lines: ings, missing } = resolveRecipeLines(c.ingredients.filter((r) => r.name.trim()), s.ingredients);
+    if (missing.length) {
+      setSaving(true);
+      try { await addLibrary({ data: { names: missing } }); }
+      catch (e) { toast.error("Recipe not saved: couldn't add its new ingredients", { description: (e as Error).message }); return; }
+      finally { setSaving(false); }
+      void refreshIngredients();
+    }
     let newId = existing?.id ?? slug(c.name);
     if (!existing) while (s.cocktails.some((x) => x.id === newId)) newId += "-1";
     const final: Cocktail = { ...c, id: newId, ingredients: ings, tags: tags.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean) };
-    const newIngs = ings.filter((r) => !s.ingredients.some((x) => x.name === r.name)).map((r) => ({ name: r.name, category: "Other", abv: null, price: null, bottleMl: null }));
     setState((st) => ({
       cocktails: existing ? st.cocktails.map((x) => (x.id === id ? final : x)) : [...st.cocktails, final],
-      ingredients: [...st.ingredients, ...newIngs],
     }));
     if (existing?.image && existing.image !== final.image) deleteCocktailImage(existing.image);
     nav({ to: "/cocktails/$id", params: { id: newId } });
@@ -104,7 +115,7 @@ function Editor() {
           <datalist id="glasses">{GLASSES.map((g) => <option key={g} value={g} />)}</datalist>
         </label>
         <label className="block"><span className="label">Garnish</span><input className="field mt-1 w-full" value={c.garnish ?? ""} onChange={(e) => setC({ ...c, garnish: e.target.value })} /></label>
-        <button className="btn w-full" disabled={!c.name.trim() || uploading} onClick={save}>Save cocktail</button>
+        <button className="btn w-full" disabled={!c.name.trim() || uploading || saving} onClick={save}>{saving ? "Saving…" : "Save cocktail"}</button>
       </div>
     </main>
   );

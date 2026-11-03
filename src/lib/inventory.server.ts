@@ -1,6 +1,11 @@
-import { mapInventoryError, type OverviewRow, type VenueScope } from "./inventory";
+import type { Ingredient } from "./cocktails";
+import { DENIED_MESSAGE, LIBRARY_MISSING_MESSAGE, LIBRARY_ORGANISATION, libraryIngredients, mapInventoryError, normName, venueIngredients, type CatalogueRow, type DefinitionRow, type OverviewRow, type VenueScope } from "./inventory";
+import { can, type Role } from "./permissions";
+import { venueStock, type VenueStock } from "./stock";
 import type { AuthContext } from "./users.server";
 import { myRole } from "./venue";
+
+export type { CatalogueRow } from "./inventory";
 
 // The handler logic behind inventory.functions.ts, which stays a thin wrapper. Server only. Every read uses the caller's own client, so row-level security decides what comes back: costs are read from the cost tables through it and are simply absent for roles that may not see them. Writes call the security-definer database functions, which take the person and role from the session.
 
@@ -10,7 +15,7 @@ async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ dat
   const out: T[] = [];
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await page(from, from + PAGE - 1);
-    if (error) throw mapInventoryError(error);
+    if (error) throw mapInventoryError(error, "read");
     out.push(...(data ?? []));
     if ((data?.length ?? 0) < PAGE) return out;
   }
@@ -21,7 +26,7 @@ async function effectiveScope(ctx: AuthContext, scope: VenueScope): Promise<{ sc
   const role = await myRole(ctx.supabase);
   if (role === "admin") return { scope, role };
   const { data: own, error } = await ctx.supabase.rpc("my_venue_id");
-  if (error) throw mapInventoryError(error);
+  if (error) throw mapInventoryError(error, "read");
   return { scope: typeof own === "string" && own ? { kind: "venue", id: own } : null, role };
 }
 
@@ -30,22 +35,19 @@ const num = (x: unknown): number | null => (x === null || x === undefined ? null
 
 // ---- Reads ----
 
-export type CatalogueRow = {
-  id: string; venueId: string; ingredientId: string; name: string; category: string | null; abv: number | null; substitutes: string[]; ingredientBottleMl: number | null;
-  product: string | null; bottleMl: number | null; unit: string | null; qty: number | null; minQty: number | null; countedAt: string | null; removedAt: string | null;
-  /** Present only when the caller may see costs. */
-  price?: number | null; supplier?: string | null; itemCode?: string | null; referencePrice?: number | null;
-};
-
 /** One venue's catalogue. Anyone but Super Admin gets their own venue's, whichever id they send. Removed items come back only for those who can restore them. */
 export async function getCatalogueAs(ctx: AuthContext, venueId: string): Promise<CatalogueRow[]> {
   const { scope, role } = await effectiveScope(ctx, { kind: "venue", id: venueId });
   if (scope?.kind !== "venue") return [];
-  const select = "id, venue_id, ingredient_id, product, bottle_ml, unit, qty, min_qty, counted_at, removed_at, venue_ingredient_costs(price, supplier, item_code), ingredients!inner(name, category, abv, substitutes, bottle_ml, ingredient_costs(reference_price))";
-  const rows = await fetchAll<any>((from, to) => ctx.supabase.from("venue_ingredients").select(select).eq("venue_id", scope.id).order("id").range(from, to));
   const canRestore = role === "admin" || role === "venue_manager";
+  return (await readCatalogue(ctx.supabase, scope.id)).filter((r) => canRestore || !r.removedAt);
+}
+
+/** Every row a venue holds, removed ones included, through the given client (so row-level security decides, including which costs come back). */
+async function readCatalogue(supabase: any, venueId: string): Promise<CatalogueRow[]> {
+  const select = "id, venue_id, ingredient_id, product, bottle_ml, unit, qty, min_qty, counted_at, removed_at, venue_ingredient_costs(price, supplier, item_code), ingredients!inner(name, category, abv, substitutes, bottle_ml, ingredient_costs(reference_price))";
+  const rows = await fetchAll<any>((from, to) => supabase.from("venue_ingredients").select(select).eq("venue_id", venueId).order("id").range(from, to));
   return rows
-    .filter((r) => canRestore || !r.removed_at)
     .map((r): CatalogueRow => {
       const c = r.venue_ingredient_costs, ref = r.ingredients.ingredient_costs;
       return {
@@ -55,6 +57,45 @@ export async function getCatalogueAs(ctx: AuthContext, venueId: string): Promise
         ...(ref ? { referencePrice: num(ref.reference_price) } : {}),
       };
     });
+}
+
+/** An organisation's shared definitions through the given client; reference prices come back only where row-level security allows them. */
+async function readDefinitions(supabase: any, organisationId: string): Promise<DefinitionRow[]> {
+  const rows = await fetchAll<any>((from, to) => supabase.from("ingredients").select("id, name, category, abv, substitutes, bottle_ml, ingredient_costs(reference_price)").eq("organisation_id", organisationId).order("id").range(from, to));
+  return rows.map((d) => ({ id: d.id, name: d.name, category: d.category, abv: num(d.abv), substitutes: d.substitutes ?? [], bottleMl: num(d.bottle_ml), ...(d.ingredient_costs ? { referencePrice: num(d.ingredient_costs.reference_price) } : {}) }));
+}
+
+/** The recipe library's organisation (Six by Nico), found by name. Fails clearly when it isn't there rather than guessing. */
+export async function findLibraryOrganisation(supabase: any): Promise<string> {
+  const { data, error } = await supabase.from("organisations").select("id").eq("name", LIBRARY_ORGANISATION).maybeSingle();
+  if (error) throw mapInventoryError(error, "read");
+  if (!data?.id) throw new Error(LIBRARY_MISSING_MESSAGE);
+  return data.id as string;
+}
+
+/** Ingredients in the shape recipes use, plus the venue's stock list, read through the caller's own client.
+ *  Super Admin with no venue: the Six by Nico library at reference prices (no stock list). A venue: its organisation's definitions with its own brand and costs, and its active list.
+ *  Prices (the venue's, else the reference) only for roles that may see costs. */
+export async function loadInventory(supabase: any, role: Role, venueId: string | null): Promise<{ ingredients: Ingredient[]; stock: VenueStock | null }> {
+  if (!venueId) return role === "admin" ? { ingredients: libraryIngredients(await readDefinitions(supabase, await findLibraryOrganisation(supabase))), stock: null } : { ingredients: [], stock: null };
+  const { data: v, error } = await supabase.from("venues").select("organisation_id").eq("id", venueId).maybeSingle();
+  if (error) throw mapInventoryError(error, "read");
+  if (!v?.organisation_id) return { ingredients: [], stock: null };
+  const costs = can(role, "seeCosts");
+  const [defs, rows] = await Promise.all([readDefinitions(supabase, v.organisation_id), readCatalogue(supabase, venueId)]);
+  const active = rows.filter((r) => !r.removedAt);
+  return { ingredients: venueIngredients(defs, active, { costs }), stock: venueStock(active, { costs }) };
+}
+/** loadInventory's ingredients only. */
+export const loadIngredients = async (supabase: any, role: Role, venueId: string | null) => (await loadInventory(supabase, role, venueId)).ingredients;
+
+/** The caller's ingredients, with role and venue from the session: the library for Super Admin, their own venue's for staff, nothing without an active venue. */
+export async function getIngredientsAs(ctx: AuthContext): Promise<Ingredient[]> {
+  const role = await myRole(ctx.supabase);
+  if (role === "admin") return loadIngredients(ctx.supabase, role, null);
+  const { data: own, error } = await ctx.supabase.rpc("my_venue_id");
+  if (error) throw mapInventoryError(error, "read");
+  return typeof own === "string" && own ? loadIngredients(ctx.supabase, role, own) : [];
 }
 
 /** Active (not removed) holdings across the scope, one row per venue and ingredient, for the overview and its totals. */
@@ -86,7 +127,7 @@ export type Movement = { id: string; seq: number; venueId: string; qtyBefore: nu
 /** The newest 200 movements for one item, newest first. Another venue's item comes back empty (row-level security). */
 export async function getHistoryAs(ctx: AuthContext, venueIngredientId: string): Promise<Movement[]> {
   const { data, error } = await ctx.supabase.from("stock_movements").select("id, seq, venue_id, qty_before, qty_after, reason, note, actor_email, created_at").eq("venue_ingredient_id", venueIngredientId).order("seq", { ascending: false }).limit(200);
-  if (error) throw mapInventoryError(error);
+  if (error) throw mapInventoryError(error, "read");
   return (data as any[]).map((m) => ({ id: m.id, seq: Number(m.seq), venueId: m.venue_id, qtyBefore: num(m.qty_before), qtyAfter: num(m.qty_after), reason: m.reason, note: m.note, actorEmail: m.actor_email, createdAt: m.created_at }));
 }
 
@@ -123,7 +164,13 @@ export const setMinimumAs = (ctx: AuthContext, d: { venueIngredientId: string; m
 export const updateVenueIngredientAs = (ctx: AuthContext, d: { venueIngredientId: string; fields: Record<string, unknown> }) => call<void>(ctx, "update_venue_ingredient", { _vi: d.venueIngredientId, _fields: d.fields });
 export const removeVenueIngredientAs = (ctx: AuthContext, d: { venueIngredientId: string }) => call<void>(ctx, "remove_venue_ingredient", { _vi: d.venueIngredientId });
 export const restoreVenueIngredientAs = (ctx: AuthContext, d: { venueIngredientId: string }) => call<void>(ctx, "restore_venue_ingredient", { _vi: d.venueIngredientId });
-export const updateIngredientAs = (ctx: AuthContext, d: { ingredientId: string; fields: Record<string, unknown> }) => call<void>(ctx, "update_ingredient", { _id: d.ingredientId, _fields: d.fields });
+/** Edits a shared definition. Never its name: recipes link by name, so a rename goes through renameIngredientAs. */
+export const updateIngredientAs = async (ctx: AuthContext, d: { ingredientId: string; fields: Record<string, unknown> }) => {
+  if ("name" in d.fields) throw new Error("Rename an ingredient with Rename, so recipes that use it change too.");
+  return call<void>(ctx, "update_ingredient", { _id: d.ingredientId, _fields: d.fields });
+};
+/** Super Admin only. Renames a shared definition and, for the Six by Nico library, every recipe line, stock wine link, shelf and shopping entry using the old name, in one database transaction. Returns how many recipes changed. */
+export const renameIngredientAs = (ctx: AuthContext, d: { ingredientId: string; name: string }) => call<number>(ctx, "rename_ingredient", { _id: d.ingredientId, _name: d.name });
 
 export type NewItem = { venueId: string; name: string; category?: string | null | undefined; product?: string | null | undefined; unit?: string | null | undefined; note?: string | null | undefined };
 const itemArgs = (d: NewItem) => ({ _venue: d.venueId, _name: d.name, _category: d.category ?? null, _product: d.product ?? null, _unit: d.unit ?? null, _note: d.note ?? null });
@@ -133,10 +180,58 @@ export const requestStockItemAs = (ctx: AuthContext, d: NewItem & { quantity: nu
   call<string>(ctx, "request_stock_item", { ...itemArgs(d), _quantity: d.quantity, _venue_ingredient: d.venueIngredientId ?? null });
 export const reviewStockItemAs = (ctx: AuthContext, d: { requestId: string; approve: boolean; reason?: string | undefined; quantity?: number | undefined }) =>
   call<void>(ctx, "review_stock_item", { _id: d.requestId, _approve: d.approve, _reason: d.reason ?? null, _quantity: d.quantity ?? null });
-/** The approver-or-request path: acts at once for Venue Manager, Supervisor and Super Admin, else files a request. Returns the request id. */
-export const addVenueIngredientAs = (ctx: AuthContext, d: NewItem & { quantity: number }) => call<string>(ctx, "add_venue_ingredient", { ...itemArgs(d), _quantity: d.quantity });
+/** The approver-or-request path: acts at once for Venue Manager, Supervisor and Super Admin, else files a request. The venue row is read back through the request the database returns: approved with its venueIngredientId, or pending with none. */
+export async function addVenueIngredientAs(ctx: AuthContext, d: NewItem & { quantity: number }): Promise<{ requestId: string; status: "pending" | "approved" | "rejected"; venueIngredientId: string | null }> {
+  const requestId = await call<string>(ctx, "add_venue_ingredient", { ...itemArgs(d), _quantity: d.quantity });
+  const { data, error } = await ctx.supabase.from("stock_item_requests").select("status, venue_ingredient_id").eq("id", requestId).single();
+  if (error) throw mapInventoryError(error, "read");
+  return { requestId, status: data.status, venueIngredientId: data.venue_ingredient_id ?? null };
+}
 /** Direct add for Venue Manager, Supervisor (own venue) and Super Admin. quantity null adds it as Not counted. Returns the new venue item id. */
 export const addVenueIngredientDirectAs = (ctx: AuthContext, d: NewItem & { quantity?: number | null | undefined }) => call<string>(ctx, "add_venue_ingredient_direct", { ...itemArgs(d), _quantity: d.quantity ?? null });
 /** Super Admin only (the recipe editor): a shared definition held by no venue. Returns the ingredient id. */
 export const addIngredientDefinitionAs = (ctx: AuthContext, d: { organisationId: string; name: string; category?: string | null | undefined; abv?: number | null | undefined; bottleMl?: number | null | undefined; referencePrice?: number | null | undefined; substitutes?: string[] | undefined }) =>
   call<string>(ctx, "add_ingredient_definition", { _org: d.organisationId, _name: d.name, _category: d.category ?? null, _abv: d.abv ?? null, _bottle_ml: d.bottleMl ?? null, _reference_price: d.referencePrice ?? null, _substitutes: d.substitutes ?? [] });
+
+// ---- The Super Admin's recipe library (Six by Nico's shared definitions) ----
+
+async function libraryFor(ctx: AuthContext) {
+  if ((await myRole(ctx.supabase)) !== "admin") throw new Error(DENIED_MESSAGE);
+  const org = await findLibraryOrganisation(ctx.supabase);
+  return { org, known: new Map((await readDefinitions(ctx.supabase, org)).map((d) => [normName(d.name), d])) };
+}
+
+/** The recipe editor's path: each name not yet in the library (ignoring case and spacing) becomes a Six by Nico definition, held by no venue, with nothing invented. Returns the names created. */
+export async function addLibraryIngredientsAs(ctx: AuthContext, d: { names: string[] }): Promise<string[]> {
+  const { org, known } = await libraryFor(ctx);
+  const created: string[] = [];
+  for (const raw of d.names) {
+    const name = raw.trim().replace(/\s+/g, " ");
+    if (!name || known.has(normName(name))) continue;
+    await addIngredientDefinitionAs(ctx, { organisationId: org, name, category: "Other" });
+    known.set(normName(name), { id: "", name, category: "Other", abv: null, substitutes: [], bottleMl: null });
+    created.push(name);
+  }
+  return created;
+}
+
+export type LibraryRow = { name: string; category: string; abv: number | null; price: number | null; bottleMl: number | null; substitutes?: string[] | undefined };
+/** Bulk import (CSV or a JSON backup's ingredients) into the Six by Nico library: an existing name (ignoring case and spacing) has its category, strength, size and reference price set from the row, a new name is added. Venue catalogues and stock are never touched. */
+export async function importLibraryAs(ctx: AuthContext, d: { rows: LibraryRow[] }): Promise<{ added: number; updated: number }> {
+  const { org, known } = await libraryFor(ctx);
+  let added = 0, updated = 0;
+  for (const r of d.rows) {
+    const name = r.name.trim().replace(/\s+/g, " ");
+    if (!name) continue;
+    const cur = known.get(normName(name));
+    if (cur?.id) {
+      await updateIngredientAs(ctx, { ingredientId: cur.id, fields: { category: r.category, abv: r.abv, bottle_ml: r.bottleMl, reference_price: r.price, ...(r.substitutes ? { substitutes: r.substitutes } : {}) } });
+      updated++;
+    } else if (!cur) {
+      const id = await addIngredientDefinitionAs(ctx, { organisationId: org, name, category: r.category, abv: r.abv, bottleMl: r.bottleMl, referencePrice: r.price, substitutes: r.substitutes ?? [] });
+      known.set(normName(name), { id, name, category: r.category, abv: r.abv, substitutes: [], bottleMl: r.bottleMl });
+      added++;
+    }
+  }
+  return { added, updated };
+}

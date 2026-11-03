@@ -5,7 +5,9 @@ import { meta } from "@/lib/meta";
 import { supabase } from "@/integrations/supabase/client";
 import { money, useStore, useVenue } from "@/lib/store";
 import { can, roleLabel } from "@/lib/permissions";
-import { STOCK_STATUSES, stockStatusLabel, stockTotals, stockValue, venueStock } from "@/lib/stock";
+import { useServerFn } from "@tanstack/react-start";
+import { STOCK_STATUSES, stockStatusLabel, stockTotals, stockValue, venueTotals } from "@/lib/stock";
+import { getOverview } from "@/lib/inventory.functions";
 
 export const Route = createFileRoute("/_authenticated/home")({
   head: () => meta("Home", "Stock and requests at a glance."),
@@ -33,6 +35,9 @@ function Home() {
       return data;
     },
   });
+  // Every venue's stock, from the inventory records (Super Admin only; staff get their own list with the bar).
+  const overviewFn = useServerFn(getOverview);
+  const overview = useQuery({ queryKey: ["inventory", "overview", "all"], enabled: isAdmin, queryFn: () => overviewFn({ data: { scope: "all" } }) });
   const openBy = (venueId: string) => (open.data ?? []).filter((r) => r.venue_id === venueId).length;
   const openCount = open.isSuccess ? String(open.data.length) : "—";
 
@@ -54,14 +59,15 @@ function Home() {
               </tr></thead>
               <tbody>
                 {venues.data.map((v) => {
-                  const stock = venueStock(s, v.id);
-                  const t = stock ? stockTotals(stock.rows) : null;
+                  const t = overview.data ? venueTotals(overview.data.rows, v.id) : null;
                   return (
                     <tr key={v.id} className="border-t border-border">
                       <td className="py-2 pr-3">{v.name}{!v.active && <span className="block text-xs text-muted-foreground">Not active</span>}</td>
-                      {t && stock?.asOf
-                        ? STOCK_STATUSES.map((st) => <td key={st} className="pr-3">{t[st]}</td>)
-                        : <td colSpan={STOCK_STATUSES.length} className="pr-3 text-muted-foreground">Not counted</td>}
+                      {overview.isLoading ? <td colSpan={STOCK_STATUSES.length} className="pr-3 text-muted-foreground">Loading…</td>
+                        : overview.isError ? <td colSpan={STOCK_STATUSES.length} className="pr-3 text-destructive">Couldn't load stock</td>
+                        : t?.counted
+                        ? STOCK_STATUSES.map((st) => <td key={st} className="pr-3">{t.totals[st]}</td>)
+                        : <td colSpan={STOCK_STATUSES.length} className="pr-3 text-muted-foreground">{t ? "Not counted" : "No stock list"}</td>}
                       <td className="pr-3">{open.isSuccess ? openBy(v.id) : "—"}</td>
                       <td className="whitespace-nowrap text-right"><Link to="/stock" search={{ venue: v.id }} className="text-primary hover:underline">View stock</Link></td>
                     </tr>

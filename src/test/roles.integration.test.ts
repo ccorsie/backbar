@@ -629,16 +629,19 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
       });
       it.each(["manager1", "supervisor1", "bartender1", "viewer1"])("%s gets only Test One's stock", async (k) => {
         const b = await venueBarFor(await as(k));
-        expect(stockNames(b)).toEqual([TEST_INGREDIENT.name, TEST_ONE_ITEM.name].sort());
+        // The list is Test One's own inventory records: the seeded items plus whatever the inventory tests have added there, and never Test Two's.
+        expect(stockNames(b)).toEqual(expect.arrayContaining([TEST_INGREDIENT.name, TEST_ONE_ITEM.name]));
+        expect(stockNames(b)).not.toContain(TEST_TWO_ITEM.name);
         expect(qtyOf(b, TEST_INGREDIENT.name)).toBe(3);
-        expect(b.state!.stock).toEqual([]);
+        expect(b.state!).not.toHaveProperty("stock");
         expect(b.state!.wines.map((w) => w.id)).toEqual([TEST_WINE.id]);
       });
       it.each(["manager2", "supervisor2", "bartender2", "viewer2"])("%s gets only Test Two's stock", async (k) => {
         const b = await venueBarFor(await as(k));
-        expect(stockNames(b)).toEqual([TEST_INGREDIENT.name, TEST_TWO_ITEM.name].sort());
+        expect(stockNames(b)).toEqual(expect.arrayContaining([TEST_INGREDIENT.name, TEST_TWO_ITEM.name]));
+        expect(stockNames(b)).not.toContain(TEST_ONE_ITEM.name);
         expect(qtyOf(b, TEST_INGREDIENT.name)).toBe(5);
-        expect(b.state!.stock).toEqual([]);
+        expect(b.state!).not.toHaveProperty("stock");
         expect(b.state!.wines.map((w) => w.id).sort()).toEqual([TEST_TWO_WINE.id, TEST_WINE.id].sort());
       });
       it.each([["manager0", "venue_manager"], ["manager3", "venue_manager"], ["bartender3", "bartender"]] as const)("%s has no active venue, so gets nothing", async (k, role) => {

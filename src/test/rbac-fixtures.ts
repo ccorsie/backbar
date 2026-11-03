@@ -84,5 +84,15 @@ export const SEED_HOLDINGS: SeedHolding[] = [
   { venue: "three", ingredient: "Inv Gin", qty: 9, min: null, unit: "700ml", price: 8.88, supplier: "Inv Supplier C", itemCode: "INV-003" },
   { venue: "two", ingredient: "Inv Tequila", qty: 4, min: null, unit: "700ml", price: 9.19, supplier: "Inv Supplier B", itemCode: "INV-002" },
 ];
+/** The app reads ingredients and stock from the inventory records, so the bar's made-up items are held there too, with the same figures as the old bar_state copy. TEST_ONE_ITEM has no price at Test One, so cost roles there get its reference price. */
+export type AppHolding = { venue: TestVenue; item: typeof TEST_INGREDIENT; qty: number; min: number | null; unit: string; price: number | null };
+export const APP_HOLDINGS: AppHolding[] = [
+  { venue: "one", item: TEST_INGREDIENT, qty: 3, min: 1, unit: "700ml", price: TEST_INGREDIENT.price },
+  { venue: "one", item: TEST_ONE_ITEM, qty: 2, min: null, unit: "700ml", price: null },
+  { venue: "two", item: TEST_INGREDIENT, qty: 5, min: 1, unit: "700ml", price: TEST_INGREDIENT.price },
+  { venue: "two", item: TEST_TWO_ITEM, qty: 4, min: null, unit: "750ml", price: TEST_TWO_ITEM.price },
+  { venue: "three", item: TEST_ONE_ITEM, qty: 7, min: null, unit: "700ml", price: TEST_ONE_ITEM.price },
+];
+export const APP_ITEM_NAMES: string[] = [TEST_INGREDIENT.name, TEST_ONE_ITEM.name, TEST_TWO_ITEM.name];
 /** Text markers for inventory suppliers and item codes (prices are checked by column name, since numbers can appear inside timestamps). None may reach Bartender or Viewer. */
 export const INVENTORY_COST_MARKERS = ["Inv Supplier", "INV-00"];

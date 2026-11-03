@@ -1,10 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
+import { toast } from "sonner";
 import { PageTitle } from "@/components/AppNav";
 import { meta } from "@/lib/meta";
 import { supabase } from "@/integrations/supabase/client";
-import { money, setState, useStore, useVenue } from "@/lib/store";
+import { getCatalogue, setStockMinimum } from "@/lib/inventory.functions";
+import { parseScope } from "@/lib/inventory";
+import { money, useStore, useVenue } from "@/lib/store";
 import { can } from "@/lib/permissions";
 import { STOCK_STATUSES, stockStatusLabel, stockValue, venueStock, type StockRow, type StockStatus } from "@/lib/stock";
 
@@ -22,7 +26,10 @@ function Stock() {
   const s = useStore();
   const myVenue = useVenue();
   const search = Route.useSearch();
-  const [picked, setPicked] = useState(isAdmin ? search.venue ?? "" : "");
+  const qc = useQueryClient();
+  // The venue search param: a bare venue id (Home's old links) or venue:<id>.
+  const fromSearch = parseScope(search.venue);
+  const [picked, setPicked] = useState(isAdmin && fromSearch.kind === "venue" ? fromSearch.id : "");
   const [status, setStatus] = useState<StockStatus | "">("");
   const [q, setQ] = useState("");
   const venues = useQuery({
@@ -33,20 +40,28 @@ function Stock() {
       return data;
     },
   });
-  // Staff get their own list from the server; the admin reads the list of the venue they pick.
-  const venueId = picked || s.stock[0]?.venueId || venues.data?.[0]?.id || "";
-  const stock = isAdmin ? venueStock(s, venueId) : s.venueStock;
+  // Staff get their own list with the bar; the admin reads the picked venue's inventory records. (Task 6 rebuilds this page.)
+  const venueId = picked || venues.data?.[0]?.id || "";
+  const catalogueFn = useServerFn(getCatalogue);
+  const minimumFn = useServerFn(setStockMinimum);
+  const catalogue = useQuery({ queryKey: ["inventory", "catalogue", venueId], enabled: isAdmin && !!venueId, queryFn: () => catalogueFn({ data: { venueId } }) });
+  const stock = isAdmin ? (catalogue.data ? venueStock(catalogue.data, { costs: true }) : null) : s.venueStock;
   const rows = stock?.rows ?? [];
   const count = (st: StockStatus) => rows.filter((r) => r.status === st).length;
   const shown = rows.filter((r) => (!status || r.status === status) && [r.name, r.product ?? ""].some((x) => x.toLowerCase().includes(q.toLowerCase())));
   const groups = shown.reduce<Record<string, StockRow[]>>((g, r) => ((g[r.category] ??= []).push(r), g), {});
   const showCosts = can(role, "seeCosts");
-  // Super Admin prices come from the full ingredient list; a Venue Manager's come on each row from the server.
-  const priceOf = (r: StockRow) => isAdmin ? s.ingredients.find((i) => i.name === r.name)?.price : r.price;
-  const total = rows.reduce((t, r) => t + (stockValue(r, priceOf(r)) ?? 0), 0);
-  const setMin = (name: string, v: string) => setState((st) => ({
-    stock: st.stock.map((c) => c.venueId !== venueId ? c : { ...c, items: { ...c.items, [name]: { ...c.items[name]!, min: v.trim() === "" || !Number.isFinite(+v) ? undefined : +v } } }),
-  }));
+  // Prices come on each row from the server: the venue's own, else the reference price.
+  const total = rows.reduce((t, r) => t + (stockValue(r, r.price) ?? 0), 0);
+  const setMin = async (name: string, v: string) => {
+    const row = catalogue.data?.find((r) => r.name === name && !r.removedAt);
+    if (!row) return;
+    try {
+      await minimumFn({ data: { venueIngredientId: row.id, min: v.trim() === "" || !Number.isFinite(+v) ? null : +v } });
+      toast.success(`Minimum saved for ${name}`);
+    } catch (e) { toast.error("Minimum not saved", { description: (e as Error).message }); }
+    void qc.invalidateQueries({ queryKey: ["inventory"] });
+  };
 
   if (!isAdmin && !myVenue) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Your account isn't linked to a venue yet. Ask the admin to add you.</p></main>;
 
@@ -60,7 +75,9 @@ function Stock() {
         )}
       </PageTitle>
 
-      {!stock && <p className="panel text-muted-foreground">{isAdmin ? "This venue doesn't have a stock list yet." : "Your venue doesn't have a stock list yet."}</p>}
+      {isAdmin && catalogue.isLoading && <p className="panel text-muted-foreground">Loading stock…</p>}
+      {isAdmin && catalogue.isError && <p className="panel text-destructive">Couldn't load this venue's stock. {(catalogue.error as Error).message}</p>}
+      {!stock && !(isAdmin && (catalogue.isLoading || catalogue.isError)) && <p className="panel text-muted-foreground">{isAdmin ? "This venue doesn't have a stock list yet." : "Your venue doesn't have a stock list yet."}</p>}
       {stock && <>
         <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
           {STOCK_STATUSES.map((st) => (
@@ -88,7 +105,7 @@ function Stock() {
                       <td className="pr-3">{r.qty ?? "—"}{r.unit && <span className="text-xs text-muted-foreground"> × {r.unit}</span>}</td>
                       <td className={`pr-3 ${tone[r.status]}`}>{stockStatusLabel[r.status]}</td>
                       {isAdmin && <td className="pr-3"><input type="number" min={0} step="any" className="field w-20 py-1" aria-label={`Minimum for ${r.name}`} defaultValue={r.min ?? ""} onBlur={(e) => e.target.value !== String(r.min ?? "") && setMin(r.name, e.target.value)} /></td>}
-                      {showCosts && <td className="text-right">{money(stockValue(r, priceOf(r)), s)}</td>}
+                      {showCosts && <td className="text-right">{money(stockValue(r, r.price), s)}</td>}
                     </tr>
                   ))}
                 </tbody>

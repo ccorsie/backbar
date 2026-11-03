@@ -134,6 +134,7 @@ export type Database = {
           id: string
           menus: string[]
           name: string
+          organisation_id: string | null
           public_token: string
         }
         Insert: {
@@ -143,6 +144,7 @@ export type Database = {
           id?: string
           menus?: string[]
           name: string
+          organisation_id?: string | null
           public_token?: string
         }
         Update: {
@@ -152,6 +154,7 @@ export type Database = {
           id?: string
           menus?: string[]
           name?: string
+          organisation_id?: string | null
           public_token?: string
         }
         Relationships: []
@@ -178,6 +181,7 @@ export type Database = {
       }
       my_role: { Args: never; Returns: Database["public"]["Enums"]["app_role"] }
       my_venue_id: { Args: never; Returns: string }
+      save_bar_state: { Args: { _data: Json }; Returns: undefined }
     }
     Enums: {
       app_role: "admin" | "venue_manager" | "supervisor" | "bartender" | "viewer"
