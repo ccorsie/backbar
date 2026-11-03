@@ -770,6 +770,276 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing tables on the test
     });
   });
 
+  // Migration 0021: requests are sent through submit_venue_request (venue, name and email from the session) and reviewed line by line through review_request_line.
+  describe("requests and request lines", () => {
+    const msg = (r: Result, c: string, re: RegExp) => {
+      code(r, c);
+      expect(r.error?.message).toMatch(re);
+    };
+    let keySeq = 0;
+    const newKey = () => `pur-sub-${runId}-${keySeq++}`;
+    type Item = { kind: string; id: string; name: string; qty: number; detail?: string | null; item_name?: string | null };
+    const gin: Item = { kind: "ingredient", id: "Inv Gin", name: "Inv Gin", qty: 2, detail: "Spirit · 700ml", item_name: "Inv Gin" };
+    const rum: Item = { kind: "ingredient", id: "Inv Rum", name: "Inv Rum", qty: 1, detail: "Spirit · 700ml", item_name: "Inv Rum" };
+    const sour: Item = { kind: "cocktail", id: "test-sour", name: "Test Sour", qty: 1, detail: "Test Menu · Coupe", item_name: null };
+    const submit = (k: string, items: unknown, clientKey = newKey(), notes: string | null = "") => db(k).rpc("submit_venue_request", { _items: items, _notes: notes, _client_key: clientKey });
+    const review = (k: string, line: string, approve: boolean | null, quantity: number | string | null = null, reason: string | null = null) => db(k).rpc("review_request_line", { _line: line, _approve: approve, _quantity: quantity, _reason: reason });
+    const requestRow = async (id: string) => must(await service().from("venue_requests").select("*").eq("id", id).single(), "request");
+    const requestByKey = async (clientKey: string) => must(await service().from("venue_requests").select("id").eq("client_key", clientKey), "requests");
+    const linesOfRequest = async (id: string) => must(await service().from("venue_request_lines").select("*").eq("request_id", id).order("created_at").order("id"), "request lines");
+    const lineRow = async (id: string) => must(await service().from("venue_request_lines").select("*").eq("id", id).single(), "request line");
+    // A request at Test One from bartender1 with these items; returns its id and its lines in the order sent.
+    const sent = async (items: Item[], k = "bartender1") => {
+      const r = await submit(k, items);
+      ok(r);
+      const id = r.data as string;
+      const lines = await linesOfRequest(id);
+      return { id, lines: items.map((it) => lines.find((l) => l.name === it.name)!.id as string) };
+    };
+
+    describe("submit_venue_request", () => {
+      it("a Bartender's request takes the venue, venue name, user and email from the session, and makes one line per item", async () => {
+        const clientKey = newKey();
+        const r = await submit("bartender1", [gin, sour], clientKey, "  for Friday  ");
+        ok(r);
+        const row = await requestRow(r.data as string);
+        expect(row).toMatchObject({ venue_id: venueId.one, venue_name: venueNames.one, user_id: userIds.get("bartender1"), user_email: "bartender1@backbar-test.invalid", status: "submitted", notes: "for Friday", client_key: clientKey });
+        // The items copy is kept as sent, without the matching hint.
+        expect(row.items).toEqual([
+          { kind: "ingredient", id: "Inv Gin", name: "Inv Gin", qty: 2, detail: "Spirit · 700ml" },
+          { kind: "cocktail", id: "test-sour", name: "Test Sour", qty: 1, detail: "Test Menu · Coupe" },
+        ]);
+        const lines = await linesOfRequest(row.id);
+        expect(lines.map((l) => [l.kind, l.name, l.venue_ingredient_id, l.qty_requested, l.qty_approved, l.status, l.venue_id, l.reviewed_at, l.order_line_id]).sort()).toEqual([
+          ["cocktail", "Test Sour", null, 1, null, "pending", venueId.one, null, null],
+          ["ingredient", "Inv Gin", viOf("one", "Inv Gin"), 2, null, "pending", venueId.one, null, null],
+        ].sort());
+      });
+      it.each(["manager1", "supervisor1"])("%s can send a request for their own venue", async (k) => {
+        const r = await submit(k, [gin]);
+        ok(r);
+        expect(await requestRow(r.data as string)).toMatchObject({ venue_id: venueId.one, user_id: userIds.get(k) });
+      });
+      it("another venue's id, name or email in the payload can't change where the request goes or who sent it", async () => {
+        const clientKey = newKey();
+        // There is no venue, name or email parameter at all.
+        code(await db("bartender1").rpc("submit_venue_request", { _items: [gin], _notes: "", _client_key: clientKey, _venue: venueId.two, _venue_name: venueNames.two, _email: "manager2@backbar-test.invalid" }), "PGRST202");
+        // Extra keys on an item are refused rather than stored.
+        msg(await submit("bartender1", [{ ...gin, venue_id: venueId.two, venue_name: venueNames.two, user_email: "manager2@backbar-test.invalid" }], clientKey), "22023", /item/i);
+        expect(await requestByKey(clientKey)).toEqual([]);
+        const r = await submit("bartender2", [{ ...gin, item_name: "Inv Tequila" }], clientKey);
+        ok(r);
+        expect(await requestRow(r.data as string)).toMatchObject({ venue_id: venueId.two, venue_name: venueNames.two, user_id: userIds.get("bartender2"), user_email: "bartender2@backbar-test.invalid" });
+        expect((await linesOfRequest(r.data as string))[0]!.venue_ingredient_id).toBe(viOf("two", "Inv Tequila"));
+      });
+      it.each(["viewer1", "viewer2"])("%s is refused and nothing is saved", async (k) => {
+        const clientKey = newKey();
+        code(await submit(k, [gin], clientKey), RLS);
+        expect(await requestByKey(clientKey)).toEqual([]);
+      });
+      it.each(["admin", "manager0", "manager3", "bartender3"])("%s has no active venue and is refused", async (k) => {
+        const clientKey = newKey();
+        msg(await submit(k, [gin], clientKey), "22023", /isn't linked to an active venue/);
+        expect(await requestByKey(clientKey)).toEqual([]);
+      });
+      it("a cocktail line and a line matching nothing on the venue's list become note-only lines with no item", async () => {
+        const { lines } = await sent([
+          { ...sour, item_name: "Inv Gin" }, // a cocktail never links, whatever it names
+          { kind: "ingredient", id: "Mystery Syrup", name: "Mystery Syrup", qty: 1, detail: null, item_name: "Mystery Syrup" },
+          { kind: "ingredient", id: "Inv Tequila", name: "Inv Tequila", qty: 1, item_name: "Inv Tequila" }, // only Test Two holds it
+          { kind: "wine", id: "test-white", name: "Test White, Test Cellars", qty: 1, item_name: null }, // a wine with no stock item
+        ]);
+        for (const l of lines) expect((await lineRow(l)).venue_ingredient_id, l).toBeNull();
+      });
+      it("names match the venue's active items ignoring case and spacing", async () => {
+        const { lines } = await sent([{ kind: "ingredient", id: "x", name: "Rum, loosely named", qty: 1, item_name: "  inv   RUM " }]);
+        expect((await lineRow(lines[0]!)).venue_ingredient_id).toBe(viOf("one", "Inv Rum"));
+      });
+      it("an item removed from the venue's list is not matched", async () => {
+        const name = `req sub ${runId} removed`;
+        const r = await db("manager1").rpc("add_venue_ingredient_direct", { _venue: venueId.one, _name: name, _category: "Spirit", _product: null, _unit: "700ml", _note: null, _quantity: 1 });
+        ok(r);
+        ok(await db("manager1").rpc("remove_venue_ingredient", { _vi: r.data }));
+        const { lines } = await sent([{ kind: "ingredient", id: name, name, qty: 1, item_name: name }]);
+        expect((await lineRow(lines[0]!)).venue_ingredient_id).toBeNull();
+      });
+      it("a wine line links to the item named by its stock item", async () => {
+        const r = await submit("bartender2", [{ kind: "wine", id: "test-red-two", name: "Test Red, Test Cellars", qty: 3, detail: "Stock wines · Testshire, UK", item_name: "Test Red Two" }]);
+        ok(r);
+        const [line] = await linesOfRequest(r.data as string);
+        expect(line).toMatchObject({ kind: "wine", name: "Test Red, Test Cellars", venue_ingredient_id: viOf("two", "Test Red Two"), qty_requested: 3, venue_id: venueId.two });
+      });
+      it("the same client key twice gives one request with one set of lines", async () => {
+        const clientKey = newKey();
+        const first = await submit("supervisor1", [gin, sour], clientKey);
+        ok(first);
+        const again = await submit("supervisor1", [gin, sour], clientKey);
+        ok(again);
+        expect(again.data).toBe(first.data);
+        expect(await requestByKey(clientKey)).toHaveLength(1);
+        expect(await linesOfRequest(first.data as string)).toHaveLength(2);
+      });
+      it("someone else's client key is refused, not handed back", async () => {
+        const clientKey = newKey();
+        ok(await submit("supervisor1", [gin], clientKey));
+        code(await submit("bartender2", [gin], clientKey), "22023");
+        expect(await requestByKey(clientKey)).toHaveLength(1);
+      });
+      it("bad baskets are refused and nothing is saved", async () => {
+        const bad: [unknown, RegExp][] = [
+          [[], /empty/i],
+          ["nope", /basket/i],
+          [[{ ...gin, qty: 0 }], /between 1 and 999/],
+          [[{ ...gin, qty: 1000 }], /between 1 and 999/],
+          [[{ ...gin, qty: 1.5 }], /between 1 and 999/],
+          [[{ ...gin, qty: "2" }], /between 1 and 999/],
+          [[{ ...gin, kind: "garnish" }], /item/i],
+          [[{ ...gin, name: "  " }], /name/i],
+          [[{ ...gin, name: "x".repeat(201) }], /too long/i],
+          [[{ ...gin, detail: "x".repeat(1001) }], /too long/i],
+          [[{ ...gin, item_name: 5 }], /item/i],
+        ];
+        for (const [items, re] of bad) {
+          const clientKey = newKey();
+          msg(await submit("bartender1", items, clientKey), "22023", re);
+          expect(await requestByKey(clientKey), JSON.stringify(items)).toEqual([]);
+        }
+        const clientKey = newKey();
+        msg(await submit("bartender1", [gin], clientKey, "x".repeat(2001)), "22023", /too long/i);
+        expect(await requestByKey(clientKey)).toEqual([]);
+        code(await submit("bartender1", [gin], "  "), "22023");
+      });
+    });
+
+    describe("direct writes to venue_requests", () => {
+      it.each(["admin", "manager1", "supervisor1", "bartender1", "viewer1", "manager2"])("%s cannot insert, update or delete a request directly", async (k) => {
+        const clientKey = newKey();
+        insertDenied(await db(k).from("venue_requests").insert({ venue_id: venueId.one, venue_name: venueNames.one, user_id: userIds.get(k), notes: "", items: [], client_key: clientKey }));
+        expect(await requestByKey(clientKey)).toEqual([]);
+        const before = must(await service().from("venue_requests").select("*").eq("client_key", "rbac-seed-one").single(), "seed request");
+        blocked(await db(k).from("venue_requests").update({ status: "fulfilled", notes: "tampered" }).eq("id", before.id).select());
+        blocked(await db(k).from("venue_requests").delete().eq("id", before.id).select());
+        expect(must(await service().from("venue_requests").select("*").eq("id", before.id).single(), "seed request")).toEqual(before);
+      });
+    });
+
+    describe("review_request_line", () => {
+      it("approving keeps the asked quantity, records the reviewer and moves the request to in progress", async () => {
+        const rq = await sent([gin, rum]);
+        ok(await review("supervisor1", rq.lines[0]!, true));
+        const l = await lineRow(rq.lines[0]!);
+        expect(l).toMatchObject({ status: "approved", qty_requested: 2, qty_approved: 2, reviewed_by: userIds.get("supervisor1"), reviewer_email: "supervisor1@backbar-test.invalid", reason: null, order_line_id: null });
+        expect(l.reviewed_at).not.toBeNull();
+        expect((await requestRow(rq.id)).status).toBe("in_progress");
+        expect((await lineRow(rq.lines[1]!)).status).toBe("pending");
+      });
+      it("amending changes the approved quantity only", async () => {
+        const rq = await sent([gin]);
+        const before = await lineRow(rq.lines[0]!);
+        ok(await review("manager1", rq.lines[0]!, true, 5, "two cases"));
+        const after = await lineRow(rq.lines[0]!);
+        expect(after).toMatchObject({ status: "approved", qty_requested: 2, qty_approved: 5, reason: "two cases", reviewed_by: userIds.get("manager1") });
+        const decision = ["status", "qty_approved", "reason", "reviewed_by", "reviewer_email", "reviewed_at"];
+        const rest = (row: Record<string, unknown>) => Object.fromEntries(Object.entries(row).filter(([c]) => !decision.includes(c)));
+        expect(rest(after)).toEqual(rest(before));
+      });
+      it("an amended quantity must be a whole number above zero", async () => {
+        const rq = await sent([gin]);
+        for (const q of [0, -1, 1.5, "NaN", "Infinity", "-Infinity"]) msg(await review("manager1", rq.lines[0]!, true, q), "22023", /whole number/i);
+        expect((await lineRow(rq.lines[0]!)).status).toBe("pending");
+        expect((await requestRow(rq.id)).status).toBe("submitted");
+      });
+      it("rejecting records the reason and no approved quantity", async () => {
+        const rq = await sent([gin, rum]);
+        ok(await review("manager1", rq.lines[0]!, false, null, "we have plenty"));
+        expect(await lineRow(rq.lines[0]!)).toMatchObject({ status: "rejected", qty_approved: null, reason: "we have plenty", reviewed_by: userIds.get("manager1") });
+        expect((await requestRow(rq.id)).status).toBe("in_progress");
+      });
+      it("a reason over 1000 characters is refused", async () => {
+        const rq = await sent([gin]);
+        msg(await review("manager1", rq.lines[0]!, false, null, "x".repeat(1001)), "22023", /too long/i);
+        expect((await lineRow(rq.lines[0]!)).status).toBe("pending");
+      });
+      it("a note-only line can't be approved, only rejected", async () => {
+        const rq = await sent([sour, gin]);
+        msg(await review("manager1", rq.lines[0]!, true), "22023", /can't be approved/i);
+        expect((await lineRow(rq.lines[0]!)).status).toBe("pending");
+        expect((await requestRow(rq.id)).status).toBe("submitted");
+        ok(await review("manager1", rq.lines[0]!, false));
+        expect(await lineRow(rq.lines[0]!)).toMatchObject({ status: "rejected", reason: null });
+      });
+      it("a reviewed line can't be reviewed again", async () => {
+        const rq = await sent([gin, rum]);
+        ok(await review("manager1", rq.lines[0]!, true));
+        ok(await review("manager1", rq.lines[1]!, false));
+        for (const [l, a] of [[rq.lines[0]!, false], [rq.lines[0]!, true], [rq.lines[1]!, true]] as const) msg(await review("supervisor1", l, a), "22023", /already been reviewed/i);
+        expect((await lineRow(rq.lines[0]!)).status).toBe("approved");
+        expect((await lineRow(rq.lines[1]!)).status).toBe("rejected");
+      });
+      it("a line already on an order can't be reviewed", async () => {
+        const before = await lineRow(fixture.one.venue_request_lines);
+        expect(before.order_line_id).not.toBeNull();
+        for (const a of [true, false]) msg(await review("manager1", fixture.one.venue_request_lines, a), "22023", /on an order/i);
+        expect(await lineRow(fixture.one.venue_request_lines)).toEqual(before);
+      });
+      it("a choice of approve or reject is needed", async () => {
+        const rq = await sent([gin]);
+        msg(await review("manager1", rq.lines[0]!, null), "22023", /approve or reject/i);
+      });
+      it("a line of a cancelled request can't be reviewed", async () => {
+        const rq = await sent([gin]);
+        must(await service().from("venue_requests").update({ status: "cancelled" }).eq("id", rq.id).select("id"), "cancel");
+        msg(await review("manager1", rq.lines[0]!, true), "22023", /cancelled/i);
+        expect((await lineRow(rq.lines[0]!)).status).toBe("pending");
+      });
+      it("rejecting the last open orderable line makes the request fulfilled; a pending note line doesn't hold it open", async () => {
+        const rq = await sent([gin, rum, sour]);
+        ok(await review("manager1", rq.lines[0]!, false));
+        expect((await requestRow(rq.id)).status).toBe("in_progress");
+        ok(await review("manager1", rq.lines[1]!, false));
+        expect((await requestRow(rq.id)).status).toBe("fulfilled");
+        expect((await lineRow(rq.lines[2]!)).status).toBe("pending");
+      });
+      it("a request with an approved line not yet received is not fulfilled by rejecting the rest", async () => {
+        const rq = await sent([gin, rum]);
+        ok(await review("manager1", rq.lines[0]!, true));
+        ok(await review("manager1", rq.lines[1]!, false));
+        expect((await requestRow(rq.id)).status).toBe("in_progress");
+      });
+      it.each(["bartender1", "viewer1"])("%s can't review a line at their own venue", async (k) => {
+        const rq = await sent([gin]);
+        code(await review(k, rq.lines[0]!, true), RLS);
+        expect((await lineRow(rq.lines[0]!)).status).toBe("pending");
+      });
+      it.each(["manager2", "supervisor2", "manager3", "manager0"])("%s (another venue, or none) can't review Test One's line", async (k) => {
+        const rq = await sent([gin]);
+        code(await review(k, rq.lines[0]!, true), RLS);
+        code(await review(k, rq.lines[0]!, false), RLS);
+        expect((await lineRow(rq.lines[0]!)).status).toBe("pending");
+        expect((await requestRow(rq.id)).status).toBe("submitted");
+      });
+      it("the Super Admin can't review (read-only)", async () => {
+        const rq = await sent([gin]);
+        code(await review("admin", rq.lines[0]!, true), RLS);
+        code(await review("admin", rq.lines[0]!, false), RLS);
+        expect((await lineRow(rq.lines[0]!)).status).toBe("pending");
+      });
+      it("an unknown line looks the same as a forbidden one", async () => {
+        code(await review("manager1", crypto.randomUUID(), true), RLS);
+      });
+      it("an approved line can then go on an order", async () => {
+        const rq = await sent([gin]);
+        ok(await review("supervisor1", rq.lines[0]!, true, 3));
+        const order = await db("supervisor1").rpc("create_purchase_order", { _venue: venueId.one, _supplier: supplierId.get("a1"), _notes: null });
+        ok(order);
+        ok(await db("supervisor1").rpc("set_order_lines", { _order: order.data, _lines: [{ vi: viOf("one", "Inv Gin"), qty: 3, request_line: rq.lines[0] }], _version: 1 }));
+        expect((await lineRow(rq.lines[0]!)).order_line_id).not.toBeNull();
+        ok(await db("supervisor1").rpc("cancel_purchase_order", { _order: order.data, _version: 2 }));
+        expect(await lineRow(rq.lines[0]!)).toMatchObject({ status: "approved", order_line_id: null });
+      });
+    });
+  });
+
   describe("function grants", () => {
     const noExecute = (r: Result) => {
       expect(r.error?.code, r.error?.message).toBe(RLS);
@@ -787,6 +1057,8 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing tables on the test
       ["cancel_purchase_order", { _order: noOrder, _version: 1 }],
       ["receive_purchase_order", { _order: noOrder, _lines: [], _client_key: "x", _version: 1, _note: null }],
       ["close_purchase_order", { _order: noOrder, _version: 1 }],
+      ["submit_venue_request", { _items: [], _notes: "", _client_key: "x" }],
+      ["review_request_line", { _line: crypto.randomUUID(), _approve: true, _quantity: null, _reason: null }],
     ];
     it.each(calls().map(([fn]) => fn))("anonymous callers have no execute privilege on %s", async (fn) => {
       noExecute(await anon().rpc(fn, calls().find(([n]) => n === fn)![1]));

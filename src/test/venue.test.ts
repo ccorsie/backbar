@@ -47,3 +47,23 @@ describe("customer menu and batches", () => {
     expect(servingScale(bar.cocktails[0]!, { kind: "servings", n: 4 })).toBe(4);
   });
 });
+
+import { requestItemName } from "@/lib/venue";
+describe("request lines and the venue's list", () => {
+  const wine = { id: "stock-red", name: "Red", producer: "Cellar", region: "", country: "", tags: [], pairings: [], section: "Stock wines", abv: null, price: null, bottleMl: 750, stockItem: "House Red 75cl" };
+  const plain = { ...wine, id: "menu-white", stockItem: undefined };
+  const s = { ...bar, wines: [wine, plain] };
+  it("an ingredient line names its ingredient", () => {
+    expect(requestItemName({ kind: "ingredient", id: "Gin", name: "Gin", qty: 1, detail: "Spirit" }, s)).toBe("Gin");
+  });
+  it("a wine line names the wine's stock item", () => {
+    expect(requestItemName({ kind: "wine", id: "stock-red", name: "Red, Cellar", qty: 1, detail: "" }, s)).toBe("House Red 75cl");
+  });
+  it("a wine with no stock item, or one not in the view, names nothing", () => {
+    expect(requestItemName({ kind: "wine", id: "menu-white", name: "Red, Cellar", qty: 1, detail: "" }, s)).toBeNull();
+    expect(requestItemName({ kind: "wine", id: "gone", name: "Gone", qty: 1, detail: "" }, s)).toBeNull();
+  });
+  it("a cocktail line names nothing", () => {
+    expect(requestItemName({ kind: "cocktail", id: "negroni", name: "Negroni", qty: 1, detail: "" }, s)).toBeNull();
+  });
+});

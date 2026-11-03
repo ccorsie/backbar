@@ -1,10 +1,10 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { fromDocument, type State } from "./store";
 import { loadInventory } from "./inventory.server";
-import { id, text } from "./inventory";
+import { id, mapInventoryError, text } from "./inventory";
 import { can, type Role } from "./permissions";
 import type { AuthContext } from "./users.server";
-import { assertCanSubmit, customerMenu, myRole, snapshotBasket, venueRemoval, venueView, type BasketLine } from "./venue";
+import { assertCanSubmit, customerMenu, myRole, requestItemName, snapshotBasket, venueRemoval, venueView, type BasketLine } from "./venue";
 
 // The handler logic behind venues.functions.ts, which stays a thin wrapper. Server only.
 
@@ -55,19 +55,22 @@ export async function submitRequestAs(ctx: AuthContext, data: { lines: BasketLin
   assertCanSubmit(role);
   const venue = await myVenue(ctx.supabase);
   if (!venue) throw new Error("Your account isn't linked to an active venue. Ask the admin.");
-  const items = snapshotBasket(await viewFor(ctx, role, venue, false), data.lines);
-  const email = ctx.claims.email ?? "";
-  const { data: row, error } = await ctx.supabase.from("venue_requests").insert({
-    venue_id: venue.id, venue_name: venue.name, user_id: ctx.userId, user_email: email,
-    notes: data.notes.trim(), items: items as never, client_key: data.clientKey,
-  }).select("id").single();
-  if (error?.code === "23505") {
-    // Same basket sent twice (double tap / retry): return the one already saved.
-    const { data: existing } = await ctx.supabase.from("venue_requests").select("id").eq("client_key", data.clientKey).single();
-    return { id: existing!.id as string, duplicate: true };
-  }
-  if (error) throw new Error(error.message);
-  return { id: row.id as string, duplicate: false };
+  const view = await viewFor(ctx, role, venue, false);
+  const items = snapshotBasket(view, data.lines).map((i) => ({ ...i, item_name: requestItemName(i, view) }));
+  // Same basket sent twice (double tap / retry): return the one already saved. The database function does the same, so a retry racing this check still saves one request.
+  const { data: existing, error: e1 } = await ctx.supabase.from("venue_requests").select("id").eq("client_key", data.clientKey).eq("user_id", ctx.userId).maybeSingle();
+  if (e1) throw new Error(e1.message);
+  if (existing) return { id: existing.id as string, duplicate: true };
+  // The venue, its name, the user and their email come from the session inside the function, never from here.
+  const { data: saved, error } = await ctx.supabase.rpc("submit_venue_request", { _items: items, _notes: data.notes, _client_key: data.clientKey });
+  if (error) throw mapInventoryError(error);
+  return { id: saved as string, duplicate: false };
+}
+
+/** Venue Manager or Supervisor at the line's own venue: approve (at the asked quantity, or an amended whole number) or reject one request line. The database decides who may, and refuses the Super Admin (read-only). */
+export async function reviewRequestLineAs(ctx: AuthContext, d: { lineId: string; approve: boolean; quantity?: number | null | undefined; reason?: string | null | undefined }) {
+  const { error } = await ctx.supabase.rpc("review_request_line", { _line: d.lineId, _approve: d.approve, _quantity: d.quantity ?? null, _reason: d.reason ?? null });
+  if (error) throw mapInventoryError(error);
 }
 
 /** Super Admin: every organisation, for the Add venue form. */

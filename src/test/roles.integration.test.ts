@@ -6,7 +6,7 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Role } from "@/lib/permissions";
 import { replaceRole } from "@/lib/staff-rules";
 import { createStaffAs, deleteUserAs, listUsersAs, setStaffRoleAs, type AuthContext } from "@/lib/users.server";
-import { publicMenu, submitRequestAs, venueBarFor } from "@/lib/venues.server";
+import { publicMenu, reviewRequestLineAs, submitRequestAs, venueBarFor } from "@/lib/venues.server";
 import { isTestProjectUrl, TEST_COCKTAIL, TEST_COST_MARKERS, TEST_INGREDIENT, TEST_ONE_ITEM, TEST_RECIPE_SUPPLIER, TEST_TWO_ITEM, TEST_TWO_WINE, TEST_WINE, testAccounts, testPassword, venueNames, type TestAccount, type TestVenue } from "./rbac-fixtures";
 
 // Opt-in: runs against the disposable back-bar-test project seeded by scripts/seed-rbac-test.ts. Only that project is allowed.
@@ -99,9 +99,9 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
   afterAll(async () => {
     await sweepTmp();
     if (!clients.size) return;
-    // Put back anything an admin test linked, and close the requests this run created. Nobody has DELETE on venue_requests (not even admin), so they stay as cancelled test rows.
+    // Put back anything an admin test linked, and close the requests this run created. Signed-in users can't write venue_requests directly (0021), so the service key closes them; they stay as cancelled test rows.
     await db("admin").from("venue_members").delete().eq("user_id", ids.get("manager0")!);
-    await db("admin").from("venue_requests").update({ status: "cancelled" }).like("client_key", `rbac-${run}-%`);
+    await service().from("venue_requests").update({ status: "cancelled" }).like("client_key", `rbac-${run}-%`);
   });
 
   describe("allowed counterparts", () => {
@@ -149,7 +149,9 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
       expect(data!.every((r) => r.venue_id === venueId.one)).toBe(true);
     });
     it.each(["manager1", "supervisor1", "bartender1"])("%s can submit a request for their own venue", async (k) => {
-      ok(await db(k).from("venue_requests").insert(request(k, "one", k)));
+      // Through submit_venue_request (0021): direct inserts are refused for everyone.
+      ok(await db(k).rpc("submit_venue_request", { _items: [{ kind: "cocktail", id: TEST_COCKTAIL.id, name: TEST_COCKTAIL.name, qty: 1, detail: "" }], _notes: "rbac test", _client_key: `rbac-${run}-${k}` }));
+      expect((await stateOf("venue_requests", "client_key", `rbac-${run}-${k}`))[0]).toMatchObject({ venue_id: venueId.one, user_id: ids.get(k) });
     });
   });
 
@@ -174,6 +176,7 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
     });
   });
 
+  // After 0021 no signed-in user may insert or update venue_requests directly; these stay as denials.
   describe("request inserts", () => {
     it.each(staff1)("%s cannot insert a request for Test Two", async (k) => {
       insertDenied(await db(k).from("venue_requests").insert(request(k, "two", `x2-${k}`)));
@@ -675,6 +678,42 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         const first = await submitRequestAs(ctx, { lines, notes: "", clientKey });
         expect(await submitRequestAs(ctx, { lines, notes: "", clientKey })).toEqual({ id: first.id, duplicate: true });
         expect(await stateOf("venue_requests", "client_key", clientKey)).toHaveLength(1);
+      });
+      it("each basket line becomes a request line, linked to the venue's item where it names one", async () => {
+        const lineOf = async (clientKey: string) => {
+          const [row] = await stateOf("venue_requests", "client_key", clientKey);
+          const { data, error } = await service().from("venue_request_lines").select("kind, name, venue_ingredient_id, qty_requested, status, venue_id").eq("request_id", row.id);
+          if (error) throw new Error(error.message);
+          return { row, lines: data };
+        };
+        const itemId = async (v: TestVenue, name: string) => {
+          const { data, error } = await service().from("venue_ingredients").select("id, ingredients!inner(name)").eq("venue_id", venueId[v]).eq("ingredients.name", name).single();
+          if (error) throw new Error(error.message);
+          return data.id as string;
+        };
+        const one = `rbac-${run}-srv-lines-one`;
+        expect((await submitRequestAs(await as("bartender1"), { lines: [{ kind: "ingredient", id: TEST_INGREDIENT.name, qty: 2 }, ...lines], notes: "", clientKey: one })).duplicate).toBe(false);
+        const a = await lineOf(one);
+        expect(a.row.items.every((i: object) => !("item_name" in i))).toBe(true);
+        expect(a.lines.sort((x, y) => x.kind.localeCompare(y.kind))).toEqual([
+          { kind: "cocktail", name: TEST_COCKTAIL.name, venue_ingredient_id: null, qty_requested: 2, status: "pending", venue_id: venueId.one },
+          { kind: "ingredient", name: TEST_INGREDIENT.name, venue_ingredient_id: await itemId("one", TEST_INGREDIENT.name), qty_requested: 2, status: "pending", venue_id: venueId.one },
+        ]);
+        const two = `rbac-${run}-srv-lines-two`;
+        await submitRequestAs(await as("bartender2"), { lines: [{ kind: "wine", id: TEST_TWO_WINE.id, qty: 1 }], notes: "", clientKey: two });
+        expect((await lineOf(two)).lines).toEqual([{ kind: "wine", name: `${TEST_TWO_WINE.name}, ${TEST_TWO_WINE.producer}`, venue_ingredient_id: await itemId("two", TEST_TWO_ITEM.name), qty_requested: 1, status: "pending", venue_id: venueId.two }]);
+      });
+      it("a Venue Manager reviews a line through the server; a Bartender and the Super Admin are refused", async () => {
+        const clientKey = `rbac-${run}-srv-review`;
+        const r = await submitRequestAs(await as("bartender1"), { lines: [{ kind: "ingredient", id: TEST_INGREDIENT.name, qty: 2 }], notes: "", clientKey });
+        const { data, error } = await service().from("venue_request_lines").select("id").eq("request_id", r.id).single();
+        if (error) throw new Error(error.message);
+        for (const k of ["bartender1", "admin"]) await expect(reviewRequestLineAs(await as(k), { lineId: data.id, approve: true })).rejects.toThrow("You can't do that at this venue.");
+        await expect(reviewRequestLineAs(await as("manager1"), { lineId: data.id, approve: true, quantity: 1.5 })).rejects.toThrow("Quantities must be whole numbers above zero");
+        await reviewRequestLineAs(await as("manager1"), { lineId: data.id, approve: true, quantity: 4 });
+        const line = await service().from("venue_request_lines").select("status, qty_approved, reviewer_email").eq("id", data.id).single();
+        expect(line.data).toEqual({ status: "approved", qty_approved: 4, reviewer_email: accountEmail("manager1") });
+        expect((await stateOf("venue_requests", "id", r.id))[0].status).toBe("in_progress");
       });
       it("an item only another venue holds is refused", async () => {
         const clientKey = `rbac-${run}-srv-item`;

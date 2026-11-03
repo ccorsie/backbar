@@ -78,6 +78,13 @@ export function snapshotBasket(view: State, lines: BasketLine[]): RequestItem[] 
   });
 }
 
+/** The venue item a request line is for, by name, for the database to match against the venue's list: an ingredient names itself, a wine its stock item, a cocktail nothing (it stays a note). */
+export function requestItemName(line: RequestItem, s: State): string | null {
+  if (line.kind === "ingredient") return line.name;
+  if (line.kind === "wine") return s.wines.find((w) => w.id === line.id)?.stockItem ?? null;
+  return null;
+}
+
 /** What a customer scanning a venue's QR code may see: names, glass, ingredients and photo. No prices, costs or stock. */
 export type CustomerDrink = { id: string; name: string; section: string; glass: string; method: string; garnish: string; ingredients: string[]; image?: string | undefined; imageUrl?: string | undefined };
 export function customerMenu(s: State, menus: string[]): { sections: string[]; drinks: CustomerDrink[] } {
