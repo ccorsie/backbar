@@ -1,39 +1,14 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { parseScope } from "./inventory";
+import { id, item, optNum, optText, parseScope, reqNum, text, validateRequestStockItem } from "./inventory";
 
 // Thin wrappers: validate the input, then hand the verified session to inventory.server.ts. Venue and role are never taken from the browser; a scope or venue id only asks, and the server limits everyone but Super Admin to their own venue.
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const id = (v: unknown, what = "item"): string => {
-  if (typeof v !== "string" || !UUID.test(v)) throw new Error(`Invalid ${what}.`);
-  return v;
-};
-const text = (v: unknown, what: string, max = 200): string => {
-  if (typeof v !== "string" || !v.trim() || v.length > max) throw new Error(`${what} must be 1 to ${max} characters.`);
-  return v;
-};
-const optText = (v: unknown, what: string, max = 200): string | null => {
-  if (v === undefined || v === null || v === "") return null;
-  if (typeof v !== "string" || v.length > max) throw new Error(`${what} is too long.`);
-  return v;
-};
-const optNum = (v: unknown, what: string): number | null => {
-  if (v === undefined || v === null) return null;
-  if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`${what} must be a number.`);
-  return v;
-};
-const reqNum = (v: unknown, what: string): number => {
-  const n = optNum(v, what);
-  if (n === null) throw new Error(`${what} must be a number.`);
-  return n;
-};
 const fieldMap = (v: unknown): Record<string, unknown> => {
   if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).length > 20) throw new Error("Invalid fields.");
   return v as Record<string, unknown>;
 };
 const scopeOf = (d: unknown) => parseScope(typeof (d as { scope?: unknown } | undefined)?.scope === "string" ? (d as { scope: string }).scope : undefined);
-const item = (d: any) => ({ venueId: id(d?.venueId, "venue"), name: d?.name === undefined && d?.venueIngredientId ? "" : text(d?.name, "Name"), category: optText(d?.category, "Category"), product: optText(d?.product, "Product"), unit: optText(d?.unit, "Unit", 50), note: optText(d?.note, "Note", 1000) });
 const server = () => import("./inventory.server");
 
 // ---- Reads ----
@@ -66,12 +41,8 @@ export const updateIngredient = createServerFn({ method: "POST" }).middleware([r
   .handler(async ({ data, context }) => (await server()).updateIngredientAs(context, data));
 
 type ItemInput = { venueId: string; name: string; category?: string | null; product?: string | null; unit?: string | null; note?: string | null };
-/** A new item needs a name; an existing item's quantity request names the item instead (venueIngredientId). */
 export const requestStockItem = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator((d: ItemInput & { quantity: number; venueIngredientId?: string }) => {
-    const existing = d?.venueIngredientId ? id(d.venueIngredientId) : undefined;
-    return { ...item(d), quantity: reqNum(d.quantity, "Quantity"), venueIngredientId: existing };
-  })
+  .inputValidator((d: ItemInput & { quantity: number; venueIngredientId?: string }) => validateRequestStockItem(d))
   .handler(async ({ data, context }) => (await server()).requestStockItemAs(context, data));
 export const reviewStockItem = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
   .inputValidator((d: { requestId: string; approve: boolean; reason?: string; quantity?: number }) => {

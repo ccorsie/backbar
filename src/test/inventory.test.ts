@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { byIngredient, CONFLICT_MESSAGE, DENIED_MESSAGE, isConflict, isLow, mapInventoryError, parseScope, scopeParam, summarise, type OverviewRow } from "@/lib/inventory";
+import { stockValue } from "@/lib/stock";
+import { byIngredient, CONFLICT_MESSAGE, DENIED_MESSAGE, isConflict, isLow, mapInventoryError, parseScope, scopeParam, summarise, validateRequestStockItem, type OverviewRow } from "@/lib/inventory";
 
 const ID = "3f2c1d4e-1111-4222-8333-444455556666";
 const row = (o: Partial<OverviewRow> & { venueId: string; name: string }): OverviewRow => ({
@@ -60,6 +61,11 @@ describe("summarise", () => {
     expect(t.unpriced).toBe(1);
     expect(summarise([row({ venueId: "a", name: "A", qty: 2 })]).value).toBeNull();
   });
+  it("values packs by their count, the same as the Home page's sum", () => {
+    const rows = [row({ venueId: "a", name: "Beer", qty: 1.5, unit: "12x330ml", price: 2 }), row({ venueId: "b", name: "Gin", qty: 2, unit: "700ml", price: 10 }), row({ venueId: "c", name: "Cola", qty: 1, unit: "24x330ml", price: 1 })];
+    expect(summarise(rows).value).toBe(36 + 20 + 24);
+    expect(summarise(rows).value).toBe(rows.reduce((t, r) => t + (stockValue({ qty: r.qty, unit: r.unit ?? undefined }, r.price) ?? 0), 0));
+  });
   it("is empty for no rows", () => {
     expect(summarise([])).toEqual({ items: 0, counted: 0, notCounted: 0, outOfStock: 0, low: 0, quantities: [], value: null, unpriced: 0 });
   });
@@ -78,17 +84,48 @@ describe("byIngredient", () => {
     expect(gin!.totals).toMatchObject({ counted: 2, notCounted: 1, outOfStock: 1, quantities: [{ unit: "700ml", qty: 5 }] });
     expect(rum!.venues).toHaveLength(1);
   });
-  it("keeps the same name in different organisations as separate, labelled entries", () => {
-    const out = byIngredient([
-      row({ venueId: "a", name: "Gin", qty: 1, organisationId: "o1", organisationName: "Six by Nico" }),
-      row({ venueId: "z", name: "Gin", qty: 2, organisationId: "o2", organisationName: "Somewhere" }),
-    ]);
-    expect(out.map((i) => [i.name, i.organisationName])).toEqual([["Gin", "Six by Nico"], ["Gin", "Somewhere"]]);
-    expect(out.map((i) => i.venues.length)).toEqual([1, 1]);
+  it("under All Venues, combines the same exact name across organisations with each holding labelled", () => {
+    const rows = [
+      row({ venueId: "a", name: "Gin", qty: 1, organisationId: "o1", organisationName: "Six by Nico", ingredientId: "g1" }),
+      row({ venueId: "z", name: "Gin", qty: 2, organisationId: "o2", organisationName: "Somewhere", ingredientId: "g2" }),
+      row({ venueId: "z", name: "Gin 2", qty: 2, organisationId: "o2", organisationName: "Somewhere", ingredientId: "g3" }),
+    ];
+    const out = byIngredient(rows, { kind: "all" });
+    expect(out.map((i) => i.name)).toEqual(["Gin", "Gin 2"]);
+    expect(out[0]!.organisations.map((o) => o.name)).toEqual(["Six by Nico", "Somewhere"]);
+    expect(out[0]!.venues.map((v) => [v.venueName, v.organisationName, v.qty])).toEqual([["A", "Six by Nico", 1], ["Z", "Somewhere", 2]]);
+    expect(out[0]!.totals.quantities).toEqual([{ unit: "700ml", qty: 3 }]);
+  });
+  it("inside one organisation or venue scope, groups by definition and never merges organisations", () => {
+    const rows = [
+      row({ venueId: "a", name: "Gin", qty: 1, organisationId: "o1", organisationName: "Six by Nico", ingredientId: "g1" }),
+      row({ venueId: "z", name: "Gin", qty: 2, organisationId: "o2", organisationName: "Somewhere", ingredientId: "g2" }),
+    ];
+    for (const scope of [undefined, { kind: "org", id: "o1" }, { kind: "venue", id: "a" }] as const) expect(byIngredient(rows, scope)).toHaveLength(2);
+    // Names that differ in case are different names.
+    expect(byIngredient([row({ venueId: "a", name: "Gin", qty: 1, ingredientId: "x" }), row({ venueId: "b", name: "gin", qty: 1, ingredientId: "y" })], { kind: "all" })).toHaveLength(2);
   });
   it("keeps different brands of one name apart by product label", () => {
     const [g] = byIngredient([row({ venueId: "a", name: "Gin", qty: 1, product: "Tanqueray" }), row({ venueId: "b", name: "Gin", qty: 2, product: "Gordon's" })]);
     expect(g!.venues.map((v) => v.product)).toEqual(["Tanqueray", "Gordon's"]);
+  });
+});
+
+describe("validateRequestStockItem", () => {
+  const base = { venueId: ID, quantity: 2 };
+  it("needs a name for a new item", () => {
+    expect(() => validateRequestStockItem({ ...base })).toThrow("Name must be 1 to 200 characters.");
+    expect(() => validateRequestStockItem({ ...base, name: "  " })).toThrow("Name must be 1 to 200 characters.");
+    expect(validateRequestStockItem({ ...base, name: "Gin" })).toMatchObject({ name: "Gin", quantity: 2, venueIngredientId: undefined });
+  });
+  it("accepts an empty or missing name for a quantity request on an existing item", () => {
+    for (const d of [{ ...base, venueIngredientId: ID }, { ...base, venueIngredientId: ID, name: "" }, { ...base, venueIngredientId: ID, name: "Gin" }]) expect(validateRequestStockItem(d)).toMatchObject({ venueId: ID, venueIngredientId: ID, quantity: 2 });
+    expect(validateRequestStockItem({ ...base, venueIngredientId: ID }).name).toBe("");
+  });
+  it("still refuses bad ids and quantities", () => {
+    expect(() => validateRequestStockItem({ ...base, venueIngredientId: "nope" })).toThrow("Invalid item.");
+    expect(() => validateRequestStockItem({ venueId: ID, name: "Gin", quantity: "2" })).toThrow("Quantity must be a number.");
+    expect(() => validateRequestStockItem({ venueId: "x", name: "Gin", quantity: 2 })).toThrow("Invalid venue.");
   });
 });
 

@@ -1,3 +1,5 @@
+import { stockValue } from "./stock";
+
 // Pure inventory helpers, shared by the server layer and the pages. No database, no browser.
 
 export type VenueScope = { kind: "all" } | { kind: "org"; id: string } | { kind: "venue"; id: string };
@@ -28,7 +30,7 @@ export type OverviewTotals = {
   items: number; counted: number; notCounted: number; outOfStock: number; low: number;
   /** Counted quantities added per unit. Not counted rows add nothing, and different units are never added together. */
   quantities: { unit: string | null; qty: number }[];
-  /** Counted quantity times price, over counted rows with a known price; null when none had one. */
+  /** Counted quantity (in packs) times price, over counted rows with a known price; null when none had one. */
   value: number | null;
   /** Counted rows left out of value because they have no price. */
   unpriced: number;
@@ -47,29 +49,36 @@ export function summarise(rows: readonly OverviewRow[]): OverviewTotals {
     const u = units.get(key) ?? { unit: label, qty: 0 };
     u.qty += r.qty;
     units.set(key, u);
-    if (typeof r.price === "number") { value += r.qty * r.price; valued++; } else unpriced++;
+    // Stock is counted in packs ("12x330ml"), so value goes through stockValue, the same sum the Home page makes.
+    const v = stockValue({ qty: r.qty, unit: r.unit ?? undefined }, r.price);
+    if (v !== null) { value += v; valued++; } else unpriced++;
   }
   const quantities = [...units.values()].sort((a, b) => (a.unit === null ? 1 : b.unit === null ? -1 : a.unit.localeCompare(b.unit)));
   return { items: rows.length, counted, notCounted: rows.length - counted, outOfStock, low, quantities, value: valued ? value : null, unpriced };
 }
 
 export type IngredientHolding = {
-  ingredientId: string; name: string; category: string | null; organisationId: string; organisationName: string;
-  venues: { venueId: string; venueName: string; rowId: string; product: string | null; unit: string | null; qty: number | null; minQty: number | null; low: boolean }[];
+  /** The definition id when grouped inside one organisation; the exact name when grouped across organisations. */
+  key: string; name: string; category: string | null;
+  organisations: { id: string; name: string }[];
+  /** Every holding keeps its venue and organisation, so a brand is always labelled. */
+  venues: { venueId: string; venueName: string; organisationId: string; organisationName: string; rowId: string; product: string | null; unit: string | null; qty: number | null; minQty: number | null; low: boolean }[];
   totals: OverviewTotals;
 };
 
-/** Groups rows by shared ingredient definition. A definition belongs to one organisation, so the same name in two organisations stays two labelled entries. */
-export function byIngredient(rows: readonly OverviewRow[]): IngredientHolding[] {
+/** Groups rows by ingredient. Inside one organisation (a venue or organisation scope, or no scope) that is the shared definition. Under All Venues, ingredients combine across organisations when their names match exactly, each holding still labelled with its organisation and venue. */
+export function byIngredient(rows: readonly OverviewRow[], scope?: VenueScope): IngredientHolding[] {
+  const across = scope?.kind === "all";
   const groups = new Map<string, OverviewRow[]>();
-  for (const r of rows) groups.set(r.ingredientId, [...(groups.get(r.ingredientId) ?? []), r]);
-  return [...groups.values()]
-    .map((g) => ({
-      ingredientId: g[0]!.ingredientId, name: g[0]!.name, category: g[0]!.category, organisationId: g[0]!.organisationId, organisationName: g[0]!.organisationName,
-      venues: g.map((r) => ({ venueId: r.venueId, venueName: r.venueName, rowId: r.id, product: r.product, unit: r.unit, qty: r.qty, minQty: r.minQty, low: isLow(r) })),
+  for (const r of rows) { const k = across ? r.name : r.ingredientId; groups.set(k, [...(groups.get(k) ?? []), r]); }
+  return [...groups.entries()]
+    .map(([key, g]) => ({
+      key, name: g[0]!.name, category: g[0]!.category,
+      organisations: [...new Map(g.map((r) => [r.organisationId, { id: r.organisationId, name: r.organisationName }])).values()].sort((a, b) => a.name.localeCompare(b.name)),
+      venues: g.map((r) => ({ venueId: r.venueId, venueName: r.venueName, organisationId: r.organisationId, organisationName: r.organisationName, rowId: r.id, product: r.product, unit: r.unit, qty: r.qty, minQty: r.minQty, low: isLow(r) })),
       totals: summarise(g),
     }))
-    .sort((a, b) => a.name.localeCompare(b.name) || a.organisationName.localeCompare(b.organisationName));
+    .sort((a, b) => a.name.localeCompare(b.name) || a.organisations[0]!.name.localeCompare(b.organisations[0]!.name));
 }
 
 // Messages for write failures. The page detects a conflict by CONFLICT_MESSAGE (isConflict), since only the message survives a server function call.
@@ -83,4 +92,35 @@ export function mapInventoryError(error: { code?: string | undefined; message?: 
   if (error.code === "22023") return new Error(error.message || "That isn't allowed.");
   if (error.code === "BB409") return new Error(CONFLICT_MESSAGE);
   return new Error("Something went wrong saving that. Try again.");
+}
+
+// ---- Input validation shared by the server function wrappers (pure, so it can be tested) ----
+export const id = (v: unknown, what = "item"): string => {
+  if (typeof v !== "string" || !UUID.test(v)) throw new Error(`Invalid ${what}.`);
+  return v;
+};
+export const text = (v: unknown, what: string, max = 200): string => {
+  if (typeof v !== "string" || !v.trim() || v.length > max) throw new Error(`${what} must be 1 to ${max} characters.`);
+  return v;
+};
+export const optText = (v: unknown, what: string, max = 200): string | null => {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v !== "string" || v.length > max) throw new Error(`${what} is too long.`);
+  return v;
+};
+export const optNum = (v: unknown, what: string): number | null => {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`${what} must be a number.`);
+  return v;
+};
+export const reqNum = (v: unknown, what: string): number => {
+  const n = optNum(v, what);
+  if (n === null) throw new Error(`${what} must be a number.`);
+  return n;
+};
+export const item = (d: any, nameOptional = false) => ({ venueId: id(d?.venueId, "venue"), name: nameOptional && !(typeof d?.name === "string" && d.name.trim()) ? "" : text(d?.name, "Name"), category: optText(d?.category, "Category"), product: optText(d?.product, "Product"), unit: optText(d?.unit, "Unit", 50), note: optText(d?.note, "Note", 1000) });
+/** A new item needs a name. A quantity request for an existing item (venueIngredientId) needs none; the database copies the item's own name. */
+export function validateRequestStockItem(d: any) {
+  const existing = d?.venueIngredientId ? id(d.venueIngredientId) : undefined;
+  return { ...item(d, existing !== undefined), quantity: reqNum(d?.quantity, "Quantity"), venueIngredientId: existing };
 }

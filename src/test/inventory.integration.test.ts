@@ -119,7 +119,7 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
       noRows(await db(k).from("stock_movements").select("id"));
       noRows(await db(k).from("organisations").select("id"));
       noCosts(await db(k).from("venue_ingredient_costs").select("price"));
-    }, 60000); // unfiltered reads evaluate row-level security on every row, which is slow once the test project holds the 2,700-row data move
+    });
     it("an anonymous caller reads nothing", async () => {
       for (const t of ["organisations", "ingredients", "ingredient_costs", "venue_ingredients", "venue_ingredient_costs", "stock_movements"]) {
         const r = await anon().from(t).select("*");

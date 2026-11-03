@@ -615,6 +615,18 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         expect(JSON.stringify(b.state!.venueStock)).not.toMatch(/price/i);
         noCosts(b);
       });
+      it("a Supervisor at Test Two gets prices, suppliers and item codes for Test Two only", async () => {
+        const b = await venueBarFor(await as("supervisor2"));
+        expect(b.role).toBe("supervisor");
+        expect(b.venue).toEqual({ id: venueId.two, name: venueNames.two });
+        const rows = b.state!.venueStock!.rows;
+        expect(rows.find((r) => r.name === TEST_INGREDIENT.name)?.price).toBe(9.99);
+        expect(rows.find((r) => r.name === TEST_TWO_ITEM.name)?.price).toBe(22.22);
+        expect(b.state!.ingredients.find((i) => i.name === TEST_INGREDIENT.name)).toMatchObject({ supplier: TEST_INGREDIENT.supplier, itemCode: TEST_INGREDIENT.itemCode });
+        expect(JSON.stringify(rows)).not.toMatch(/supplier|itemcode/i);
+        const json = JSON.stringify(b);
+        for (const m of ["11.11", TEST_ONE_ITEM.name, TEST_ONE_ITEM.itemCode]) expect(json).not.toContain(m);
+      });
       it.each(["manager1", "supervisor1", "bartender1", "viewer1"])("%s gets only Test One's stock", async (k) => {
         const b = await venueBarFor(await as(k));
         expect(stockNames(b)).toEqual([TEST_INGREDIENT.name, TEST_ONE_ITEM.name].sort());

@@ -6,11 +6,11 @@ import { myRole } from "./venue";
 
 const PAGE = 1000; // PostgREST returns at most 1000 rows a request, so larger reads are paged.
 
-async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
+async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { code?: string | undefined; message: string } | null }>): Promise<T[]> {
   const out: T[] = [];
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await page(from, from + PAGE - 1);
-    if (error) throw new Error(error.message);
+    if (error) throw mapInventoryError(error);
     out.push(...(data ?? []));
     if ((data?.length ?? 0) < PAGE) return out;
   }
@@ -20,7 +20,8 @@ async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ dat
 async function effectiveScope(ctx: AuthContext, scope: VenueScope): Promise<{ scope: VenueScope | null; role: Awaited<ReturnType<typeof myRole>> }> {
   const role = await myRole(ctx.supabase);
   if (role === "admin") return { scope, role };
-  const { data: own } = await ctx.supabase.rpc("my_venue_id");
+  const { data: own, error } = await ctx.supabase.rpc("my_venue_id");
+  if (error) throw mapInventoryError(error);
   return { scope: typeof own === "string" && own ? { kind: "venue", id: own } : null, role };
 }
 
@@ -85,7 +86,7 @@ export type Movement = { id: string; seq: number; venueId: string; qtyBefore: nu
 /** The newest 200 movements for one item, newest first. Another venue's item comes back empty (row-level security). */
 export async function getHistoryAs(ctx: AuthContext, venueIngredientId: string): Promise<Movement[]> {
   const { data, error } = await ctx.supabase.from("stock_movements").select("id, seq, venue_id, qty_before, qty_after, reason, note, actor_email, created_at").eq("venue_ingredient_id", venueIngredientId).order("seq", { ascending: false }).limit(200);
-  if (error) throw new Error(error.message);
+  if (error) throw mapInventoryError(error);
   return (data as any[]).map((m) => ({ id: m.id, seq: Number(m.seq), venueId: m.venue_id, qtyBefore: num(m.qty_before), qtyAfter: num(m.qty_after), reason: m.reason, note: m.note, actorEmail: m.actor_email, createdAt: m.created_at }));
 }
 

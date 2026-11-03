@@ -4,8 +4,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { byIngredient, CONFLICT_MESSAGE, DENIED_MESSAGE, isConflict, summarise } from "@/lib/inventory";
 import {
-  addIngredientDefinitionAs, addVenueIngredientDirectAs, adjustStockAs, getCatalogueAs, getHistoryAs, getOverviewAs, getPendingRequestsAs, removeVenueIngredientAs, requestStockItemAs, restoreVenueIngredientAs, reviewStockItemAs, setMinimumAs,
+  addIngredientDefinitionAs, addVenueIngredientDirectAs, adjustStockAs, getCatalogueAs, getHistoryAs, getOverviewAs, getPendingRequestsAs, removeVenueIngredientAs, requestStockItemAs, restoreVenueIngredientAs, reviewStockItemAs, setMinimumAs, updateVenueIngredientAs,
 } from "@/lib/inventory.server";
+import { stockValue } from "@/lib/stock";
 import type { AuthContext } from "@/lib/users.server";
 import { INVENTORY_COST_MARKERS, isTestProjectUrl, orgNames, testAccounts, testPassword, venueNames, venueOrg, type TestVenue } from "./rbac-fixtures";
 
@@ -114,10 +115,15 @@ describe.skipIf(!url || !key || !seed || !secret)("inventory server layer on the
       expect(json).not.toMatch(costKeys);
       for (const m of INVENTORY_COST_MARKERS) expect(json).not.toContain(m);
     });
-    it("a Supervisor at Test Two never sees Test One's costs", async () => {
-      const json = JSON.stringify(await getCatalogueAs(await as("supervisor2"), venueId.one));
-      expect(json).not.toContain("Inv Supplier\"");
-      expect(json).not.toContain("7.77");
+    it("a Supervisor at Test Two gets Test Two's costs and none of Test One's, even when asking for Test One", async () => {
+      const ctx = await as("supervisor2");
+      const rows = await getCatalogueAs(ctx, venueId.one);
+      const tequila = rows.find((r) => r.name === "Inv Tequila")!;
+      expect(new Set(rows.map((r) => r.venueId))).toEqual(new Set([venueId.two]));
+      expect(tequila).toMatchObject({ price: 9.19, supplier: "Inv Supplier B", itemCode: "INV-002", referencePrice: 6.66 });
+      expect(rows.some((r) => r.name === "Inv Gin")).toBe(false);
+      const json = JSON.stringify([rows, (await getOverviewAs(ctx, { kind: "org", id: orgId.a })).rows]);
+      for (const leaked of ["7.77", "5.55", "INV-001", "INV-003", "Inv Supplier\""]) expect(json, leaked).not.toContain(leaked);
     });
   });
 
@@ -261,6 +267,22 @@ describe.skipIf(!url || !key || !seed || !secret)("inventory server layer on the
       const nc = await addVenueIngredientDirectAs(ctx, { venueId: venueId.one, name: nm("conflict nc"), quantity: null });
       await fails(adjustStockAs(ctx, { venueIngredientId: nc, qty: 1, reason: "count", expected: 0, checkExpected: true }), CONFLICT_MESSAGE);
       await adjustStockAs(ctx, { venueIngredientId: nc, qty: 1, reason: "count", expected: null, checkExpected: true });
+    });
+  });
+
+  describe("value", () => {
+    it("counts packs, and the All Venues value is the same sum the Home page makes over the same rows", async () => {
+      const m = await as("manager1");
+      const id = await addVenueIngredientDirectAs(m, { venueId: venueId.one, name: nm("beer pack"), unit: "12x330ml", quantity: 1.5 });
+      await updateVenueIngredientAs(m, { venueIngredientId: id, fields: { price: 2 } });
+      const mine = await getOverviewAs(m, { kind: "venue", id: venueId.one });
+      expect(mine.rows.find((r) => r.id === id)).toMatchObject({ qty: 1.5, unit: "12x330ml", price: 2 });
+      expect(summarise(mine.rows.filter((r) => r.id === id)).value).toBe(36); // 1.5 packs x 12 x 2, not 1.5 x 2
+      const home = (rows: typeof mine.rows) => rows.reduce((t, r) => t + (stockValue({ qty: r.qty, unit: r.unit ?? undefined }, r.price) ?? 0), 0);
+      expect(summarise(mine.rows).value).toBeCloseTo(home(mine.rows), 6);
+      const all = (await getOverviewAs(await as("admin"), { kind: "all" })).rows;
+      expect(summarise(all).value).toBeCloseTo(home(all), 6);
+      expect(all.find((r) => r.id === id)?.price).toBe(2);
     });
   });
 
