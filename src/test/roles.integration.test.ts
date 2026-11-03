@@ -2,9 +2,12 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Role } from "@/lib/permissions";
 import { replaceRole } from "@/lib/staff-rules";
-import { isTestProjectUrl, testAccounts, testPassword, venueNames, type TestAccount, type TestVenue } from "./rbac-fixtures";
+import { createStaffAs, deleteUserAs, listUsersAs, setStaffRoleAs, type AuthContext } from "@/lib/users.server";
+import { publicMenu, submitRequestAs, venueBarFor } from "@/lib/venues.server";
+import { isTestProjectUrl, TEST_COCKTAIL, TEST_COST_MARKERS, TEST_INGREDIENT, TEST_ONE_ITEM, TEST_TWO_ITEM, TEST_TWO_WINE, TEST_WINE, testAccounts, testPassword, venueNames, type TestAccount, type TestVenue } from "./rbac-fixtures";
 
 // Opt-in: runs against the disposable back-bar-test project seeded by scripts/seed-rbac-test.ts. Only that project is allowed.
 const url = process.env["RBAC_TEST_URL"];
@@ -12,6 +15,12 @@ const key = process.env["RBAC_TEST_PUBLISHABLE_KEY"];
 const seed = process.env["RBAC_TEST_PASSWORD_SEED"];
 const secret = process.env["RBAC_TEST_SECRET_KEY"];
 if (url && !isTestProjectUrl(url)) throw new Error("Refusing to run role tests against anything but the back-bar-test project.");
+// The server logic reads these. `bun run` loads .env into this process, so without this overwrite they would point at the live project. Applies to this test process only.
+if (url && key && secret) {
+  process.env["SUPABASE_URL"] = url;
+  process.env["SUPABASE_PUBLISHABLE_KEY"] = key;
+  process.env["SUPABASE_SERVICE_ROLE_KEY"] = secret;
+}
 
 const run = crypto.randomUUID().slice(0, 8);
 type Result = { data: unknown; error: { code?: string; message?: string } | null };
@@ -30,8 +39,24 @@ const noRows = (r: Result) => {
 };
 const ok = (r: Result) => expect(r.error, r.error?.message).toBeNull();
 
-describe.skipIf(!url || !key || !seed)("role-based access on the test project", () => {
+const TMP = "rbac-tmp-"; // throwaway accounts made by this file, removed afterwards
+const accountEmail = (k: string) => testAccounts.find((a) => a.key === k)!.email;
+
+describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test project", () => {
   const anon = () => createClient(url!, key!, { auth: { persistSession: false, autoRefreshToken: false } });
+  const service = () => createClient(url!, secret!, { auth: { persistSession: false, autoRefreshToken: false } });
+  // Removes throwaway accounts, including any a crashed run left behind, which would otherwise break the exact-membership checks.
+  const sweepTmp = async () => {
+    const svc = service();
+    const { data, error } = await svc.auth.admin.listUsers({ perPage: 200 });
+    if (error) throw new Error(error.message);
+    for (const u of data.users.filter((x) => x.email?.startsWith(TMP))) {
+      const gone = await svc.auth.admin.deleteUser(u.id);
+      if (gone.error) throw new Error(`Could not remove a throwaway account: ${gone.error.message}`);
+      const link = await svc.from("venue_members").delete().eq("user_id", u.id);
+      if (link.error) throw new Error(link.error.message);
+    }
+  };
   const clients = new Map<string, SupabaseClient>();
   const ids = new Map<string, string>();
   const venueId = {} as Record<TestVenue, string>;
@@ -54,6 +79,9 @@ describe.skipIf(!url || !key || !seed)("role-based access on the test project", 
   const request = (k: string, v: TestVenue, tag: string) => ({ venue_id: venueId[v], venue_name: venueNames[v], user_id: ids.get(k), notes: "rbac test", items: [], client_key: `rbac-${run}-${tag}` });
 
   beforeAll(async () => {
+    // Last check before anything runs: the service client the server logic uses must really point at the test project.
+    if (!isTestProjectUrl(String((supabaseAdmin as unknown as { supabaseUrl: unknown }).supabaseUrl))) throw new Error("Refusing to run: the server client isn't on the back-bar-test project.");
+    await sweepTmp();
     for (const a of testAccounts) {
       const c = anon();
       const { data, error } = await c.auth.signInWithPassword({ email: a.email, password: testPassword(seed!, a.email) });
@@ -69,6 +97,7 @@ describe.skipIf(!url || !key || !seed)("role-based access on the test project", 
   });
 
   afterAll(async () => {
+    await sweepTmp();
     if (!clients.size) return;
     // Put back anything an admin test linked, and close the requests this run created. Nobody has DELETE on venue_requests (not even admin), so they stay as cancelled test rows.
     await db("admin").from("venue_members").delete().eq("user_id", ids.get("manager0")!);
@@ -269,17 +298,346 @@ describe.skipIf(!url || !key || !seed)("role-based access on the test project", 
   });
 
   describe("replacing a role (staff-rules replaceRole, through a service-role client: user_roles has no write policy)", () => {
-    it.skipIf(!secret)("leaves the user with exactly one role row, and the new role is what my_role reports", async () => {
-      const service = createClient(url!, secret!, { auth: { persistSession: false, autoRefreshToken: false } });
+    it("leaves the user with exactly one role row, and the new role is what my_role reports", async () => {
+      const svc = service();
       const id = ids.get("viewer1")!;
       try {
-        await replaceRole(service, id, "bartender");
+        await replaceRole(svc, id, "bartender");
         expect(await roleOf("viewer1")).toEqual(["bartender"]);
         expect((await db("viewer1").rpc("my_role")).data).toBe("bartender");
       } finally {
-        await replaceRole(service, id, "viewer");
+        await replaceRole(svc, id, "viewer");
       }
       expect(await roleOf("viewer1")).toEqual(["viewer"]);
+    });
+  });
+
+  // The real handler logic behind the server functions, called with each role's real session against the test project.
+  // The context is built exactly as requireSupabaseAuth builds it: the caller's token on a publishable-key client, verified with getClaims.
+  describe("server logic", () => {
+    let svc: SupabaseClient;
+    beforeAll(() => { svc = service(); });
+    const contextFor = async (token: string): Promise<AuthContext> => {
+      const supabase = createClient(url!, key!, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false, autoRefreshToken: false } });
+      const { data, error } = await supabase.auth.getClaims(token);
+      if (error || !data?.claims) throw new Error(`Invalid token: ${error?.message}`);
+      return { supabase, userId: data.claims.sub, claims: data.claims };
+    };
+    const as = async (k: string) => contextFor((await db(k).auth.getSession()).data.session!.access_token);
+    const signIn = (email: string, password: string) => anon().auth.signInWithPassword({ email, password });
+    const pw = (email: string) => testPassword(seed!, email);
+    const rolesOf = async (id: string) => {
+      const { data, error } = await svc.from("user_roles").select("role").eq("user_id", id);
+      if (error) throw new Error(error.message);
+      return data.map((r) => r.role);
+    };
+    const venueOf = async (id: string) => {
+      const { data, error } = await svc.from("venue_members").select("venue_id").eq("user_id", id);
+      if (error) throw new Error(error.message);
+      return data.map((r) => r.venue_id);
+    };
+    const accountId = async (email: string) => {
+      const { data, error } = await svc.auth.admin.listUsers({ perPage: 200 });
+      if (error) throw new Error(error.message);
+      return data.users.find((u) => u.email === email)?.id;
+    };
+    let tmpCount = 0;
+    const tmpEmail = () => `${TMP}${run}-${++tmpCount}@backbar-test.invalid`;
+    const tmp = async (role: Role, v: TestVenue | null) => {
+      const email = tmpEmail();
+      const { data, error } = await svc.auth.admin.createUser({ email, password: pw(email), email_confirm: true, app_metadata: { created_by_admin: true } });
+      if (error) throw new Error(error.message);
+      const id = data.user.id;
+      if (role === "admin") {
+        const del = await svc.from("user_roles").delete().eq("user_id", id);
+        if (del.error) throw new Error(del.error.message);
+        const ins = await svc.from("user_roles").insert({ user_id: id, role });
+        if (ins.error) throw new Error(ins.error.message);
+      } else await replaceRole(svc, id, role);
+      if (v) {
+        const link = await svc.from("venue_members").insert({ user_id: id, venue_id: venueId[v] });
+        if (link.error) throw new Error(link.error.message);
+      }
+      return { id, email };
+    };
+    const staffInput = (email: string, role: Role, extra: { venueId?: string } = {}) => ({ email, password: pw(email), invite: false, origin: "http://localhost:3000", role, ...extra });
+    const adminId = () => ids.get("admin")!;
+
+    describe("staff who can't manage accounts", () => {
+      it.each(["supervisor1", "bartender1", "viewer1"])("%s is refused every staff action", async (k) => {
+        const ctx = await as(k);
+        const email = tmpEmail();
+        const target = ids.get("viewer2")!;
+        await expect(listUsersAs(ctx)).rejects.toThrow("You can't manage accounts.");
+        await expect(createStaffAs(ctx, staffInput(email, "viewer"))).rejects.toThrow("You can't manage accounts.");
+        await expect(setStaffRoleAs(ctx, { id: target, role: "bartender" })).rejects.toThrow("You can't manage accounts.");
+        await expect(deleteUserAs(ctx, { id: target })).rejects.toThrow("You can't manage accounts.");
+        expect(await accountId(email)).toBeUndefined();
+        expect(await rolesOf(target)).toEqual(["viewer"]);
+      });
+    });
+
+    describe("a Venue Manager without an active venue", () => {
+      it.each([["manager0", "no venue"], ["manager3", "an inactive venue"]])("%s (%s) is refused every staff action and never reaches other venues", async (k) => {
+        const ctx = await as(k);
+        const refused = "Your account isn't linked to an active venue, so you can't manage staff.";
+        const email = tmpEmail();
+        await expect(listUsersAs(ctx)).rejects.toThrow(refused);
+        await expect(createStaffAs(ctx, staffInput(email, "viewer"))).rejects.toThrow(refused);
+        await expect(createStaffAs(ctx, staffInput(email, "viewer", { venueId: venueId.one }))).rejects.toThrow(refused);
+        for (const target of ["bartender1", "bartender3"]) {
+          await expect(setStaffRoleAs(ctx, { id: ids.get(target)!, role: "viewer" })).rejects.toThrow(refused);
+          await expect(deleteUserAs(ctx, { id: ids.get(target)! })).rejects.toThrow(refused);
+          expect(await rolesOf(ids.get(target)!)).toEqual(["bartender"]);
+        }
+        expect(await accountId(email)).toBeUndefined();
+      });
+    });
+
+    describe("a Venue Manager's limits", () => {
+      it("refuses a Super Admin's id", async () => {
+        const ctx = await as("manager1");
+        await expect(setStaffRoleAs(ctx, { id: adminId(), role: "viewer" })).rejects.toThrow("That account isn't at your venue.");
+        await expect(deleteUserAs(ctx, { id: adminId() })).rejects.toThrow("That account isn't at your venue.");
+        expect(await rolesOf(adminId())).toEqual(["admin"]);
+        expect((await signIn(accountEmail("admin"), pw(accountEmail("admin")))).error).toBeNull();
+      });
+      it("refuses a Super Admin linked to the manager's own venue", async () => {
+        const a = await tmp("admin", "one");
+        const ctx = await as("manager1");
+        await expect(setStaffRoleAs(ctx, { id: a.id, role: "viewer" })).rejects.toThrow("You can't manage that account.");
+        await expect(deleteUserAs(ctx, { id: a.id })).rejects.toThrow("You can't manage that account.");
+        expect(await rolesOf(a.id)).toEqual(["admin"]);
+      });
+      it("refuses their own id, in any letter case", async () => {
+        const ctx = await as("manager1");
+        const own = ids.get("manager1")!;
+        for (const id of [own, own.toUpperCase()]) {
+          await expect(setStaffRoleAs(ctx, { id, role: "viewer" })).rejects.toThrow("You can't change or remove your own account.");
+          await expect(deleteUserAs(ctx, { id })).rejects.toThrow("You can't change or remove your own account.");
+        }
+        expect(await rolesOf(own)).toEqual(["venue_manager"]);
+      });
+      it("refuses another Venue Manager at their own venue", async () => {
+        const peer = await tmp("venue_manager", "one");
+        const ctx = await as("manager1");
+        await expect(setStaffRoleAs(ctx, { id: peer.id, role: "viewer" })).rejects.toThrow("You can't manage that account.");
+        await expect(deleteUserAs(ctx, { id: peer.id })).rejects.toThrow("You can't manage that account.");
+        expect(await rolesOf(peer.id)).toEqual(["venue_manager"]);
+      });
+      it("refuses staff at another venue", async () => {
+        const ctx = await as("manager1");
+        const target = ids.get("bartender2")!;
+        await expect(setStaffRoleAs(ctx, { id: target, role: "viewer" })).rejects.toThrow("That account isn't at your venue.");
+        await expect(deleteUserAs(ctx, { id: target })).rejects.toThrow("That account isn't at your venue.");
+        expect(await rolesOf(target)).toEqual(["bartender"]);
+        expect(await venueOf(target)).toEqual([venueId.two]);
+      });
+      it.each(["venue_manager", "admin"] as const)("refuses assigning %s, by role change or on a new account", async (role) => {
+        const ctx = await as("manager1");
+        const email = tmpEmail();
+        const target = await tmp("bartender", "one");
+        await expect(setStaffRoleAs(ctx, { id: target.id, role })).rejects.toThrow(`You can't give the ${role} role.`);
+        await expect(createStaffAs(ctx, staffInput(email, role))).rejects.toThrow(`You can't give the ${role} role.`);
+        expect(await rolesOf(target.id)).toEqual(["bartender"]);
+        expect(await accountId(email)).toBeUndefined();
+      });
+      it.each([["exact", (e: string) => e], ["upper case", (e: string) => e.toUpperCase()]] as const)("refuses an email that exists at another venue (%s), and that person stays put", async (_, form) => {
+        const ctx = await as("manager1");
+        const person = accountEmail("viewer2");
+        await expect(createStaffAs(ctx, staffInput(form(person), "bartender"))).rejects.toThrow("That email already has an account. Nothing was changed.");
+        expect(await venueOf(ids.get("viewer2")!)).toEqual([venueId.two]);
+        expect(await rolesOf(ids.get("viewer2")!)).toEqual(["viewer"]);
+        expect((await signIn(person, pw(person))).error).toBeNull();
+      });
+      it("ignores another venue's id in the payload: the new account lands at the manager's own venue", async () => {
+        const email = tmpEmail();
+        expect(await createStaffAs(await as("manager1"), staffInput(email, "bartender", { venueId: venueId.two }))).toEqual({ emailed: false });
+        const id = (await accountId(email))!;
+        expect(await venueOf(id)).toEqual([venueId.one]);
+        expect(await rolesOf(id)).toEqual(["bartender"]);
+      });
+    });
+
+    describe("listUsers", () => {
+      it("as a Venue Manager returns only their own venue", async () => {
+        const rows = await listUsersAs(await as("manager2"));
+        expect(new Set(rows.map((r) => r.id))).toEqual(new Set(staffOf("two").map((a) => ids.get(a.key))));
+        expect(rows.every((r) => r.venueId === venueId.two)).toBe(true);
+        expect(rows.find((r) => r.id === ids.get("bartender2"))?.role).toBe("bartender");
+      });
+      it("as a Super Admin returns every venue", async () => {
+        const rows = await listUsersAs(await as("admin"));
+        for (const a of testAccounts) expect(rows.find((r) => r.id === ids.get(a.key))?.role, a.key).toBe(a.role);
+      });
+    });
+
+    describe("changing a role", () => {
+      it("a Venue Manager's change leaves exactly one row, and my_role reports it", async () => {
+        const t = await tmp("viewer", "one");
+        expect(await setStaffRoleAs(await as("manager1"), { id: t.id, role: "supervisor" })).toEqual({ ok: true });
+        expect(await rolesOf(t.id)).toEqual(["supervisor"]);
+        const c = anon();
+        expect((await c.auth.signInWithPassword({ email: t.email, password: pw(t.email) })).error).toBeNull();
+        expect((await c.rpc("my_role")).data).toBe("supervisor");
+      });
+      it("repairs an account holding two role rows, so no higher role survives", async () => {
+        const t = await tmp("supervisor", "one");
+        const extra = await svc.from("user_roles").insert({ user_id: t.id, role: "bartender" });
+        expect(extra.error).toBeNull();
+        await setStaffRoleAs(await as("manager1"), { id: t.id, role: "viewer" });
+        expect(await rolesOf(t.id)).toEqual(["viewer"]);
+      });
+      it("a Super Admin can change staff at any venue, but not themselves or another Super Admin", async () => {
+        const ctx = await as("admin");
+        const t = await tmp("viewer", "two");
+        const other = await tmp("admin", null);
+        await setStaffRoleAs(ctx, { id: t.id, role: "venue_manager" });
+        expect(await rolesOf(t.id)).toEqual(["venue_manager"]);
+        await expect(setStaffRoleAs(ctx, { id: adminId(), role: "viewer" })).rejects.toThrow("You can't change or remove your own account.");
+        await expect(deleteUserAs(ctx, { id: other.id })).rejects.toThrow("A Super Admin account can't be changed or removed here.");
+        expect(await rolesOf(other.id)).toEqual(["admin"]);
+      });
+    });
+
+    describe("deleting an account", () => {
+      it("a deleted account can no longer sign in, and leaves no role or venue link", async () => {
+        const t = await tmp("bartender", "one");
+        expect((await signIn(t.email, pw(t.email))).error).toBeNull();
+        expect(await deleteUserAs(await as("manager1"), { id: t.id })).toEqual({ ok: true });
+        expect((await signIn(t.email, pw(t.email))).error).not.toBeNull();
+        expect(await rolesOf(t.id)).toEqual([]);
+        expect(await venueOf(t.id)).toEqual([]);
+      });
+      it("a session still held by a deleted account reaches nothing", async () => {
+        const t = await tmp("venue_manager", "one");
+        const { data } = await signIn(t.email, pw(t.email));
+        const stale = await contextFor(data.session!.access_token);
+        await deleteUserAs(await as("admin"), { id: t.id });
+        await expect(listUsersAs(stale)).rejects.toThrow();
+        expect((await venueBarFor(stale)).state).toBeNull();
+      });
+      it("staff who have sent requests can be deleted, and the request history stays", async () => {
+        const t = await tmp("bartender", "one");
+        const { data } = await signIn(t.email, pw(t.email));
+        const clientKey = `rbac-${run}-history`;
+        await submitRequestAs(await contextFor(data.session!.access_token), { lines: [{ kind: "cocktail", id: TEST_COCKTAIL.id, qty: 1 }], notes: "", clientKey });
+        await deleteUserAs(await as("manager1"), { id: t.id });
+        expect((await signIn(t.email, pw(t.email))).error).not.toBeNull();
+        expect(await stateOf("venue_requests", "client_key", clientKey)).toHaveLength(1);
+      });
+    });
+
+    describe("getVenueBar", () => {
+      const walk = (v: unknown, visit: (k: string, x: unknown) => void) => {
+        if (Array.isArray(v)) v.forEach((x) => walk(x, visit));
+        else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { visit(k, x); walk(x, visit); }
+      };
+      // price stays on ingredients and wines as null, which is what "unknown" means to the app; it must never hold a value.
+      const noCosts = (body: unknown) => {
+        const json = JSON.stringify(body);
+        for (const m of TEST_COST_MARKERS) expect(json).not.toContain(m);
+        walk(body, (k, x) => {
+          expect(k).not.toMatch(/supplier|itemcode/i);
+          if (/price|cost/i.test(k)) expect(x, k).toBeNull();
+        });
+      };
+      const stockNames = (b: Awaited<ReturnType<typeof venueBarFor>>) => b.state!.venueStock!.rows.map((r) => r.name).sort();
+      const qtyOf = (b: Awaited<ReturnType<typeof venueBarFor>>, name: string) => b.state!.venueStock!.rows.find((r) => r.name === name)?.qty;
+
+      it("a Venue Manager gets prices for their own venue only, and never suppliers or item codes", async () => {
+        const b = await venueBarFor(await as("manager1"));
+        expect(b.role).toBe("venue_manager");
+        expect(b.venue).toEqual({ id: venueId.one, name: venueNames.one });
+        expect(b.state!.ingredients.find((i) => i.name === TEST_INGREDIENT.name)?.price).toBe(9.99);
+        expect(b.state!.wines.find((w) => w.id === TEST_WINE.id)?.price).toBe(33.33);
+        const rows = b.state!.venueStock!.rows;
+        expect(rows.find((r) => r.name === TEST_INGREDIENT.name)?.price).toBe(9.99);
+        expect(rows.find((r) => r.name === TEST_ONE_ITEM.name)?.price).toBe(11.11); // on the venue's list, on no menu
+        const json = JSON.stringify(b);
+        for (const m of ["22.22", TEST_TWO_ITEM.name, TEST_TWO_WINE.name, "Test Supplier", "TST-"]) expect(json).not.toContain(m);
+        walk(b, (k) => expect(k).not.toMatch(/supplier|itemcode/i));
+      });
+      it.each([["supervisor1", "supervisor", "one"], ["bartender1", "bartender", "one"], ["viewer1", "viewer", "one"], ["supervisor2", "supervisor", "two"], ["bartender2", "bartender", "two"], ["viewer2", "viewer", "two"]] as const)("%s gets no price, supplier or item code anywhere", async (k, role, v) => {
+        const b = await venueBarFor(await as(k));
+        expect(b.role).toBe(role);
+        expect(b.venue?.id).toBe(venueId[v]);
+        expect(b.state!.cocktails.map((c) => c.id)).toEqual([TEST_COCKTAIL.id]);
+        expect(JSON.stringify(b.state!.venueStock)).not.toMatch(/price/i);
+        noCosts(b);
+      });
+      it.each(["manager1", "supervisor1", "bartender1", "viewer1"])("%s gets only Test One's stock", async (k) => {
+        const b = await venueBarFor(await as(k));
+        expect(stockNames(b)).toEqual([TEST_INGREDIENT.name, TEST_ONE_ITEM.name].sort());
+        expect(qtyOf(b, TEST_INGREDIENT.name)).toBe(3);
+        expect(b.state!.stock).toEqual([]);
+        expect(b.state!.wines.map((w) => w.id)).toEqual([TEST_WINE.id]);
+      });
+      it.each(["manager2", "supervisor2", "bartender2", "viewer2"])("%s gets only Test Two's stock", async (k) => {
+        const b = await venueBarFor(await as(k));
+        expect(stockNames(b)).toEqual([TEST_INGREDIENT.name, TEST_TWO_ITEM.name].sort());
+        expect(qtyOf(b, TEST_INGREDIENT.name)).toBe(5);
+        expect(b.state!.stock).toEqual([]);
+        expect(b.state!.wines.map((w) => w.id).sort()).toEqual([TEST_TWO_WINE.id, TEST_WINE.id].sort());
+      });
+      it.each(["manager0", "manager3", "bartender3"])("%s has no active venue, so gets nothing", async (k) => {
+        const b = await venueBarFor(await as(k));
+        expect(b.venue).toBeNull();
+        expect(b.state).toBeNull();
+      });
+    });
+
+    describe("submitRequest", () => {
+      const lines = [{ kind: "cocktail" as const, id: TEST_COCKTAIL.id, qty: 2 }];
+      it("a Viewer is refused, and nothing is saved", async () => {
+        const clientKey = `rbac-${run}-srv-viewer`;
+        await expect(submitRequestAs(await as("viewer1"), { lines, notes: "", clientKey })).rejects.toThrow("Your role can't submit requests.");
+        expect(await stateOf("venue_requests", "client_key", clientKey)).toHaveLength(0);
+      });
+      it.each(["manager0", "manager3", "bartender3"])("%s has no active venue and is refused", async (k) => {
+        const clientKey = `rbac-${run}-srv-${k}`;
+        await expect(submitRequestAs(await as(k), { lines, notes: "", clientKey })).rejects.toThrow("Your account isn't linked to an active venue. Ask the admin.");
+        expect(await stateOf("venue_requests", "client_key", clientKey)).toHaveLength(0);
+      });
+      it("another venue's id in the payload is ignored: the request is saved against the caller's venue", async () => {
+        const clientKey = `rbac-${run}-srv-venue`;
+        const body = { lines, notes: "", clientKey, venueId: venueId.two, venue_id: venueId.two, user_id: ids.get("manager2") };
+        const r = await submitRequestAs(await as("bartender1"), body);
+        expect(r.duplicate).toBe(false);
+        const [row] = await stateOf("venue_requests", "client_key", clientKey);
+        expect(row).toMatchObject({ id: r.id, venue_id: venueId.one, venue_name: venueNames.one, user_id: ids.get("bartender1"), user_email: accountEmail("bartender1") });
+        expect(row.items).toEqual([expect.objectContaining({ id: TEST_COCKTAIL.id, qty: 2 })]);
+      });
+      it("a retry with the same key returns the saved request, not a second one", async () => {
+        const ctx = await as("supervisor1");
+        const clientKey = `rbac-${run}-srv-retry`;
+        const first = await submitRequestAs(ctx, { lines, notes: "", clientKey });
+        expect(await submitRequestAs(ctx, { lines, notes: "", clientKey })).toEqual({ id: first.id, duplicate: true });
+        expect(await stateOf("venue_requests", "client_key", clientKey)).toHaveLength(1);
+      });
+      it("an item only another venue holds is refused", async () => {
+        const clientKey = `rbac-${run}-srv-item`;
+        await expect(submitRequestAs(await as("manager1"), { lines: [{ kind: "wine", id: TEST_TWO_WINE.id, qty: 1 }], notes: "", clientKey })).rejects.toThrow("A wine in your basket is no longer on your menu.");
+        await expect(submitRequestAs(await as("manager1"), { lines: [{ kind: "ingredient", id: TEST_TWO_ITEM.name, qty: 1 }], notes: "", clientKey })).rejects.toThrow("An item in your basket is no longer available to your venue.");
+        expect(await stateOf("venue_requests", "client_key", clientKey)).toHaveLength(0);
+      });
+    });
+
+    describe("getPublicMenu", () => {
+      const tokenOf = async (v: TestVenue) => (await stateOf("venues", "id", venueId[v]))[0].public_token as string;
+      it("gives a test venue's drinks with no prices or stock", async () => {
+        const m = await publicMenu(await tokenOf("one"));
+        expect(Object.keys(m!).sort()).toEqual(["drinks", "sections", "venue"]);
+        expect(m!.venue).toBe(venueNames.one);
+        expect(m!.drinks.map((d) => d.id)).toEqual([TEST_COCKTAIL.id]);
+        const json = JSON.stringify(m);
+        for (const s of [...TEST_COST_MARKERS, TEST_ONE_ITEM.name, TEST_TWO_ITEM.name, TEST_WINE.name]) expect(json).not.toContain(s);
+        expect(json).not.toMatch(/price|stock|qty|supplier|itemcode|cost/i);
+      });
+      it("gives nothing for an inactive venue or an unknown token", async () => {
+        expect(await publicMenu(await tokenOf("three"))).toBeNull();
+        expect(await publicMenu(crypto.randomUUID())).toBeNull();
+      });
     });
   });
 

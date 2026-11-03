@@ -38,4 +38,27 @@ export const accountByKey = (key: string) => {
 
 export const testPassword = (seed: string, email: string) => `${createHash("sha256").update(`${seed}:${email}`).digest("hex").slice(0, 24)}Aa1!`;
 
-export const TEST_INGREDIENT = { name: "Test Gin (made up)", category: "Spirit", abv: 40, price: 9.99, bottleMl: 700 };
+// Made-up bar data with distinctive prices, suppliers and codes, so a leak is detectable in any response. Both venues tick TEST_MENU.
+export const TEST_MENU = "Test Menu";
+export const TEST_INGREDIENT = { name: "Test Gin (made up)", category: "Spirit", abv: 40, price: 9.99, bottleMl: 700, supplier: "Test Supplier", itemCode: "TST-001" };
+/** On Test One's stock list only, and on no menu. */
+export const TEST_ONE_ITEM = { name: "Test Vodka One", category: "Spirit", abv: 40, price: 11.11, bottleMl: 700, supplier: "Test Supplier", itemCode: "TST-002" };
+/** On Test Two's stock list only, and on no menu. */
+export const TEST_TWO_ITEM = { name: "Test Red Two", category: "Wine", abv: 13, price: 22.22, bottleMl: 750, supplier: "Test Supplier", itemCode: "TST-003" };
+export const TEST_COCKTAIL = { id: "test-sour", name: "Test Sour", glass: "Coupe", method: "Shake", tags: [], ingredients: [{ name: TEST_INGREDIENT.name, amount: 50, unit: "ml", optional: false }], steps: "Shake.", section: TEST_MENU };
+export const TEST_WINE = { id: "test-white", name: "Test White", producer: "Test Cellars", region: "Testshire", country: "UK", tags: [], pairings: [{ course: "One", dish: "Test", locations: ["All locations"] }], section: TEST_MENU, abv: 12, price: 33.33, bottleMl: 750 };
+/** A stock wine: visible only to the venue holding TEST_TWO_ITEM. */
+export const TEST_TWO_WINE = { id: "test-red-two", name: "Test Red", producer: "Test Cellars", region: "Testshire", country: "UK", tags: [], pairings: [], section: "Stock wines", abv: 13, price: 22.22, bottleMl: 750, stockItem: TEST_TWO_ITEM.name };
+/** Every cost-related value in the seeded bar. None may reach a role without seeCosts, or a customer. */
+export const TEST_COST_MARKERS = ["9.99", "11.11", "22.22", "33.33", "Test Supplier", "TST-"];
+export const testBarState = (venues: Record<TestVenue, string>) => ({
+  ingredients: [TEST_INGREDIENT, TEST_ONE_ITEM, TEST_TWO_ITEM],
+  cocktails: [TEST_COCKTAIL],
+  wines: [TEST_WINE, TEST_TWO_WINE],
+  sections: [TEST_MENU],
+  stock: [
+    { venueId: venues.one, asOf: "2026-01-01", items: { [TEST_INGREDIENT.name]: { qty: 3, unit: "700ml", min: 1 }, [TEST_ONE_ITEM.name]: { qty: 2, unit: "700ml" } } },
+    { venueId: venues.two, asOf: "2026-01-02", items: { [TEST_INGREDIENT.name]: { qty: 5, unit: "700ml", min: 1 }, [TEST_TWO_ITEM.name]: { qty: 4, unit: "750ml" } } },
+    { venueId: venues.three, asOf: "2026-01-03", items: { [TEST_ONE_ITEM.name]: { qty: 7, unit: "700ml" } } },
+  ],
+});

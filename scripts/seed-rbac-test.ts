@@ -1,6 +1,6 @@
 /**
  * Seed the disposable back-bar-test project with made-up data for the role tests: venues Test One, Test Two and an inactive Test Three,
- * one account per role at each venue plus a single Super Admin, one request per venue, and a bar_state row.
+ * one account per role at each venue plus a single Super Admin, one request per venue, and a bar_state row with a menu and a stock list per venue.
  *
  *   RBAC_TEST_URL=... RBAC_TEST_SECRET_KEY=... RBAC_TEST_PASSWORD_SEED=... bun scripts/seed-rbac-test.ts
  *
@@ -8,7 +8,7 @@
  */
 import { createClient } from "@supabase/supabase-js";
 
-import { isTestProjectUrl, TEST_INGREDIENT, testAccounts, testPassword, venueNames, type TestVenue } from "../src/test/rbac-fixtures";
+import { isTestProjectUrl, TEST_MENU, testAccounts, testBarState, testPassword, venueNames, type TestVenue } from "../src/test/rbac-fixtures";
 
 const url = process.env["RBAC_TEST_URL"];
 const secret = process.env["RBAC_TEST_SECRET_KEY"];
@@ -36,8 +36,8 @@ for (const key of Object.keys(venueNames) as TestVenue[]) {
   const name = venueNames[key];
   const active = key !== "three";
   const found = must(await db.from("venues").select("id").eq("name", name).maybeSingle(), `find venue ${name}`);
-  if (found) must(await db.from("venues").update({ active }).eq("id", found.id), `update venue ${name}`);
-  venueIds[key] = found?.id ?? must(await db.from("venues").insert({ name, menus: [], active }).select("id").single(), `create venue ${name}`).id;
+  if (found) must(await db.from("venues").update({ active, menus: [TEST_MENU] }).eq("id", found.id), `update venue ${name}`);
+  venueIds[key] = found?.id ?? must(await db.from("venues").insert({ name, menus: [TEST_MENU], active }).select("id").single(), `create venue ${name}`).id;
 }
 
 // Accounts. The first account ever created becomes admin through the trigger, so the admin goes first; every role is then set explicitly.
@@ -68,7 +68,7 @@ for (const [n, key] of (["one", "two", "three"] as const).entries()) {
   );
 }
 
-// bar_state (id 1): a made-up ingredient priced 9.99, so price leaks are detectable.
-must(await db.from("bar_state").upsert({ id: 1, data: { ingredients: [TEST_INGREDIENT], cocktails: [], wines: [] } }), "bar_state");
+// bar_state (id 1): made-up items with distinctive prices and a stock list per venue, so price and cross-venue leaks are detectable.
+must(await db.from("bar_state").upsert({ id: 1, data: testBarState(venueIds) }), "bar_state");
 
 console.log(`Seeded ${testAccounts.length} accounts, ${Object.keys(venueIds).length} venues, ${Object.keys(venueIds).length} requests and bar_state.`);
