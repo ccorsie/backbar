@@ -415,7 +415,8 @@ function VenueCard({ r, venueName, showCosts, editor, open, onToggle, onHistory,
               <label><span className="label">Bottle ml</span><input type="number" className="field mt-1 w-full" defaultValue={r.bottleMl ?? ""} onBlur={(e) => num(e.target.value) !== r.bottleMl && void save({ bottle_ml: num(e.target.value) })} /></label>
               {showCosts && <>
                 <label><span className="label">Price</span><input type="number" step="any" className="field mt-1 w-full" defaultValue={r.price ?? ""} onBlur={(e) => num(e.target.value) !== (r.price ?? null) && void save({ price: num(e.target.value) })} /></label>
-                <label><span className="label">Supplier</span><input className="field mt-1 w-full" defaultValue={r.supplier ?? ""} onBlur={(e) => txt(e.target.value) !== (r.supplier ?? null) && void save({ supplier: txt(e.target.value) })} /></label>
+                {/* The linked supplier (supplier_id), shown by name. Choosing one from the brand's suppliers comes with the Purchasing pages; the old free-text supplier is never written. */}
+                <div><span className="label">Supplier</span><p className="field mt-1 w-full truncate text-muted-foreground">{r.supplier ?? "—"}</p></div>
                 <label className="col-span-2"><span className="label">Item code</span><input className="field mt-1 w-full" defaultValue={r.itemCode ?? ""} onBlur={(e) => txt(e.target.value) !== (r.itemCode ?? null) && void save({ item_code: txt(e.target.value) })} /></label>
               </>}
               <Status st={st} />

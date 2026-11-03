@@ -11,7 +11,7 @@ export type { CatalogueRow } from "./inventory";
 
 const PAGE = 1000; // PostgREST returns at most 1000 rows a request, so larger reads are paged.
 
-async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { code?: string | undefined; message: string } | null }>): Promise<T[]> {
+export async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { code?: string | undefined; message: string } | null }>): Promise<T[]> {
   const out: T[] = [];
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await page(from, from + PAGE - 1);
@@ -22,7 +22,7 @@ async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ dat
 }
 
 /** Super Admin gets the scope asked for. Everyone else is limited to their own active venue whatever was sent (null when they have none). */
-async function effectiveScope(ctx: AuthContext, scope: VenueScope): Promise<{ scope: VenueScope | null; role: Awaited<ReturnType<typeof myRole>> }> {
+export async function effectiveScope(ctx: AuthContext, scope: VenueScope): Promise<{ scope: VenueScope | null; role: Awaited<ReturnType<typeof myRole>> }> {
   const role = await myRole(ctx.supabase);
   if (role === "admin") return { scope, role };
   const { data: own, error } = await ctx.supabase.rpc("my_venue_id");
@@ -45,7 +45,7 @@ export async function getCatalogueAs(ctx: AuthContext, venueId: string): Promise
 
 /** Every row a venue holds, removed ones included, through the given client (so row-level security decides, including which costs come back). */
 async function readCatalogue(supabase: any, venueId: string): Promise<CatalogueRow[]> {
-  const select = "id, venue_id, ingredient_id, product, bottle_ml, unit, qty, min_qty, counted_at, removed_at, venue_ingredient_costs(price, supplier, item_code), ingredients!inner(name, category, abv, substitutes, bottle_ml, ingredient_costs(reference_price))";
+  const select = "id, venue_id, ingredient_id, product, bottle_ml, unit, qty, min_qty, counted_at, removed_at, venue_ingredient_costs(price, item_code, supplier_id, suppliers(name)), ingredients!inner(name, category, abv, substitutes, bottle_ml, ingredient_costs(reference_price))";
   const rows = await fetchAll<any>((from, to) => supabase.from("venue_ingredients").select(select).eq("venue_id", venueId).order("id").range(from, to));
   return rows
     .map((r): CatalogueRow => {
@@ -53,7 +53,8 @@ async function readCatalogue(supabase: any, venueId: string): Promise<CatalogueR
       return {
         id: r.id, venueId: r.venue_id, ingredientId: r.ingredient_id, name: r.ingredients.name, category: r.ingredients.category, abv: num(r.ingredients.abv), substitutes: r.ingredients.substitutes ?? [], ingredientBottleMl: num(r.ingredients.bottle_ml),
         product: r.product, bottleMl: num(r.bottle_ml), unit: r.unit, qty: num(r.qty), minQty: num(r.min_qty), countedAt: r.counted_at, removedAt: r.removed_at,
-        ...(c ? { price: num(c.price), supplier: c.supplier ?? null, itemCode: c.item_code ?? null } : {}),
+        // The supplier is the linked one (supplier_id); its name comes through the suppliers relation, for display.
+        ...(c ? { price: num(c.price), supplierId: c.supplier_id ?? null, supplier: c.suppliers?.name ?? null, itemCode: c.item_code ?? null } : {}),
         ...(ref ? { referencePrice: num(ref.reference_price) } : {}),
       };
     });

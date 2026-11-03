@@ -8,7 +8,7 @@ import {
 } from "@/lib/inventory.server";
 import { stockValue } from "@/lib/stock";
 import type { AuthContext } from "@/lib/users.server";
-import { INVENTORY_COST_MARKERS, isTestProjectUrl, orgNames, testAccounts, testPassword, venueNames, venueOrg, type TestVenue } from "./rbac-fixtures";
+import { INVENTORY_COST_MARKERS, isTestProjectUrl, PURCHASING_MARKERS, orgNames, testAccounts, testPassword, venueNames, venueOrg, type TestVenue } from "./rbac-fixtures";
 
 // Opt-in: runs against the disposable back-bar-test project seeded by scripts/seed-rbac-test.ts. Only that project is allowed.
 const url = process.env["RBAC_TEST_URL"];
@@ -102,28 +102,30 @@ describe.skipIf(!url || !key || !seed || !secret)("inventory server layer on the
   });
 
   describe("costs come only through the caller's own client", () => {
-    const costKeys = /"(price|supplier|itemCode|referencePrice)"/;
+    const costKeys = /"(price|supplier|supplierId|itemCode|referencePrice)"/;
+    // The supplier is the linked one (supplier_id), shown by its name.
+    const supplierOf = async (name: string) => (await service().from("suppliers").select("id").eq("name", name).single()).data!.id as string;
     it.each(["manager1", "supervisor1"])("%s gets this venue's costs and the reference prices", async (k) => {
       const ctx = await as(k);
       const gin = (await getCatalogueAs(ctx, venueId.one)).find((r) => r.name === "Inv Gin")!;
-      expect(gin).toMatchObject({ price: 7.77, supplier: "Inv Supplier", itemCode: "INV-001", referencePrice: 5.55 });
+      expect(gin).toMatchObject({ price: 7.77, supplierId: await supplierOf("Pur Supplier A"), supplier: "Pur Supplier A", itemCode: "INV-001", referencePrice: 5.55 });
       expect((await getOverviewAs(ctx, { kind: "all" })).rows.find((r) => r.name === "Inv Gin")?.price).toBe(7.77);
     });
     it.each(["bartender1", "viewer1"])("%s gets no cost field or marker in any response", async (k) => {
       const ctx = await as(k);
       const json = JSON.stringify([await getCatalogueAs(ctx, venueId.one), await getOverviewAs(ctx, { kind: "all" }), await getPendingRequestsAs(ctx, { kind: "all" })]);
       expect(json).not.toMatch(costKeys);
-      for (const m of INVENTORY_COST_MARKERS) expect(json).not.toContain(m);
+      for (const m of [...INVENTORY_COST_MARKERS, ...PURCHASING_MARKERS]) expect(json).not.toContain(m);
     });
     it("a Supervisor at Test Two gets Test Two's costs and none of Test One's, even when asking for Test One", async () => {
       const ctx = await as("supervisor2");
       const rows = await getCatalogueAs(ctx, venueId.one);
       const tequila = rows.find((r) => r.name === "Inv Tequila")!;
       expect(new Set(rows.map((r) => r.venueId))).toEqual(new Set([venueId.two]));
-      expect(tequila).toMatchObject({ price: 9.19, supplier: "Inv Supplier B", itemCode: "INV-002", referencePrice: 6.66 });
+      expect(tequila).toMatchObject({ price: 9.19, supplierId: await supplierOf("Pur Supplier B"), supplier: "Pur Supplier B", itemCode: "INV-002", referencePrice: 6.66 });
       expect(rows.some((r) => r.name === "Inv Gin")).toBe(false);
       const json = JSON.stringify([rows, (await getOverviewAs(ctx, { kind: "org", id: orgId.a })).rows]);
-      for (const leaked of ["7.77", "5.55", "INV-001", "INV-003", "Inv Supplier\""]) expect(json, leaked).not.toContain(leaked);
+      for (const leaked of ["7.77", "5.55", "INV-001", "INV-003", "Pur Supplier A"]) expect(json, leaked).not.toContain(leaked);
     });
   });
 

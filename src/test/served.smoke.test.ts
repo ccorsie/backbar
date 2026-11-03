@@ -122,7 +122,7 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
   describe("inventory, per role", () => {
     type Row = { id: string; venueId: string; name: string; qty: number | null; minQty: number | null; price?: number | null };
     type Overview = { scope: { kind: string; id?: string }; rows: Row[] };
-    const costKeys = /"(price|supplier|itemCode|referencePrice)"/;
+    const costKeys = /"(price|supplier|supplierId|itemCode|referencePrice)"/;
     const run = Date.now().toString(36);
     // "req ..." names are ignored by inventory.integration.test.ts; nothing is ever added at Test Two.
     const name = `req smoke ${run}`;

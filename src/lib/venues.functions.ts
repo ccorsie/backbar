@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { BasketLine } from "./venue";
-import { id, optNum, optText, text } from "./inventory";
+import { id, text } from "./inventory";
 
 /** Public customer menu behind a venue's QR code. Only active, non-deleted venues; only safe fields. */
 export const getPublicMenu = createServerFn({ method: "GET" })
@@ -25,15 +25,6 @@ export const submitRequest = createServerFn({ method: "POST" })
     return d;
   })
   .handler(async ({ data, context }) => (await import("./venues.server")).submitRequestAs(context, data));
-
-/** Venue Manager and Supervisor: approve, amend or reject one line of their venue's request. */
-export const reviewRequestLine = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((d: { lineId: string; approve: boolean; quantity?: number | null; reason?: string | null }) => {
-    if (typeof d?.approve !== "boolean") throw new Error("Invalid decision.");
-    return { lineId: id(d.lineId, "request line"), approve: d.approve, quantity: optNum(d.quantity, "Quantity"), reason: optText(d.reason, "Reason", 1000) };
-  })
-  .handler(async ({ data, context }) => (await import("./venues.server")).reviewRequestLineAs(context, data));
 
 /** Super Admin: organisations for the Add venue form. */
 export const listOrganisations = createServerFn({ method: "POST" })

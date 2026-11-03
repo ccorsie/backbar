@@ -11,8 +11,8 @@ export const LIBRARY_MISSING_MESSAGE = `The ${LIBRARY_ORGANISATION} organisation
 export type CatalogueRow = {
   id: string; venueId: string; ingredientId: string; name: string; category: string | null; abv: number | null; substitutes: string[]; ingredientBottleMl: number | null;
   product: string | null; bottleMl: number | null; unit: string | null; qty: number | null; minQty: number | null; countedAt: string | null; removedAt: string | null;
-  /** Present only when the caller may see costs. */
-  price?: number | null; supplier?: string | null; itemCode?: string | null; referencePrice?: number | null;
+  /** Present only when the caller may see costs. supplierId is the linked supplier; supplier is its name, for display. */
+  price?: number | null; supplierId?: string | null; supplier?: string | null; itemCode?: string | null; referencePrice?: number | null;
 };
 /** A shared definition in one organisation. referencePrice is present only when the caller may see costs. */
 export type DefinitionRow = { id: string; name: string; category: string | null; abv: number | null; substitutes: string[]; bottleMl: number | null; referencePrice?: number | null };
@@ -173,12 +173,14 @@ export function missingAction<R extends { name: string; removedAt?: string | nul
 export const DENIED_MESSAGE = "You can't do that at this venue.";
 export const CONFLICT_MESSAGE = "Someone else changed this quantity. Refresh and try again.";
 export const isConflict = (e: unknown): boolean => e instanceof Error && e.message === CONFLICT_MESSAGE;
+/** BB409 from an order function (its version check). The order wrappers pass it to mapInventoryError, so the message follows the function called, never a guess. */
+export const ORDER_CONFLICT_MESSAGE = "This order changed. Reload and try again.";
 
-/** Turns a database error into the error a page shows: 42501 denied, 22023 the database's own message, BB409 a conflict. Anything else gets a plain read or save message, and the original goes to the server log. */
-export function mapInventoryError(error: { code?: string | undefined; message?: string | undefined }, kind: "read" | "save" = "save"): Error {
+/** Turns a database error into the error a page shows: 42501 denied, 22023 the database's own message, BB409 a conflict (the stock message unless the caller names another, e.g. ORDER_CONFLICT_MESSAGE). Anything else gets a plain read or save message, and the original goes to the server log. */
+export function mapInventoryError(error: { code?: string | undefined; message?: string | undefined }, kind: "read" | "save" = "save", conflict: string = CONFLICT_MESSAGE): Error {
   if (error.code === "42501") return new Error(DENIED_MESSAGE);
   if (error.code === "22023") return new Error(error.message || "That isn't allowed.");
-  if (error.code === "BB409") return new Error(CONFLICT_MESSAGE);
+  if (error.code === "BB409") return new Error(conflict);
   console.error(`[inventory ${kind}]`, error.code, error.message);
   return new Error(kind === "read" ? "Something went wrong loading that. Try again." : "Something went wrong saving that. Try again.");
 }

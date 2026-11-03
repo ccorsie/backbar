@@ -3,7 +3,7 @@ export type Role = (typeof ROLES)[number];
 
 export const roleLabel: Record<Role, string> = { admin: "Super Admin", venue_manager: "Venue Manager", supervisor: "Supervisor", bartender: "Bartender", viewer: "Viewer" };
 
-export type Action = "submitRequests" | "seeCosts" | "manageStaff" | "editBar" | "editStock" | "reviewRequests" | "editCatalogue";
+export type Action = "submitRequests" | "seeCosts" | "manageStaff" | "editBar" | "editStock" | "reviewRequests" | "editCatalogue" | "placeOrders" | "manageSuppliers" | "editVenueSupplier";
 
 const allowed: Record<Action, readonly Role[]> = {
   submitRequests: ["admin", "venue_manager", "supervisor", "bartender"],
@@ -16,6 +16,12 @@ const allowed: Record<Action, readonly Role[]> = {
   reviewRequests: ["admin", "venue_manager", "supervisor"],
   /** Edit a venue ingredient (brand, size, unit, price, supplier, item code), remove and restore it. Prices are edited only by these two. */
   editCatalogue: ["admin", "venue_manager"],
+  /** See orders, deliveries, spend and request lines; create, send, cancel and receive orders; edit par levels. Own venue, any venue for Super Admin. */
+  placeOrders: ["admin", "venue_manager", "supervisor"],
+  /** The brand supplier list: add, edit, archive. Venue Managers and Supervisors read it. */
+  manageSuppliers: ["admin"],
+  /** A venue's own account details with a supplier. Supervisors read them. */
+  editVenueSupplier: ["admin", "venue_manager"],
 };
 
 export const can = (role: Role, action: Action): boolean => allowed[action].includes(role);

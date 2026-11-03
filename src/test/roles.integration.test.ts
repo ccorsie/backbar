@@ -6,8 +6,9 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Role } from "@/lib/permissions";
 import { replaceRole } from "@/lib/staff-rules";
 import { createStaffAs, deleteUserAs, listUsersAs, setStaffRoleAs, type AuthContext } from "@/lib/users.server";
-import { publicMenu, reviewRequestLineAs, submitRequestAs, venueBarFor } from "@/lib/venues.server";
-import { isTestProjectUrl, TEST_COCKTAIL, TEST_COST_MARKERS, TEST_INGREDIENT, TEST_ONE_ITEM, TEST_RECIPE_SUPPLIER, TEST_TWO_ITEM, TEST_TWO_WINE, TEST_WINE, testAccounts, testPassword, venueNames, type TestAccount, type TestVenue } from "./rbac-fixtures";
+import { reviewRequestLineAs } from "@/lib/purchasing.server";
+import { publicMenu, submitRequestAs, venueBarFor } from "@/lib/venues.server";
+import { isTestProjectUrl, SEED_SUPPLIERS, seedSupplierKey, TEST_COCKTAIL, TEST_COST_MARKERS, TEST_INGREDIENT, TEST_ONE_ITEM, TEST_RECIPE_SUPPLIER, TEST_TWO_ITEM, TEST_TWO_WINE, TEST_WINE, testAccounts, testPassword, venueNames, type TestAccount, type TestVenue } from "./rbac-fixtures";
 
 // Opt-in: runs against the disposable back-bar-test project seeded by scripts/seed-rbac-test.ts. Only that project is allowed.
 const url = process.env["RBAC_TEST_URL"];
@@ -590,6 +591,8 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
           if (/price|cost/i.test(k)) expect(x, k).toBeNull();
         });
       };
+      // An ingredient's supplier is the one its venue item is linked to (supplier_id), by name; the bar_state text is never read.
+      const linkedSupplier = (v: TestVenue) => SEED_SUPPLIERS.find((x) => x.key === seedSupplierKey(v, TEST_INGREDIENT.name))!.name;
       const stockNames = (b: Awaited<ReturnType<typeof venueBarFor>>) => b.state!.venueStock!.rows.map((r) => r.name).sort();
       const qtyOf = (b: Awaited<ReturnType<typeof venueBarFor>>, name: string) => b.state!.venueStock!.rows.find((r) => r.name === name)?.qty;
 
@@ -602,7 +605,7 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         const rows = b.state!.venueStock!.rows;
         expect(rows.find((r) => r.name === TEST_INGREDIENT.name)?.price).toBe(9.99);
         expect(rows.find((r) => r.name === TEST_ONE_ITEM.name)?.price).toBe(11.11); // on the venue's list, on no menu
-        expect(b.state!.ingredients.find((i) => i.name === TEST_INGREDIENT.name)).toMatchObject({ supplier: TEST_INGREDIENT.supplier, itemCode: TEST_INGREDIENT.itemCode });
+        expect(b.state!.ingredients.find((i) => i.name === TEST_INGREDIENT.name)).toMatchObject({ supplier: linkedSupplier("one"), itemCode: TEST_INGREDIENT.itemCode });
         expect(b.state!.cocktails[0]?.ingredients[0]?.supplier).toBe(TEST_RECIPE_SUPPLIER);
         expect(JSON.stringify(rows)).not.toMatch(/supplier|itemcode/i);
         const json = JSON.stringify(b);
@@ -624,7 +627,7 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         const rows = b.state!.venueStock!.rows;
         expect(rows.find((r) => r.name === TEST_INGREDIENT.name)?.price).toBe(9.99);
         expect(rows.find((r) => r.name === TEST_TWO_ITEM.name)?.price).toBe(22.22);
-        expect(b.state!.ingredients.find((i) => i.name === TEST_INGREDIENT.name)).toMatchObject({ supplier: TEST_INGREDIENT.supplier, itemCode: TEST_INGREDIENT.itemCode });
+        expect(b.state!.ingredients.find((i) => i.name === TEST_INGREDIENT.name)).toMatchObject({ supplier: linkedSupplier("two"), itemCode: TEST_INGREDIENT.itemCode });
         expect(JSON.stringify(rows)).not.toMatch(/supplier|itemcode/i);
         const json = JSON.stringify(b);
         for (const m of ["11.11", TEST_ONE_ITEM.name, TEST_ONE_ITEM.itemCode]) expect(json).not.toContain(m);

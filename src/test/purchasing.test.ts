@@ -1,0 +1,168 @@
+import { describe, expect, it } from "vitest";
+
+import { CONFLICT_MESSAGE, DENIED_MESSAGE, mapInventoryError } from "@/lib/inventory";
+import {
+  isOrderConflict, lineValue, ORDER_CONFLICT_MESSAGE, ORDER_STATUSES, orderStatusLabel, orderTotals, outstanding, spendBy, suggestLines, validateOrderLines, validateReceiveLines, validateSupplierFields, validateVenueSupplierFields,
+  type ApprovedRequestLine, type SpendLine, type SuggestItem,
+} from "@/lib/purchasing";
+import { stockValue } from "@/lib/stock";
+
+const item = (name: string, o: Partial<SuggestItem> = {}): SuggestItem => ({ venueIngredientId: `vi-${name}`, name, product: null, unit: "700ml", itemCode: null, qty: 0, minQty: null, parQty: null, price: null, ...o });
+const req = (vi: string, qty: number, email: string, id = `rl-${vi}-${email}`): ApprovedRequestLine => ({ id, venueIngredientId: vi, qtyApproved: qty, requesterEmail: email });
+const none = new Map<string, number>();
+
+describe("order statuses", () => {
+  it("has the five statuses in order, each labelled", () => {
+    expect([...ORDER_STATUSES]).toEqual(["draft", "sent", "part_received", "received", "cancelled"]);
+    expect(orderStatusLabel).toEqual({ draft: "Draft", sent: "Sent", part_received: "Part received", received: "Received", cancelled: "Cancelled" });
+  });
+});
+
+describe("suggestLines", () => {
+  it("suggests par − in stock for an item below its minimum", () => {
+    const [l] = suggestLines([item("Gin", { qty: 1, minQty: 2, parQty: 6 })], none, []);
+    expect(l).toMatchObject({ venueIngredientId: "vi-Gin", qty: 5, suggested: 5, requested: 0, requestedBy: [], requestLines: [] });
+  });
+  it("rounds a fractional gap up to whole units", () => {
+    expect(suggestLines([item("Gin", { qty: 2.3, minQty: 3, parQty: 5 })], none, [])[0]!.qty).toBe(3);
+    expect(suggestLines([item("Gin", { qty: 4.7, minQty: 5, parQty: 5 })], none, [])[0]!.qty).toBe(1);
+  });
+  it("is not thrown a whole unit by floating-point noise", () => {
+    // 1.1 − 0.1 is 1.0000000000000002 in floating point; the gap is exactly 1.
+    expect(suggestLines([item("Gin", { qty: 0.1, minQty: 0.5, parQty: 1.1 })], none, [])[0]!.qty).toBe(1);
+  });
+  it("takes off what is already on order, and never suggests below 1", () => {
+    expect(suggestLines([item("Gin", { qty: 1, minQty: 2, parQty: 6 })], new Map([["vi-Gin", 3]]), [])[0]!.qty).toBe(2);
+    expect(suggestLines([item("Gin", { qty: 1, minQty: 2, parQty: 6 })], new Map([["vi-Gin", 4.5]]), [])[0]!.qty).toBe(1);
+  });
+  it("gives no line when what is on order already covers the gap", () => {
+    expect(suggestLines([item("Gin", { qty: 1, minQty: 2, parQty: 6 })], new Map([["vi-Gin", 5]]), [])).toEqual([]);
+    expect(suggestLines([item("Gin", { qty: 1, minQty: 2, parQty: 6 })], new Map([["vi-Gin", 9]]), [])).toEqual([]);
+  });
+  it("suggests nothing at or above the minimum, or with no minimum", () => {
+    expect(suggestLines([item("At", { qty: 2, minQty: 2, parQty: 6 }), item("Above", { qty: 3, minQty: 2, parQty: 6 }), item("NoMin", { qty: 0, parQty: 6 })], none, [])).toEqual([]);
+  });
+  it("suggests an item with no par only when it is requested", () => {
+    expect(suggestLines([item("Gin", { qty: 0, minQty: 2 })], none, [])).toEqual([]);
+    const [l] = suggestLines([item("Gin", { qty: 0, minQty: 2 })], none, [req("vi-Gin", 3, "bar@x.invalid")]);
+    expect(l).toMatchObject({ qty: 3, suggested: 0, requested: 3, requestedBy: ["bar@x.invalid"] });
+  });
+  it("never suggests a Not counted item unless requested", () => {
+    expect(suggestLines([item("Gin", { qty: null, minQty: 2, parQty: 6 })], none, [])).toEqual([]);
+    expect(suggestLines([item("Gin", { qty: null, minQty: 2, parQty: 6 })], none, [req("vi-Gin", 2, "a@x.invalid")])[0]).toMatchObject({ qty: 2, suggested: 0, requested: 2 });
+  });
+  it("adds requested quantities to the par suggestion and labels the line with each requester once", () => {
+    const [l] = suggestLines([item("Gin", { qty: 1, minQty: 2, parQty: 6 })], none, [req("vi-Gin", 2, "b@x.invalid", "r1"), req("vi-Gin", 1, "a@x.invalid", "r2"), req("vi-Gin", 4, "b@x.invalid", "r3")]);
+    expect(l).toMatchObject({ qty: 12, suggested: 5, requested: 7, requestedBy: ["b@x.invalid", "a@x.invalid"] });
+    expect(l!.requestLines).toEqual([{ id: "r1", qty: 2, requesterEmail: "b@x.invalid" }, { id: "r2", qty: 1, requesterEmail: "a@x.invalid" }, { id: "r3", qty: 4, requesterEmail: "b@x.invalid" }]);
+  });
+  it("adds a request even when what is on order covers the par gap", () => {
+    expect(suggestLines([item("Gin", { qty: 1, minQty: 2, parQty: 6 })], new Map([["vi-Gin", 5]]), [req("vi-Gin", 2, "a@x.invalid")])[0]).toMatchObject({ qty: 2, suggested: 0, requested: 2 });
+  });
+  it("ignores requests for items that aren't this supplier's", () => {
+    expect(suggestLines([item("Gin", { qty: 5, minQty: 2, parQty: 6 })], none, [req("vi-Other", 2, "a@x.invalid")])).toEqual([]);
+  });
+  it("counts a pack item in packs, as counted", () => {
+    const [l] = suggestLines([item("Lager", { unit: "24x330ml", qty: 1, minQty: 2, parQty: 4, price: 0.9 })], none, []);
+    expect(l).toMatchObject({ qty: 3, unit: "24x330ml" });
+    expect(lineValue(l!.qty, l!.unit, l!.price)).toBeCloseTo(3 * 24 * 0.9);
+  });
+  it("keeps the item's details and lists lines by name", () => {
+    const lines = suggestLines([item("Rum", { qty: 0, minQty: 1, parQty: 2, product: "Brand R", itemCode: "R-1", price: 4 }), item("Gin", { qty: 0, minQty: 1, parQty: 1 })], none, []);
+    expect(lines.map((l) => l.name)).toEqual(["Gin", "Rum"]);
+    expect(lines[1]).toMatchObject({ product: "Brand R", itemCode: "R-1", price: 4, unit: "700ml" });
+  });
+});
+
+describe("values", () => {
+  it("lineValue of a pack item equals the Stock page value (packs × pack size × price)", () => {
+    expect(lineValue(2, "24x330ml", 0.85)).toBe(stockValue({ qty: 2, unit: "24x330ml" }, 0.85));
+    expect(lineValue(2, "24x330ml", 0.85)).toBeCloseTo(40.8);
+    expect(lineValue(3, "700ml", 10)).toBe(30);
+    expect(lineValue(3, null, 10)).toBe(30);
+  });
+  it("lineValue is unknown without a price, never 0", () => {
+    expect(lineValue(3, "700ml", null)).toBeNull();
+    expect(lineValue(3, "700ml", 0)).toBe(0);
+  });
+  it("orderTotals keeps unpriced lines out of the value and counts them", () => {
+    expect(orderTotals([{ qty: 2, unit: "700ml", price: 10 }, { qty: 1, unit: "24x330ml", price: 1 }, { qty: 5, unit: "700ml", price: null }])).toEqual({ value: 44, unpriced: 1 });
+    expect(orderTotals([{ qty: 5, unit: "700ml", price: null }])).toEqual({ value: null, unpriced: 1 });
+    expect(orderTotals([])).toEqual({ value: null, unpriced: 0 });
+  });
+  it("outstanding is what is still due, never below 0", () => {
+    expect(outstanding({ qtyOrdered: 6, qtyReceived: 2 })).toBe(4);
+    expect(outstanding({ qtyOrdered: 6, qtyReceived: 0 })).toBe(6);
+    expect(outstanding({ qtyOrdered: 6, qtyReceived: 8 })).toBe(0);
+  });
+});
+
+describe("spendBy", () => {
+  const line = (o: Partial<SpendLine>): SpendLine => ({ venueId: "v1", venueName: "One", supplierId: "s1", supplierName: "Sup A", receivedAt: "2026-10-15T12:00:00Z", qty: 1, unit: "700ml", price: 10, ...o });
+  const lines = [
+    line({}),
+    line({ qty: 2, unit: "24x330ml", price: 1, supplierId: "s2", supplierName: "Sup B" }),
+    line({ venueId: "v2", venueName: "Two", receivedAt: "2026-11-02T09:00:00Z", price: null }),
+    line({ venueId: "v2", venueName: "Two", receivedAt: "2026-11-03T09:00:00Z", qty: 3, price: 5 }),
+    line({ qty: 0, price: null }), // a missing line: no spend, not unpriced
+  ];
+  it("by venue", () => {
+    expect(spendBy(lines, "venue")).toEqual([
+      { key: "v1", label: "One", value: 58, unpriced: 0 },
+      { key: "v2", label: "Two", value: 15, unpriced: 1 },
+    ]);
+  });
+  it("by supplier", () => {
+    expect(spendBy(lines, "supplier")).toEqual([
+      { key: "s1", label: "Sup A", value: 25, unpriced: 1 },
+      { key: "s2", label: "Sup B", value: 48, unpriced: 0 },
+    ]);
+  });
+  it("by month, newest first, in UK time", () => {
+    // 23:30 UTC on 31 Oct is 23:30 GMT, still October.
+    expect(spendBy([...lines, line({ receivedAt: "2026-10-31T23:30:00Z" })], "month")).toEqual([
+      { key: "2026-11", label: "November 2026", value: 15, unpriced: 1 },
+      { key: "2026-10", label: "October 2026", value: 68, unpriced: 0 },
+    ]);
+    // BST: 23:30 UTC on 31 May is 00:30 on 1 June in the UK.
+    expect(spendBy([line({ receivedAt: "2026-05-31T23:30:00Z" })], "month")[0]!.key).toBe("2026-06");
+  });
+  it("a group with only unpriced lines has no value", () => {
+    expect(spendBy([line({ price: null })], "venue")).toEqual([{ key: "v1", label: "One", value: null, unpriced: 1 }]);
+  });
+});
+
+describe("errors", () => {
+  it("an order's BB409 says the order changed; stock keeps its own message", () => {
+    expect(mapInventoryError({ code: "BB409", message: "x" }, "save", ORDER_CONFLICT_MESSAGE).message).toBe("This order changed. Reload and try again.");
+    expect(isOrderConflict(new Error(ORDER_CONFLICT_MESSAGE))).toBe(true);
+    expect(mapInventoryError({ code: "BB409", message: "x" }).message).toBe(CONFLICT_MESSAGE);
+    expect(mapInventoryError({ code: "42501" }, "save", ORDER_CONFLICT_MESSAGE).message).toBe(DENIED_MESSAGE);
+  });
+});
+
+describe("input validation", () => {
+  const v = "00000000-0000-4000-8000-000000000001";
+  it("order lines need an item and a whole quantity above 0", () => {
+    expect(validateOrderLines([{ venueIngredientId: v, qty: 2 }, { venueIngredientId: v, qty: 1, requestLineId: v }])).toEqual([{ venueIngredientId: v, qty: 2, requestLineId: null }, { venueIngredientId: v, qty: 1, requestLineId: v }]);
+    for (const qty of [0, -1, 1.5, NaN, Infinity, "2"]) expect(() => validateOrderLines([{ venueIngredientId: v, qty }])).toThrow();
+    expect(() => validateOrderLines([{ venueIngredientId: "x", qty: 1 }])).toThrow();
+    expect(() => validateOrderLines("x")).toThrow();
+  });
+  it("receive lines need an order line, a whole quantity of 0 or more, and an optional price of 0 or more", () => {
+    expect(validateReceiveLines([{ orderLineId: v, qty: 0 }, { orderLineId: v, qty: 3, price: 1.25 }])).toEqual([{ orderLineId: v, qty: 0, price: null }, { orderLineId: v, qty: 3, price: 1.25 }]);
+    for (const qty of [-1, 1.5, NaN]) expect(() => validateReceiveLines([{ orderLineId: v, qty }])).toThrow();
+    expect(() => validateReceiveLines([{ orderLineId: v, qty: 1, price: -1 }])).toThrow();
+    expect(() => validateReceiveLines([])).toThrow();
+  });
+  it("supplier and venue supplier fields allow only their own keys, as text or null", () => {
+    expect(validateSupplierFields({ name: "A", phone: null })).toEqual({ name: "A", phone: null });
+    expect(validateSupplierFields({ phone: "  ", website: "" })).toEqual({ phone: null, website: null });
+    expect(validateSupplierFields({ name: "" })).toEqual({ name: "" });
+    expect(() => validateSupplierFields({ archived_at: null })).toThrow();
+    expect(() => validateSupplierFields({ name: 5 })).toThrow();
+    expect(() => validateSupplierFields({ notes: "x".repeat(1001) })).toThrow();
+    expect(validateVenueSupplierFields({ account_number: "1", delivery_days: "Wed" })).toEqual({ account_number: "1", delivery_days: "Wed" });
+    expect(() => validateVenueSupplierFields({ name: "A" })).toThrow();
+  });
+});

@@ -37,7 +37,7 @@ describe.skipIf(!url || !key || !seed || !secret)("spec B1 acceptance checks on 
   };
   /** Everything a venue holds, with its costs and every movement, read with the service key: what "unchanged" is measured against. */
   const snapshot = async (v: TestVenue) => {
-    const rows = await service().from("venue_ingredients").select("id, ingredient_id, product, bottle_ml, unit, qty, min_qty, counted_at, removed_at, updated_at, venue_ingredient_costs(price, supplier, item_code)").eq("venue_id", venueId[v]).order("id");
+    const rows = await service().from("venue_ingredients").select("id, ingredient_id, product, bottle_ml, unit, qty, min_qty, counted_at, removed_at, updated_at, venue_ingredient_costs(price, supplier_id, item_code)").eq("venue_id", venueId[v]).order("id");
     const moves = await service().from("stock_movements").select("id").eq("venue_id", venueId[v]).order("id");
     if (rows.error || moves.error) throw new Error((rows.error ?? moves.error)!.message);
     return { rows: rows.data, moves: moves.data.map((m) => m.id) };
@@ -108,13 +108,15 @@ describe.skipIf(!url || !key || !seed || !secret)("spec B1 acceptance checks on 
       await adjustStockAs(m, { venueIngredientId: a, qty: 1, reason: "count" });
       await adjustStockAs(s, { venueIngredientId: a, qty: 0, reason: "adjustment", note: "broken bottle" });
       await setMinimumAs(s, { venueIngredientId: a, min: 2 });
-      await updateVenueIngredientAs(m, { venueIngredientId: a, fields: { product: "Brand A", price: 3.21, supplier: "Acc Supplier" } });
+      // The supplier is a link to one of the organisation's suppliers (supplier_id), shown by name.
+      const supplierA = (await service().from("suppliers").select("id").eq("organisation_id", orgId.a).eq("name", "Pur Supplier A").single()).data!.id as string;
+      await updateVenueIngredientAs(m, { venueIngredientId: a, fields: { product: "Brand A", price: 3.21, supplier_id: supplierA } });
       await removeVenueIngredientAs(m, { venueIngredientId: a });
       await restoreVenueIngredientAs(m, { venueIngredientId: a });
       expect(await snapshot("two")).toEqual(two);
       expect(await snapshot("three")).toEqual(three);
       expect((await getCatalogueAs(admin, venueId.three)).find((r) => r.name === name)).toMatchObject({ qty: 6, minQty: null, product: null });
-      expect((await getCatalogueAs(admin, venueId.one)).find((r) => r.id === a)).toMatchObject({ qty: 0, minQty: 2, product: "Brand A", price: 3.21, supplier: "Acc Supplier", removedAt: null });
+      expect((await getCatalogueAs(admin, venueId.one)).find((r) => r.id === a)).toMatchObject({ qty: 0, minQty: 2, product: "Brand A", price: 3.21, supplierId: supplierA, supplier: "Pur Supplier A", removedAt: null });
     });
   });
 
@@ -205,14 +207,14 @@ describe.skipIf(!url || !key || !seed || !secret)("spec B1 acceptance checks on 
     it.each(["admin", "manager1", "supervisor1"])("%s: every field of Test One's catalogue matches the database, costs included", async (k) => {
       const ctx = await as(k);
       const rows = await getCatalogueAs(ctx, venueId.one);
-      const db = (await service().from("venue_ingredients").select("id, qty, min_qty, unit, product, bottle_ml, removed_at, ingredients(name), venue_ingredient_costs(price, supplier, item_code)").eq("venue_id", venueId.one)).data as unknown as { id: string; qty: number | null; min_qty: number | null; unit: string | null; product: string | null; bottle_ml: number | null; removed_at: string | null; ingredients: { name: string }; venue_ingredient_costs: { price: number | null; supplier: string | null; item_code: string | null } | null }[];
+      const db = (await service().from("venue_ingredients").select("id, qty, min_qty, unit, product, bottle_ml, removed_at, ingredients(name), venue_ingredient_costs(price, supplier_id, item_code, suppliers(name))").eq("venue_id", venueId.one)).data as unknown as { id: string; qty: number | null; min_qty: number | null; unit: string | null; product: string | null; bottle_ml: number | null; removed_at: string | null; ingredients: { name: string }; venue_ingredient_costs: { price: number | null; supplier_id: string | null; item_code: string | null; suppliers: { name: string } | null } | null }[];
       expect(rows.map((r) => r.id).sort()).toEqual(db.map((r) => r.id).sort());
       const n = (x: number | string | null) => (x === null ? null : Number(x));
       for (const r of rows) {
         const d = db.find((x) => x.id === r.id)!;
         expect([r.name, r.qty, r.minQty, r.unit, r.product, r.bottleMl, r.removedAt]).toEqual([d.ingredients.name, n(d.qty), n(d.min_qty), d.unit, d.product, n(d.bottle_ml), d.removed_at]);
         const c = d.venue_ingredient_costs;
-        expect([r.price ?? null, r.supplier ?? null, r.itemCode ?? null]).toEqual([n(c?.price ?? null), c?.supplier ?? null, c?.item_code ?? null]);
+        expect([r.price ?? null, r.supplierId ?? null, r.supplier ?? null, r.itemCode ?? null]).toEqual([n(c?.price ?? null), c?.supplier_id ?? null, c?.suppliers?.name ?? null, c?.item_code ?? null]);
       }
     });
     it.each(["bartender1", "viewer1"])("%s: the same rows and quantities, with no cost field", async (k) => {
@@ -220,7 +222,7 @@ describe.skipIf(!url || !key || !seed || !secret)("spec B1 acceptance checks on 
       const rows = await getCatalogueAs(ctx, venueId.one);
       const want = (await service().from("venue_ingredients").select("id, qty").eq("venue_id", venueId.one).is("removed_at", null)).data!;
       expect(rows.map((r) => [r.id, r.qty]).sort()).toEqual(want.map((r) => [r.id, r.qty === null ? null : Number(r.qty)]).sort());
-      for (const r of rows) for (const f of ["price", "supplier", "itemCode", "referencePrice"]) expect(r).not.toHaveProperty(f);
+      for (const r of rows) for (const f of ["price", "supplier", "supplierId", "itemCode", "referencePrice"]) expect(r).not.toHaveProperty(f);
     });
     it("the venue's totals are the sum of its own rows", async () => {
       const rows: OverviewRow[] = (await getOverviewAs(await as("manager1"), { kind: "venue", id: venueId.one })).rows;

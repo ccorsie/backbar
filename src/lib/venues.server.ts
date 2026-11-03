@@ -67,12 +67,6 @@ export async function submitRequestAs(ctx: AuthContext, data: { lines: BasketLin
   return { id: saved as string, duplicate: false };
 }
 
-/** Venue Manager or Supervisor at the line's own venue: approve (at the asked quantity, or an amended whole number) or reject one request line. The database decides who may, and refuses the Super Admin (read-only). */
-export async function reviewRequestLineAs(ctx: AuthContext, d: { lineId: string; approve: boolean; quantity?: number | null | undefined; reason?: string | null | undefined }) {
-  const { error } = await ctx.supabase.rpc("review_request_line", { _line: d.lineId, _approve: d.approve, _quantity: d.quantity ?? null, _reason: d.reason ?? null });
-  if (error) throw mapInventoryError(error);
-}
-
 /** Super Admin: every organisation, for the Add venue form. */
 export async function listOrganisationsAs(ctx: AuthContext): Promise<{ id: string; name: string }[]> {
   if ((await myRole(ctx.supabase)) !== "admin") throw new Error("Only the Super Admin can manage venues.");
