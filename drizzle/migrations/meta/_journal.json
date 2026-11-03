@@ -99,6 +99,13 @@
       "when": 1793700006000,
       "tag": "0013_stock_item_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1793700007000,
+      "tag": "0014_migrate_inventory",
+      "breakpoints": true
     }
   ]
 }
