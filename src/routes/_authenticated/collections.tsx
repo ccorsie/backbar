@@ -10,9 +10,11 @@ export const Route = createFileRoute("/_authenticated/collections")({
 });
 
 function Collections() {
+  const { isAdmin } = Route.useRouteContext();
   const s = useStore();
   const [name, setName] = useState("");
   const [adding, setAdding] = useState<string | null>(null);
+  if (!isAdmin) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Only the bar admin can manage collections.</p></main>;
   return (
     <main className="mx-auto max-w-5xl px-5 py-10">
       <PageTitle title="Collections" sub="Group recipes for parties, seasons or moods." />

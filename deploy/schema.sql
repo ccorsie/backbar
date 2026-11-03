@@ -1,5 +1,6 @@
 -- Back Bar database schema. Run once against a fresh Supabase (hosted or self-hosted) project.
-create type public.app_role as enum ('admin', 'viewer');
+-- Same order as the migrations, because my_role() picks by enum order.
+create type public.app_role as enum ('admin', 'viewer', 'venue_manager', 'supervisor', 'bartender');
 
 create table public.user_roles (
   id uuid primary key default gen_random_uuid(),
@@ -96,18 +97,33 @@ language sql stable security definer set search_path = public
 as $$ select m.venue_id from public.venue_members m join public.venues v on v.id = m.venue_id where m.user_id = auth.uid() and v.active $$;
 grant execute on function public.my_venue_id() to authenticated;
 
+create or replace function public.my_role() returns public.app_role
+language sql stable security definer set search_path = public
+as $$ select r.role from public.user_roles r where r.user_id = auth.uid() order by r.role limit 1 $$;
+
+create or replace function public.has_venue_role(_venue uuid, _roles public.app_role[]) returns boolean
+language sql stable security definer set search_path = public
+as $$ select coalesce(public.has_role(auth.uid(), 'admin') or (_venue is not null and public.my_venue_id() = _venue and public.my_role() = any(_roles)), false) $$;
+
+revoke execute on function public.my_role() from public, anon;
+grant execute on function public.my_role() to authenticated, service_role;
+revoke execute on function public.has_venue_role(uuid, public.app_role[]) from public, anon;
+grant execute on function public.has_venue_role(uuid, public.app_role[]) to authenticated, service_role;
+
 create policy "Admins manage venues" on public.venues for all to authenticated
   using (public.has_role(auth.uid(),'admin')) with check (public.has_role(auth.uid(),'admin'));
 create policy "Members read own venue" on public.venues for select to authenticated using (id = public.my_venue_id());
 create policy "Admins manage members" on public.venue_members for all to authenticated
   using (public.has_role(auth.uid(),'admin')) with check (public.has_role(auth.uid(),'admin'));
 create policy "Users read own membership" on public.venue_members for select to authenticated using (user_id = auth.uid());
+create policy "Managers read own venue members" on public.venue_members for select to authenticated
+  using (public.has_venue_role(venue_id, '{venue_manager}'));
 create policy "Admins read requests" on public.venue_requests for select to authenticated using (public.has_role(auth.uid(),'admin'));
 create policy "Admins update requests" on public.venue_requests for update to authenticated
   using (public.has_role(auth.uid(),'admin')) with check (public.has_role(auth.uid(),'admin'));
 create policy "Venue reads own requests" on public.venue_requests for select to authenticated using (venue_id = public.my_venue_id());
 create policy "Venue submits requests" on public.venue_requests for insert to authenticated
-  with check (user_id = auth.uid() and venue_id = public.my_venue_id() and status = 'submitted');
+  with check (user_id = auth.uid() and public.has_venue_role(venue_id, '{venue_manager,supervisor,bartender}') and status = 'submitted');
 
 -- Venue accounts no longer read the whole bar; the app server hands them only their menus.
 drop policy "Signed-in users read bar" on public.bar_state;

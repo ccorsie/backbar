@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { ROLES, type Role } from "./permissions";
-import { checkStaffChange, replaceRole, type Actor } from "./staff-rules";
+import { checkStaffChange, inviteRedirectBase, replaceRole, type Actor } from "./staff-rules";
 import { myRole } from "./venue";
 
 // The handler logic behind users.functions.ts, which stays a thin wrapper. Server only: everything here is decided from the caller's verified session.
@@ -91,11 +91,12 @@ export async function createStaffAs(ctx: AuthContext, data: CreateStaffInput) {
   // A Venue Manager's venue is always their own: whatever the browser sent is ignored.
   const venueId = actor.role === "venue_manager" ? (actor.venueId ?? undefined) : data.venueId;
   checkStaffChange(actor, { newRole: data.role, ...(venueId ? { newVenueId: venueId } : {}) });
+  if (!data.invite && actor.role !== "admin") throw new Error("Venue Managers can only invite staff by email.");
   // Never touch an existing account: no role change, no move to another venue.
   if (await emailTaken(data.email)) throw new Error("That email already has an account. Nothing was changed.");
   if (data.invite) {
     // Sends the Invite email; the person picks their own password from the link.
-    const { data: invited, error } = await supabaseAdmin.auth.admin.inviteUserByEmail(data.email, { redirectTo: `${data.origin}/set-password` });
+    const { data: invited, error } = await supabaseAdmin.auth.admin.inviteUserByEmail(data.email, { redirectTo: `${inviteRedirectBase(data.origin, process.env["SITE_URL"])}/set-password` });
     if (error) {
       console.error("[accounts] invite email failed", { status: error.status, code: error.code, message: error.message });
       throw new Error(`Invite email could not be sent: ${error.message}`);

@@ -9,7 +9,9 @@ export const Route = createFileRoute("/_authenticated/shopping")({
 });
 
 function Shopping() {
+  const { isAdmin } = Route.useRouteContext();
   const s = useStore();
+  if (!isAdmin) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Only the bar admin can use the shopping list.</p></main>;
   const items = s.shopping.map((n) => s.ingredients.find((i) => i.name === n) ?? { name: n, price: null, category: "Other" });
   const total = items.reduce((t, i) => t + (i.price ?? 0), 0);
   const unpriced = items.filter((i) => i.price == null).length;

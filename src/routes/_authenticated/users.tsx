@@ -99,7 +99,7 @@ function Users() {
         )}
         {invite ? <p className="self-center text-sm text-muted-foreground">They'll get an email to choose a password.</p> : <input className="field" type="text" required minLength={6} placeholder="Starting password" value={password} onChange={(e) => setPassword(e.target.value)} />}
         <button className="btn" disabled={add.isPending}>{add.isPending ? "Creating…" : invite ? "Send invite" : "Create account"}</button>
-        <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={invite} onChange={(e) => setInvite(e.target.checked)} /> Email them an invite (untick to set a password yourself; no email is sent)</label>
+        {isAdmin && <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={invite} onChange={(e) => setInvite(e.target.checked)} /> Email them an invite (untick to set a password yourself; no email is sent)</label>}
         {noVenues && <p className="text-sm text-primary sm:col-span-2">Add a venue on the Venues page first, so staff have menus to see.</p>}
       </form>
       <ul className="panel divide-y divide-border p-0">
@@ -108,7 +108,8 @@ function Users() {
           const known = (ROLES as readonly string[]).includes(u.role);
           const uRole = known ? (u.role as Role) : null;
           const admin = uRole === "admin";
-          const editable = u.id !== user.id && !!uRole && !admin && (isAdmin || canManageRole(role, uRole));
+          // A Super Admin can give a role to an account that has none; the server refuses this for a Venue Manager.
+          const editable = u.id !== user.id && !admin && (isAdmin || (!!uRole && canManageRole(role, uRole)));
           return (
             <li key={u.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
               <div className="min-w-0">
@@ -119,10 +120,11 @@ function Users() {
                 {isAdmin && !admin && !u.venueId && <p className="text-xs text-primary">Not linked to a venue: they can't see any menus yet.</p>}
               </div>
               <div className="flex items-center gap-2">
-                {editable && uRole && (
-                  <select className="field py-1 text-sm" aria-label={`Role for ${u.email}`} value={uRole} disabled={setRole.isPending}
+                {editable && (
+                  <select className="field py-1 text-sm" aria-label={`Role for ${u.email}`} value={uRole ?? ""} disabled={setRole.isPending}
                     onChange={(e) => setRole.mutate({ id: u.id, role: e.target.value as Role })}>
-                    {!roles.includes(uRole) && <option value={uRole}>{roleLabel[uRole]}</option>}
+                    {!uRole && <option value="" disabled>No role</option>}
+                    {uRole && !roles.includes(uRole) && <option value={uRole}>{roleLabel[uRole]}</option>}
                     {roles.map((r) => <option key={r} value={r}>{roleLabel[r]}</option>)}
                   </select>
                 )}

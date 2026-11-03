@@ -45,11 +45,13 @@ export const TEST_INGREDIENT = { name: "Test Gin (made up)", category: "Spirit",
 export const TEST_ONE_ITEM = { name: "Test Vodka One", category: "Spirit", abv: 40, price: 11.11, bottleMl: 700, supplier: "Test Supplier", itemCode: "TST-002" };
 /** On Test Two's stock list only, and on no menu. */
 export const TEST_TWO_ITEM = { name: "Test Red Two", category: "Wine", abv: 13, price: 22.22, bottleMl: 750, supplier: "Test Supplier", itemCode: "TST-003" };
-export const TEST_COCKTAIL = { id: "test-sour", name: "Test Sour", glass: "Coupe", method: "Shake", tags: [], ingredients: [{ name: TEST_INGREDIENT.name, amount: 50, unit: "ml", optional: false }], steps: "Shake.", section: TEST_MENU };
+/** A supplier named on a recipe line: visible to every role, unlike an ingredient's supplier. */
+export const TEST_RECIPE_SUPPLIER = "Recipe Line Maker";
+export const TEST_COCKTAIL = { id: "test-sour", name: "Test Sour", glass: "Coupe", method: "Shake", tags: [], ingredients: [{ name: TEST_INGREDIENT.name, amount: 50, unit: "ml", optional: false, supplier: TEST_RECIPE_SUPPLIER }], steps: "Shake.", section: TEST_MENU };
 export const TEST_WINE = { id: "test-white", name: "Test White", producer: "Test Cellars", region: "Testshire", country: "UK", tags: [], pairings: [{ course: "One", dish: "Test", locations: ["All locations"] }], section: TEST_MENU, abv: 12, price: 33.33, bottleMl: 750 };
 /** A stock wine: visible only to the venue holding TEST_TWO_ITEM. */
 export const TEST_TWO_WINE = { id: "test-red-two", name: "Test Red", producer: "Test Cellars", region: "Testshire", country: "UK", tags: [], pairings: [], section: "Stock wines", abv: 13, price: 22.22, bottleMl: 750, stockItem: TEST_TWO_ITEM.name };
-/** Every cost-related value in the seeded bar. None may reach a role without seeCosts, or a customer. */
+/** Every cost, ingredient supplier and item code in the seeded bar. None may reach a role without seeCosts, or a customer. */
 export const TEST_COST_MARKERS = ["9.99", "11.11", "22.22", "33.33", "Test Supplier", "TST-"];
 export const testBarState = (venues: Record<TestVenue, string>) => ({
   ingredients: [TEST_INGREDIENT, TEST_ONE_ITEM, TEST_TWO_ITEM],

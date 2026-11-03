@@ -21,8 +21,10 @@ export function planTotals(counts: Record<string, number>, s: ReturnType<typeof 
 }
 
 function Planner() {
+  const { isAdmin } = Route.useRouteContext();
   const s = useStore();
   const [counts, setCounts] = useState<Record<string, number>>({});
+  if (!isAdmin) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Only the bar admin can use the party planner.</p></main>;
   const totals = planTotals(counts, s);
   const rows = Object.entries(totals).map(([name, ml]) => {
     const ing = s.ingredients.find((i) => i.name === name);

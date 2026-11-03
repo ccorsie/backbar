@@ -10,9 +10,11 @@ export const Route = createFileRoute("/_authenticated/menu")({
 });
 
 function Menu() {
+  const { isAdmin } = Route.useRouteContext();
   const s = useStore();
   const [target, setTarget] = useState(20);
   const [preview, setPreview] = useState(false);
+  if (!isAdmin) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Only the bar admin can manage the price list.</p></main>;
   const items = s.menu.map((m) => ({ ...m, c: s.cocktails.find((x) => x.id === m.cocktailId)! })).filter((m) => m.c);
 
   const csv = () => {

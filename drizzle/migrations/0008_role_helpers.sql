@@ -1,4 +1,4 @@
--- Additive only: role helpers, a manager read policy, and the two existing staff accounts become venue managers.
+-- Additive only: role helpers, a manager read policy, and the three existing staff accounts become venue managers.
 CREATE OR REPLACE FUNCTION public.my_role() RETURNS public.app_role
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
 AS $$ SELECT r.role FROM public.user_roles r WHERE r.user_id = auth.uid() ORDER BY r.role LIMIT 1 $$;
@@ -16,4 +16,4 @@ CREATE POLICY "Managers read own venue members" ON public.venue_members FOR SELE
   USING (public.has_venue_role(venue_id, '{venue_manager}'));
 
 UPDATE public.user_roles SET role = 'venue_manager'
-WHERE role = 'viewer' AND user_id IN (SELECT id FROM auth.users WHERE email IN ('ccorsie11@gmail.com', 'listo0502@gmail.com'));
+WHERE role = 'viewer' AND user_id IN (SELECT id FROM auth.users WHERE email IN ('ccorsie11@gmail.com', 'listo0502@gmail.com', 'ccorsie@proton.me'));

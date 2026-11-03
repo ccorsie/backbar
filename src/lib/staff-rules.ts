@@ -31,6 +31,12 @@ export function checkStaffChange(actor: Actor, change: StaffChange): void {
   }
 }
 
+/** Where an invite link may lead: the browser's origin only if it's one of our own sites, otherwise the main site. Never trusts the browser's value. */
+export function inviteRedirectBase(origin: string, siteUrl?: string): string {
+  const allowed = [(siteUrl || "https://backbar.uk").replace(/\/+$/, ""), "https://camserver.tail7e9969.ts.net"];
+  return allowed.includes(origin) ? origin : allowed[0]!;
+}
+
 /** Minimal slice of a Supabase client that replaceRole needs. */
 type RolesDb = { from: (t: "user_roles") => any };
 

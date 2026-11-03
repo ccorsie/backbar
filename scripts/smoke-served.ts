@@ -5,6 +5,7 @@
  *   RBAC_TEST_URL=... RBAC_TEST_PUBLISHABLE_KEY=... RBAC_TEST_SECRET_KEY=... RBAC_TEST_PASSWORD_SEED=... bun scripts/smoke-served.ts
  *
  * Refuses to start unless everything points at the test project. The server gets its env explicitly, for that process only, and never reads a .env file.
+ * Production runs Node 22, but Node isn't on this PC, so this runs the same build with Bun.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, openSync, readdirSync, readFileSync } from "node:fs";

@@ -1,13 +1,13 @@
 // @vitest-environment node
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Role } from "@/lib/permissions";
 import { replaceRole } from "@/lib/staff-rules";
 import { createStaffAs, deleteUserAs, listUsersAs, setStaffRoleAs, type AuthContext } from "@/lib/users.server";
 import { publicMenu, submitRequestAs, venueBarFor } from "@/lib/venues.server";
-import { isTestProjectUrl, TEST_COCKTAIL, TEST_COST_MARKERS, TEST_INGREDIENT, TEST_ONE_ITEM, TEST_TWO_ITEM, TEST_TWO_WINE, TEST_WINE, testAccounts, testPassword, venueNames, type TestAccount, type TestVenue } from "./rbac-fixtures";
+import { isTestProjectUrl, TEST_COCKTAIL, TEST_COST_MARKERS, TEST_INGREDIENT, TEST_ONE_ITEM, TEST_RECIPE_SUPPLIER, TEST_TWO_ITEM, TEST_TWO_WINE, TEST_WINE, testAccounts, testPassword, venueNames, type TestAccount, type TestVenue } from "./rbac-fixtures";
 
 // Opt-in: runs against the disposable back-bar-test project seeded by scripts/seed-rbac-test.ts. Only that project is allowed.
 const url = process.env["RBAC_TEST_URL"];
@@ -360,7 +360,7 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
       }
       return { id, email };
     };
-    const staffInput = (email: string, role: Role, extra: { venueId?: string } = {}) => ({ email, password: pw(email), invite: false, origin: "http://localhost:3000", role, ...extra });
+    const staffInput = (email: string, role: Role, extra: { venueId?: string; invite?: boolean } = {}) => ({ email, password: pw(email), invite: false, origin: "http://localhost:3000", role, ...extra });
     const adminId = () => ids.get("admin")!;
 
     describe("staff who can't manage accounts", () => {
@@ -445,14 +445,31 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
       it.each([["exact", (e: string) => e], ["upper case", (e: string) => e.toUpperCase()]] as const)("refuses an email that exists at another venue (%s), and that person stays put", async (_, form) => {
         const ctx = await as("manager1");
         const person = accountEmail("viewer2");
-        await expect(createStaffAs(ctx, staffInput(form(person), "bartender"))).rejects.toThrow("That email already has an account. Nothing was changed.");
+        await expect(createStaffAs(ctx, staffInput(form(person), "bartender", { invite: true }))).rejects.toThrow("That email already has an account. Nothing was changed.");
         expect(await venueOf(ids.get("viewer2")!)).toEqual([venueId.two]);
         expect(await rolesOf(ids.get("viewer2")!)).toEqual(["viewer"]);
         expect((await signIn(person, pw(person))).error).toBeNull();
       });
-      it("ignores another venue's id in the payload: the new account lands at the manager's own venue", async () => {
+      it("refuses a password account, with nothing created", async () => {
         const email = tmpEmail();
-        expect(await createStaffAs(await as("manager1"), staffInput(email, "bartender", { venueId: venueId.two }))).toEqual({ emailed: false });
+        await expect(createStaffAs(await as("manager1"), staffInput(email, "bartender"))).rejects.toThrow("Venue Managers can only invite staff by email.");
+        expect(await accountId(email)).toBeUndefined();
+      });
+      // The email itself can't be sent in tests, so only the send is replaced: it makes the account Supabase would make. Everything around it is the real logic.
+      it("ignores another venue's id in the payload, and never trusts the browser's origin for the invite link", async () => {
+        const email = tmpEmail();
+        const send = vi.spyOn(supabaseAdmin.auth.admin, "inviteUserByEmail").mockImplementation(async (to) => {
+          const made = await svc.auth.admin.createUser({ email: to, password: pw(to), email_confirm: true, app_metadata: { created_by_admin: true } });
+          if (made.error) throw new Error(made.error.message);
+          return { data: { user: made.data.user }, error: null };
+        });
+        try {
+          const input = { ...staffInput(email, "bartender", { venueId: venueId.two, invite: true }), origin: "https://evil.example" };
+          expect(await createStaffAs(await as("manager1"), input)).toEqual({ emailed: true });
+          expect(send).toHaveBeenCalledWith(email, { redirectTo: "https://backbar.uk/set-password" });
+        } finally {
+          send.mockRestore();
+        }
         const id = (await accountId(email))!;
         expect(await venueOf(id)).toEqual([venueId.one]);
         expect(await rolesOf(id)).toEqual(["bartender"]);
@@ -487,6 +504,15 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         expect(extra.error).toBeNull();
         await setStaffRoleAs(await as("manager1"), { id: t.id, role: "viewer" });
         expect(await rolesOf(t.id)).toEqual(["viewer"]);
+      });
+      it("a Super Admin can give a role to an account with none; a Venue Manager can't", async () => {
+        const t = await tmp("viewer", "one");
+        const clear = await svc.from("user_roles").delete().eq("user_id", t.id);
+        expect(clear.error).toBeNull();
+        await expect(setStaffRoleAs(await as("manager1"), { id: t.id, role: "bartender" })).rejects.toThrow("You can't manage that account.");
+        expect(await rolesOf(t.id)).toEqual([]);
+        await setStaffRoleAs(await as("admin"), { id: t.id, role: "bartender" });
+        expect(await rolesOf(t.id)).toEqual(["bartender"]);
       });
       it("a Super Admin can change staff at any venue, but not themselves or another Super Admin", async () => {
         const ctx = await as("admin");
@@ -551,10 +577,11 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { visit(k, x); walk(x, visit); }
       };
       // price stays on ingredients and wines as null, which is what "unknown" means to the app; it must never hold a value.
-      const noCosts = (body: unknown) => {
+      // Supplier names on recipe lines are meant for every role, so cocktails are checked for those separately.
+      const noCosts = (body: Awaited<ReturnType<typeof venueBarFor>>) => {
         const json = JSON.stringify(body);
         for (const m of TEST_COST_MARKERS) expect(json).not.toContain(m);
-        walk(body, (k, x) => {
+        walk({ ...body, state: { ...body.state, cocktails: [] } }, (k, x) => {
           expect(k).not.toMatch(/supplier|itemcode/i);
           if (/price|cost/i.test(k)) expect(x, k).toBeNull();
         });
@@ -562,7 +589,7 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
       const stockNames = (b: Awaited<ReturnType<typeof venueBarFor>>) => b.state!.venueStock!.rows.map((r) => r.name).sort();
       const qtyOf = (b: Awaited<ReturnType<typeof venueBarFor>>, name: string) => b.state!.venueStock!.rows.find((r) => r.name === name)?.qty;
 
-      it("a Venue Manager gets prices for their own venue only, and never suppliers or item codes", async () => {
+      it("a Venue Manager gets prices, suppliers and item codes for their own venue only", async () => {
         const b = await venueBarFor(await as("manager1"));
         expect(b.role).toBe("venue_manager");
         expect(b.venue).toEqual({ id: venueId.one, name: venueNames.one });
@@ -571,15 +598,18 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         const rows = b.state!.venueStock!.rows;
         expect(rows.find((r) => r.name === TEST_INGREDIENT.name)?.price).toBe(9.99);
         expect(rows.find((r) => r.name === TEST_ONE_ITEM.name)?.price).toBe(11.11); // on the venue's list, on no menu
+        expect(b.state!.ingredients.find((i) => i.name === TEST_INGREDIENT.name)).toMatchObject({ supplier: TEST_INGREDIENT.supplier, itemCode: TEST_INGREDIENT.itemCode });
+        expect(b.state!.cocktails[0]?.ingredients[0]?.supplier).toBe(TEST_RECIPE_SUPPLIER);
+        expect(JSON.stringify(rows)).not.toMatch(/supplier|itemcode/i);
         const json = JSON.stringify(b);
-        for (const m of ["22.22", TEST_TWO_ITEM.name, TEST_TWO_WINE.name, "Test Supplier", "TST-"]) expect(json).not.toContain(m);
-        walk(b, (k) => expect(k).not.toMatch(/supplier|itemcode/i));
+        for (const m of ["22.22", TEST_TWO_ITEM.name, TEST_TWO_WINE.name, TEST_TWO_ITEM.itemCode]) expect(json).not.toContain(m);
       });
       it.each([["supervisor1", "supervisor", "one"], ["bartender1", "bartender", "one"], ["viewer1", "viewer", "one"], ["supervisor2", "supervisor", "two"], ["bartender2", "bartender", "two"], ["viewer2", "viewer", "two"]] as const)("%s gets no price, supplier or item code anywhere", async (k, role, v) => {
         const b = await venueBarFor(await as(k));
         expect(b.role).toBe(role);
         expect(b.venue?.id).toBe(venueId[v]);
         expect(b.state!.cocktails.map((c) => c.id)).toEqual([TEST_COCKTAIL.id]);
+        expect(b.state!.cocktails[0]?.ingredients[0]?.supplier).toBe(TEST_RECIPE_SUPPLIER);
         expect(JSON.stringify(b.state!.venueStock)).not.toMatch(/price/i);
         noCosts(b);
       });

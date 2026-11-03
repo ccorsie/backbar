@@ -13,7 +13,8 @@ export const statusLabel: Record<Status, string> = { submitted: "Submitted", in_
 export const venueLocation = (name: string) => name.replace(/^Six by Nico\s+/i, "");
 
 /** The slice of the bar a venue may see: only cocktails on its menus, the ingredients they use,
- *  the wines poured at its site or held on its own stock list, and that stock list. Costs only when opts.costs is true; never suppliers or item codes. */
+ *  the wines poured at its site or held on its own stock list, and that stock list. Prices and ingredient suppliers and item codes only when opts.costs is true.
+ *  Supplier names on recipe lines stay visible to every role. */
 export function venueView(s: State, menus: string[], venue?: { id: string; name: string }, opts: { costs?: boolean } = {}): State {
   const costs = opts.costs === true;
   const cocktails = s.cocktails.filter((c) => menus.includes(c.section || "Classics"));
@@ -26,7 +27,11 @@ export function venueView(s: State, menus: string[], venue?: { id: string; name:
       if (w.section === STOCK_WINES) return !!w.stockItem && !!own?.items[w.stockItem];
       return menus.includes(w.section || "Classics") && (!venue || poursAt(w, venueLocation(venue.name)));
     }).map((w) => ({ ...w, price: costs ? w.price : null })),
-    ingredients: s.ingredients.filter((i) => used.has(i.name)).map(({ supplier: _s, itemCode: _c, ...i }) => ({ ...i, price: costs ? i.price : null })),
+    ingredients: s.ingredients.filter((i) => used.has(i.name)).map((i) => {
+      if (costs) return i;
+      const { supplier: _s, itemCode: _c, ...rest } = i;
+      return { ...rest, price: null };
+    }),
     shelf: s.shelf.filter((n) => used.has(n)),
     sections: s.sections.filter((x) => menus.includes(x)),
     stock: [], venueStock: venue ? venueStock(s, venue.id, { costs }) : null, collections: [], menu: [], shopping: [], favs: [], ratings: {}, notes: {},

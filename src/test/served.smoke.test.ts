@@ -52,6 +52,12 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
     return (fromCrossJSON(JSON.parse(r.text), { refs: new Map() }) as { result: T }).result;
   };
   const token = (k: string) => tokens.get(k)!;
+  const menuToken = async () => {
+    const c = createClient(url!, key!, { auth: { persistSession: false, autoRefreshToken: false }, global: { headers: { Authorization: `Bearer ${token("admin")}` } } });
+    const { data, error } = await c.from("venues").select("public_token").eq("name", venueNames.one).single();
+    if (error) throw new Error(error.message);
+    return data.public_token as string;
+  };
 
   beforeAll(async () => {
     readFnIds();
@@ -101,12 +107,29 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
       await refused(await call("submitRequest", { token: token("viewer1"), data: { lines: [{ kind: "cocktail", id: TEST_COCKTAIL.id, qty: 1 }], notes: "", clientKey: "rbac-smoke-viewer" } }), "Your role can't submit requests.");
     });
     it("the public menu is served with no sign-in and no prices", async () => {
-      const c = createClient(url!, key!, { auth: { persistSession: false, autoRefreshToken: false }, global: { headers: { Authorization: `Bearer ${token("admin")}` } } });
-      const { data, error } = await c.from("venues").select("public_token").eq("name", venueNames.one).single();
-      expect(error).toBeNull();
-      const r = await call("getPublicMenu", { data: { token: data!.public_token } });
+      const r = await call("getPublicMenu", { data: { token: await menuToken() } });
       expect(result<{ venue: string }>(r).venue).toBe(venueNames.one);
       expect(r.text).not.toMatch(/price|qty|supplier/i);
+    });
+  });
+
+  describe("page loads", () => {
+    const load = async (to: string) => {
+      const res = await fetch(`${base}${to}`);
+      return { status: res.status, html: await res.text() };
+    };
+    it.each(["/", "/home"])("%s serves the app shell", async (to) => {
+      const { status, html } = await load(to);
+      expect(status).toBe(200);
+      expect(html).toContain("<html");
+      expect(html).not.toContain("This page didn't load");
+    });
+    it("/m/<token> renders the venue's menu on the server, with no costs", async () => {
+      const { status, html } = await load(`/m/${await menuToken()}`);
+      expect(status).toBe(200);
+      expect(html).toContain(venueNames.one);
+      expect(html).toContain(TEST_COCKTAIL.name);
+      for (const m of TEST_COST_MARKERS) expect(html).not.toContain(m);
     });
   });
 

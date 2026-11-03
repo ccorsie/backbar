@@ -96,7 +96,7 @@ function Venues() {
                   </button>
                 );
               })}
-              {viewers.length === 0 && <p className="text-sm text-muted-foreground">Create read-only accounts on the Accounts page first.</p>}
+              {viewers.length === 0 && <p className="text-sm text-muted-foreground">Create staff accounts on the Accounts page first.</p>}
             </div>
           </section>
         ))}

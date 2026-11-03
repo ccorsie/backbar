@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ROLES, type Role } from "@/lib/permissions";
-import { checkStaffChange, replaceRole, type Actor } from "@/lib/staff-rules";
+import { checkStaffChange, inviteRedirectBase, replaceRole, type Actor } from "@/lib/staff-rules";
 
 const V1 = "11111111-1111-1111-1111-111111111111";
 const V2 = "22222222-2222-2222-2222-222222222222";
@@ -149,5 +149,21 @@ describe("replaceRole", () => {
     await expect(replaceRole(db, "u1", "admin")).rejects.toThrow();
     await expect(replaceRole(db, "u1", "root" as Role)).rejects.toThrow();
     expect(calls).toEqual([]);
+  });
+});
+
+describe("inviteRedirectBase", () => {
+  it("keeps an origin on the list", () => {
+    expect(inviteRedirectBase("https://backbar.uk")).toBe("https://backbar.uk");
+    expect(inviteRedirectBase("https://camserver.tail7e9969.ts.net")).toBe("https://camserver.tail7e9969.ts.net");
+    expect(inviteRedirectBase("https://my.site", "https://my.site/")).toBe("https://my.site");
+  });
+  it("uses the first entry for anything else", () => {
+    for (const o of ["https://evil.example", "https://backbar.uk.evil.example", "http://backbar.uk", "https://backbar.uk/", ""]) expect(inviteRedirectBase(o)).toBe("https://backbar.uk");
+    expect(inviteRedirectBase("https://evil.example", "https://my.site")).toBe("https://my.site");
+  });
+  it("SITE_URL replaces the default rather than adding to it", () => {
+    expect(inviteRedirectBase("https://backbar.uk", "https://my.site")).toBe("https://my.site");
+    expect(inviteRedirectBase("https://camserver.tail7e9969.ts.net", "https://my.site")).toBe("https://camserver.tail7e9969.ts.net");
   });
 });

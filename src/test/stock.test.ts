@@ -146,12 +146,17 @@ describe("venue stock access", () => {
     expect(snapshotBasket(venueView(bar, [], aberdeen), [line])[0]?.name).toBe("House Red");
     expect(() => snapshotBasket(venueView(bar, [], leeds), [line])).toThrow();
   });
-  it("keeps prices for roles that see costs, but never supplier or item code", () => {
-    const v = venueView(bar, ["Classics", "AMM"], aberdeen, { costs: true });
+  it("keeps prices, suppliers and item codes for roles that see costs, in the ingredients only", () => {
+    const stocked = { ...bar, ingredients: bar.ingredients.map((i) => ({ ...i, supplier: "Tan&Ns", itemCode: "X-1" })) };
+    const v = venueView(stocked, ["Classics", "AMM"], aberdeen, { costs: true });
     expect(v.ingredients[0]?.price).not.toBeNull();
     expect(v.wines.map((w) => w.price)).toEqual([7]);
-    expect(JSON.stringify({ ...v, cocktails: [] })).not.toMatch(/Tan&Ns|X-1/);
-    expect(venueView(bar, ["Classics"], aberdeen, { costs: false }).ingredients.every((i) => i.price === null)).toBe(true);
+    expect(v.ingredients[0]).toMatchObject({ supplier: "Tan&Ns", itemCode: "X-1" });
+    expect(JSON.stringify(v.venueStock)).not.toMatch(/Tan&Ns|X-1/);
+    const staff = venueView(stocked, ["Classics", "AMM"], aberdeen, { costs: false });
+    expect(staff.ingredients.length).toBeGreaterThan(0);
+    expect(staff.ingredients.every((i) => i.price === null)).toBe(true);
+    expect(JSON.stringify({ ...staff, cocktails: [] })).not.toMatch(/Tan&Ns|X-1/);
   });
   it("costs show a price even for an item no ticked menu uses, without other venues' data", () => {
     const rows = venueView(bar, [], aberdeen, { costs: true }).venueStock!.rows;
