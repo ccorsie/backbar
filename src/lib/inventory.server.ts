@@ -102,7 +102,7 @@ export async function getIngredientsAs(ctx: AuthContext): Promise<Ingredient[]> 
 export async function getOverviewAs(ctx: AuthContext, requested: VenueScope): Promise<{ scope: VenueScope; rows: OverviewRow[] }> {
   const { scope } = await effectiveScope(ctx, requested);
   if (!scope) return { scope: { kind: "all" }, rows: [] };
-  const select = "id, venue_id, product, unit, qty, min_qty, ingredient_id, venue_ingredient_costs(price), venues!inner(name, deleted_at), ingredients!inner(name, category, organisation_id, organisations(name))";
+  const select = "id, venue_id, product, unit, qty, min_qty, ingredient_id, venue_ingredient_costs(price), venues!inner(name, deleted_at), ingredients!inner(name, category, organisation_id, organisations(name), ingredient_costs(reference_price))";
   const rows = await fetchAll<any>((from, to) => {
     let q = ctx.supabase.from("venue_ingredients").select(select).is("removed_at", null).is("venues.deleted_at", null);
     if (scope.kind === "venue") q = q.eq("venue_id", scope.id);
@@ -117,6 +117,7 @@ export async function getOverviewAs(ctx: AuthContext, requested: VenueScope): Pr
         id: r.id, venueId: r.venue_id, venueName: r.venues.name, organisationId: r.ingredients.organisation_id, organisationName: r.ingredients.organisations?.name ?? "", ingredientId: r.ingredient_id,
         name: r.ingredients.name, category: r.ingredients.category, product: r.product, unit: r.unit, qty: num(r.qty), minQty: num(r.min_qty),
         ...(c ? { price: num(c.price) } : {}),
+        ...(r.ingredients.ingredient_costs ? { referencePrice: num(r.ingredients.ingredient_costs.reference_price) } : {}),
       };
     }),
   };

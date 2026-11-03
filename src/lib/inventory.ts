@@ -77,7 +77,7 @@ export const scopeParam = (s: VenueScope): string => (s.kind === "all" ? "all" :
 export type OverviewRow = {
   id: string; venueId: string; venueName: string; organisationId: string; organisationName: string;
   ingredientId: string; name: string; category: string | null; product: string | null; unit: string | null;
-  qty: number | null; minQty: number | null; price?: number | null;
+  qty: number | null; minQty: number | null; price?: number | null; referencePrice?: number | null;
 };
 
 /** Low means below a minimum that exists. Not counted is never low. */
@@ -107,7 +107,7 @@ export function summarise(rows: readonly OverviewRow[]): OverviewTotals {
     u.qty += r.qty;
     units.set(key, u);
     // Stock is counted in packs ("12x330ml"), so value goes through stockValue, the same sum the Home page makes.
-    const v = stockValue({ qty: r.qty, unit: r.unit ?? undefined }, r.price);
+    const v = stockValue({ qty: r.qty, unit: r.unit ?? undefined }, r.price ?? r.referencePrice);
     if (v !== null) { value += v; valued++; } else unpriced++;
   }
   const quantities = [...units.values()].sort((a, b) => (a.unit === null ? 1 : b.unit === null ? -1 : a.unit.localeCompare(b.unit)));
@@ -181,4 +181,12 @@ export const item = (d: any, nameOptional = false) => ({ venueId: id(d?.venueId,
 export function validateRequestStockItem(d: any) {
   const existing = d?.venueIngredientId ? id(d.venueIngredientId) : undefined;
   return { ...item(d, existing !== undefined), quantity: reqNum(d?.quantity, "Quantity"), venueIngredientId: existing };
+}
+
+/** What the request dialog still needs, or "" when it can be sent. A request needs a quantity above 0. An approver adding a new item (direct) may leave it blank, so the item starts Not counted, or give 0 or more. */
+export function requestItemProblem(d: { existing: boolean; direct: boolean; name: string; quantity: string }): string {
+  if (!d.existing && !d.name.trim()) return "Enter a name.";
+  const q = d.quantity.trim();
+  if (d.direct) return q === "" || (Number.isFinite(Number(q)) && Number(q) >= 0) ? "" : "Enter a quantity of 0 or more, or leave it blank.";
+  return q !== "" && Number.isFinite(Number(q)) && Number(q) > 0 ? "" : "Enter a quantity above 0.";
 }

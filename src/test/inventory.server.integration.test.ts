@@ -278,7 +278,7 @@ describe.skipIf(!url || !key || !seed || !secret)("inventory server layer on the
       const mine = await getOverviewAs(m, { kind: "venue", id: venueId.one });
       expect(mine.rows.find((r) => r.id === id)).toMatchObject({ qty: 1.5, unit: "12x330ml", price: 2 });
       expect(summarise(mine.rows.filter((r) => r.id === id)).value).toBe(36); // 1.5 packs x 12 x 2, not 1.5 x 2
-      const home = (rows: typeof mine.rows) => rows.reduce((t, r) => t + (stockValue({ qty: r.qty, unit: r.unit ?? undefined }, r.price) ?? 0), 0);
+      const home = (rows: typeof mine.rows) => rows.reduce((t, r) => t + (stockValue({ qty: r.qty, unit: r.unit ?? undefined }, r.price ?? r.referencePrice) ?? 0), 0);
       expect(summarise(mine.rows).value).toBeCloseTo(home(mine.rows), 6);
       const all = (await getOverviewAs(await as("admin"), { kind: "all" })).rows;
       expect(summarise(all).value).toBeCloseTo(home(all), 6);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { stockValue } from "@/lib/stock";
-import { byIngredient, CONFLICT_MESSAGE, DENIED_MESSAGE, isConflict, isLow, mapInventoryError, parseScope, scopeParam, summarise, validateRequestStockItem, type OverviewRow } from "@/lib/inventory";
+import { byIngredient, CONFLICT_MESSAGE, DENIED_MESSAGE, isConflict, isLow, mapInventoryError, parseScope, scopeParam, requestItemProblem, summarise, validateRequestStockItem, type OverviewRow } from "@/lib/inventory";
 
 const ID = "3f2c1d4e-1111-4222-8333-444455556666";
 const row = (o: Partial<OverviewRow> & { venueId: string; name: string }): OverviewRow => ({
@@ -139,5 +139,32 @@ describe("error mapping", () => {
     expect(isConflict(c)).toBe(true);
     expect(isConflict(new Error("other"))).toBe(false);
     expect(mapInventoryError({ code: "XX000", message: "boom" }).message).toBe("Something went wrong saving that. Try again.");
+  });
+});
+
+describe("summarise price fallback (same as the single-venue table)", () => {
+  it("uses the reference price where the venue has none, only for rows that carry costs", () => {
+    const t = summarise([row({ venueId: "a", name: "A", qty: 2, price: 3, referencePrice: 99 }), row({ venueId: "a", name: "B", qty: 2, price: null, referencePrice: 5 }), row({ venueId: "a", name: "C", qty: 2 })]);
+    expect(t.value).toBe(6 + 10);
+    expect(t.unpriced).toBe(1);
+  });
+});
+
+describe("requestItemProblem", () => {
+  const base = { existing: false, direct: false, name: "Gin", quantity: "" };
+  it("a request needs a quantity above 0", () => {
+    expect(requestItemProblem(base)).toMatch(/quantity/i);
+    expect(requestItemProblem({ ...base, quantity: "0" })).toMatch(/quantity/i);
+    expect(requestItemProblem({ ...base, quantity: "3" })).toBe("");
+  });
+  it("an approver adding a new item may leave the quantity blank (Not counted), or give 0 or more", () => {
+    expect(requestItemProblem({ ...base, direct: true })).toBe("");
+    expect(requestItemProblem({ ...base, direct: true, quantity: "0" })).toBe("");
+    expect(requestItemProblem({ ...base, direct: true, quantity: "-1" })).toMatch(/quantity/i);
+    expect(requestItemProblem({ ...base, direct: true, quantity: "x" })).toMatch(/quantity/i);
+  });
+  it("a new item needs a name; a quantity change for an existing item always needs a quantity above 0", () => {
+    expect(requestItemProblem({ ...base, name: " ", quantity: "1" })).toMatch(/name/i);
+    expect(requestItemProblem({ existing: true, direct: false, name: "", quantity: "" })).toMatch(/quantity/i);
   });
 });

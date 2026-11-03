@@ -177,10 +177,10 @@ function VenueStockTable({ venueId, venueName }: { venueId: string; venueName: s
 
   const mark = (id: string, v: string | null) => setState((p) => { const n = { ...p }; if (v === null) delete n[id]; else n[id] = v; return n; });
   const patch = (id: string, f: (r: CatalogueRow) => CatalogueRow) => qc.setQueryData<CatalogueRow[]>(key, (old) => old?.map((r) => (r.id === id ? f(r) : r)));
-  const failed = (id: string, what: string, e: unknown) => {
+  const failed = (id: string, what: string, e: unknown, typed?: string) => {
     if (isConflict(e)) {
       // Someone else got there first: say so, drop what was typed and show the current number.
-      toast.error("Quantity changed by someone else", { description: (e as Error).message });
+      toast.error("Quantity changed by someone else", { description: `${(e as Error).message}${typed ? ` You had typed ${typed}; enter it again if it is still right.` : ""}` });
       setQd((p) => { const n = { ...p }; delete n[id]; return n; });
       mark(id, null);
       void qc.invalidateQueries({ queryKey: ["inventory"] });
@@ -203,7 +203,7 @@ function VenueStockTable({ venueId, venueName }: { venueId: string; venueName: s
       toast.success(`${r.name} set to ${n}`);
       void qc.invalidateQueries({ queryKey: ["inventory"] });
       setTimeout(() => setState((p) => (p[r.id] === "saved" ? (({ [r.id]: _x, ...rest }) => rest)(p) : p)), 2500);
-    } catch (e) { failed(r.id, "Quantity", e); }
+    } catch (e) { failed(r.id, "Quantity", e, v.trim()); }
   };
   const saveMin = async (r: CatalogueRowV, v: string) => {
     const min = v.trim() === "" ? null : Number(v);
