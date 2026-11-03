@@ -13,7 +13,7 @@ import { hasPendingSave, loadBar, money, recommendations, refreshIngredients, se
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { addLibraryIngredients, getCatalogue, getOverview, removeVenueIngredient, renameImpact, renameIngredient, restoreVenueIngredient, updateIngredient, updateVenueIngredient } from "@/lib/inventory.functions";
-import { byIngredient, menuIngredientNames, missingFromCatalogue, normName, parseScope, recipesUsing, scopeParam, type CatalogueRow, type OverviewRow, type VenueScope } from "@/lib/inventory";
+import { byIngredient, holdersByName, holdingLabel, menuIngredientNames, missingAction, missingFromCatalogue, normName, parseScope, recipesUsing, scopeParam, type CatalogueRow, type OverviewRow, type VenueScope } from "@/lib/inventory";
 import { scopeLabel, type PickerOrg, type PickerVenue } from "@/lib/venue-picker";
 import { stockStatus, stockStatusLabel } from "@/lib/stock";
 import { can } from "@/lib/permissions";
@@ -95,8 +95,8 @@ function Ingredients() {
       </div>
 
       {scope.kind === "all" ? <LibraryView q={q} onlyShelf={onlyShelf} onPick={choose} />
-        : scope.kind === "org" ? <BrandView scope={scope} q={q} onPick={choose} />
-        : <VenueCatalogue venueId={scope.id} venueName={isAdmin ? venues.find((v) => v.id === scope.id)?.name ?? "this venue" : myVenue?.name ?? "your venue"} menus={isAdmin ? venues.find((v) => v.id === scope.id)?.menus ?? null : null} q={q} onlyShelf={onlyShelf} />}
+        : scope.kind === "org" ? <BrandView scope={scope} q={q} onlyShelf={onlyShelf} onPick={choose} />
+        : <VenueCatalogue venueId={scope.id} venueName={isAdmin ? venues.find((v) => v.id === scope.id)?.name ?? "this venue" : myVenue?.name ?? "your venue"} menus={isAdmin ? venues.find((v) => v.id === scope.id)?.menus ?? null : null} menusState={!isAdmin ? "ok" : pickerQ.isError ? "error" : pickerQ.isLoading ? "loading" : "ok"} onMenusRetry={() => void pickerQ.refetch()} q={q} onlyShelf={onlyShelf} />}
     </main>
   );
 }
@@ -162,11 +162,9 @@ function LibraryView({ q, onlyShelf, onPick }: { q: string; onlyShelf: boolean; 
   const [newName, setNewName] = useState("");
   const [adding, setAdding] = useState(false);
   const overview = useQuery({ queryKey: ["inventory", "overview", "all"], queryFn: () => overviewFn({ data: { scope: "all" } }) });
-  const heldBy = useMemo(() => {
-    const m = new Map<string, ReturnType<typeof byIngredient>[number]["venues"]>();
-    for (const h of byIngredient(overview.data?.rows ?? [], { kind: "all" })) m.set(normName(h.name), h.venues);
-    return m;
-  }, [overview.data]);
+  // Keyed by exact name, the same grouping as the All Venues overview, so brands whose names differ only by case or spacing stay apart.
+  const heldBy = useMemo(() => holdersByName(overview.data?.rows ?? []), [overview.data]);
+  const holdersOf = (name: string): Holders => (overview.isLoading ? "loading" : overview.isError ? "error" : heldBy.get(name) ?? []);
   const list = s.ingredients.filter((i) => [i.name, i.product ?? ""].some((x) => x.toLowerCase().includes(q.toLowerCase())) && (!onlyShelf || s.shelf.includes(i.name)));
   const groups = byCategory(list, (i) => i.category);
   const add = async (name: string) => {
@@ -190,7 +188,7 @@ function LibraryView({ q, onlyShelf, onPick }: { q: string; onlyShelf: boolean; 
           <section key={cat}>
             <h2 className="label mb-3">{cat}</h2>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {items.map((i) => <LibraryCard key={i.name} i={i} holders={heldBy.get(normName(i.name)) ?? []} open={editing === i.name} onToggle={() => setEditing(editing === i.name ? null : i.name)} onPick={onPick} />)}
+              {items.map((i) => <LibraryCard key={i.name} i={i} holders={holdersOf(i.name)} open={editing === i.name} onToggle={() => setEditing(editing === i.name ? null : i.name)} onPick={onPick} />)}
             </div>
           </section>
         ))}
@@ -199,7 +197,14 @@ function LibraryView({ q, onlyShelf, onPick }: { q: string; onlyShelf: boolean; 
   );
 }
 
-function LibraryCard({ i, holders, open, onToggle, onPick }: { i: Ingredient; holders: { venueId: string; venueName: string; qty: number | null; unit: string | null; low: boolean; rowId: string }[]; open: boolean; onToggle: () => void; onPick: (s: VenueScope) => void }) {
+type Holders = ReturnType<typeof byIngredient>[number]["venues"] | "loading" | "error";
+const HolderChips = ({ name, venues, onPick }: { name: string; venues: ReturnType<typeof byIngredient>[number]["venues"]; onPick: (s: VenueScope) => void }) => (
+  <div className="mt-2 flex flex-wrap gap-1" aria-label={`Venues holding ${name}`}>
+    {venues.map((v) => <button key={v.rowId} className={`chip ${v.low || v.qty === 0 ? "chip-on" : ""}`} title={v.product ?? undefined} onClick={() => onPick({ kind: "venue", id: v.venueId })}>{holdingLabel(v)}: {v.qty === null ? "Not counted" : `${v.qty}${v.unit ? ` × ${v.unit}` : ""}`}</button>)}
+  </div>
+);
+
+function LibraryCard({ i, holders, open, onToggle, onPick }: { i: Ingredient; holders: Holders; open: boolean; onToggle: () => void; onPick: (s: VenueScope) => void }) {
   const s = useStore();
   const on = s.shelf.includes(i.name);
   const uses = recipesUsing(s.cocktails, i.name);
@@ -213,8 +218,9 @@ function LibraryCard({ i, holders, open, onToggle, onPick }: { i: Ingredient; ho
         </div>
         <button className={`chip shrink-0 ${on ? "chip-on" : ""}`} onClick={() => setState((st) => ({ shelf: toggleIn(st.shelf, i.name) }))}>{on ? "✓ Have" : "Add"}</button>
       </div>
-      {holders.length > 0
-        ? <div className="mt-2 flex flex-wrap gap-1" aria-label={`Venues holding ${i.name}`}>{holders.map((v) => <button key={v.rowId} className={`chip ${v.low || v.qty === 0 ? "chip-on" : ""}`} onClick={() => onPick({ kind: "venue", id: v.venueId })}>{v.venueName}: {v.qty === null ? "Not counted" : `${v.qty}${v.unit ? ` × ${v.unit}` : ""}`}</button>)}</div>
+      {holders === "loading" ? <p className="mt-2 text-xs text-muted-foreground">Loading venues…</p>
+        : holders === "error" ? <p className="mt-2 text-xs text-destructive">Couldn't load which venues hold this.</p>
+        : holders.length > 0 ? <HolderChips name={i.name} venues={holders} onPick={onPick} />
         : <p className="mt-2 text-xs text-muted-foreground">Not held by any venue.</p>}
       <div className="mt-2 flex gap-3 text-xs">
         <button className="text-muted-foreground hover:text-primary" onClick={onToggle}>Edit</button>
@@ -226,7 +232,7 @@ function LibraryCard({ i, holders, open, onToggle, onPick }: { i: Ingredient; ho
 }
 
 // ---- One brand (Super Admin): what its venues hold. Definitions are edited from a venue or All Venues. ----
-function BrandView({ scope, q, onPick }: { scope: VenueScope; q: string; onPick: (s: VenueScope) => void }) {
+function BrandView({ scope, q, onlyShelf, onPick }: { scope: VenueScope; q: string; onlyShelf: boolean; onPick: (s: VenueScope) => void }) {
   const s = useStore();
   const overviewFn = useServerFn(getOverview);
   const key = scopeParam(scope);
@@ -236,7 +242,7 @@ function BrandView({ scope, q, onPick }: { scope: VenueScope; q: string; onPick:
   if (overview.isLoading) return <p className="panel text-muted-foreground">Loading ingredients…</p>;
   if (overview.isError) return <p className="panel text-destructive">Couldn't load ingredients. {(overview.error as Error).message} <button className="underline" onClick={() => void overview.refetch()}>Try again</button></p>;
   if (!rows.length) return <p className="panel text-muted-foreground">No venue in this brand holds an ingredient yet.</p>;
-  const list = holdings.filter((h) => h.name.toLowerCase().includes(q.toLowerCase()));
+  const list = holdings.filter((h) => h.name.toLowerCase().includes(q.toLowerCase()) && (!onlyShelf || s.shelf.includes(h.name)));
   const groups = byCategory(list, (h) => h.category ?? "Other");
   return (
     <>
@@ -251,9 +257,7 @@ function BrandView({ scope, q, onPick }: { scope: VenueScope; q: string; onPick:
                 <div key={h.key} className={cardClass(s.shelf.includes(h.name))}>
                   <p className="break-words font-medium">{h.name}</p>
                   <p className="text-xs text-muted-foreground">{h.category ?? "Other"} · held at {h.venues.length} venue{h.venues.length === 1 ? "" : "s"} · in {recipesUsing(s.cocktails, h.name)} recipes</p>
-                  <div className="mt-2 flex flex-wrap gap-1" aria-label={`Venues holding ${h.name}`}>
-                    {h.venues.map((v) => <button key={v.rowId} className={`chip ${v.low || v.qty === 0 ? "chip-on" : ""}`} title={v.product ?? undefined} onClick={() => onPick({ kind: "venue", id: v.venueId })}>{v.venueName}: {v.qty === null ? "Not counted" : `${v.qty}${v.unit ? ` × ${v.unit}` : ""}`}</button>)}
-                  </div>
+                  <HolderChips name={h.name} venues={h.venues} onPick={onPick} />
                 </div>
               ))}
             </div>
@@ -265,7 +269,7 @@ function BrandView({ scope, q, onPick }: { scope: VenueScope; q: string; onPick:
 }
 
 // ---- One venue: its catalogue ----
-function VenueCatalogue({ venueId, venueName, menus, q, onlyShelf }: { venueId: string; venueName: string; menus: string[] | null; q: string; onlyShelf: boolean }) {
+function VenueCatalogue({ venueId, venueName, menus, menusState, onMenusRetry, q, onlyShelf }: { venueId: string; venueName: string; menus: string[] | null; menusState: "ok" | "loading" | "error"; onMenusRetry: () => void; q: string; onlyShelf: boolean }) {
   const { isAdmin, role } = Route.useRouteContext();
   const s = useStore();
   const qc = useQueryClient();
@@ -314,19 +318,21 @@ function VenueCatalogue({ venueId, venueName, menus, q, onlyShelf }: { venueId: 
         ))}
       </div>
 
-      {catalogue.data && missing.length > 0 && (
+      {catalogue.data && menusState === "error" && <p className="panel mt-8 text-destructive" role="alert">Couldn't load this venue's menus, so the ingredients used on them but not in the catalogue can't be listed. <button className="underline" onClick={onMenusRetry}>Try again</button></p>}
+      {catalogue.data && menusState === "loading" && <p className="mt-8 text-xs text-muted-foreground">Loading this venue's menus…</p>}
+      {catalogue.data && menusState === "ok" && missing.length > 0 && (
         <section className="panel mt-8" aria-label="Used on your menus, not in your catalogue">
           <h2 className="label mb-1">Used on your menus, not in your catalogue</h2>
           <p className="mb-2 text-xs text-muted-foreground">Nothing is added automatically. {approver ? "Add puts it on this venue's list now." : "Add sends a request for a manager or supervisor to approve."}</p>
           <ul className="divide-y divide-border">
             {missing.map((n) => {
-              const gone = editor ? removed.find((r) => normName(r.name) === normName(n)) : undefined;
+              const act = missingAction(n, all, { restore: editor, approve: approver });
               return (
                 <li key={n} className="flex items-center justify-between gap-2 py-2 text-sm">
-                  <span className="min-w-0 break-words">{n}{gone && <span className="text-xs text-muted-foreground"> · removed earlier</span>}</span>
-                  {gone
-                    ? <button className="btn-ghost py-1" disabled={restoring === gone.id} onClick={() => void restore(gone)}>{restoring === gone.id ? "Restoring…" : "Restore"}</button>
-                    : <button className="btn-ghost py-1" onClick={() => setDialog({ name: n })}>{approver ? "Add" : "Request"}</button>}
+                  <span className="min-w-0 break-words">{n}{act.kind === "restore" && <span className="text-xs text-muted-foreground"> · removed earlier</span>}</span>
+                  {act.kind === "restore" ? <button className="btn-ghost py-1" disabled={restoring === act.row.id} onClick={() => void restore(act.row)}>{restoring === act.row.id ? "Restoring…" : "Restore"}</button>
+                    : act.kind === "removed" ? <span className="shrink-0 text-right text-xs text-muted-foreground">Removed: ask your Venue Manager to restore it</span>
+                    : <button className="btn-ghost py-1" onClick={() => setDialog({ name: n })}>{act.kind === "add" ? "Add" : "Request"}</button>}
                 </li>
               );
             })}

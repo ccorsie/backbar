@@ -35,12 +35,12 @@ const num = (x: unknown): number | null => (x === null || x === undefined ? null
 
 // ---- Reads ----
 
-/** One venue's catalogue. Anyone but Super Admin gets their own venue's, whichever id they send. Removed items come back only for those who can restore them. */
+/** One venue's catalogue. Anyone but Super Admin gets their own venue's, whichever id they send. Removed items come back only for those who can restore them or add items (Supervisors, so the page tells them to ask rather than offering Add). */
 export async function getCatalogueAs(ctx: AuthContext, venueId: string): Promise<CatalogueRow[]> {
   const { scope, role } = await effectiveScope(ctx, { kind: "venue", id: venueId });
   if (scope?.kind !== "venue") return [];
-  const canRestore = role === "admin" || role === "venue_manager";
-  return (await readCatalogue(ctx.supabase, scope.id)).filter((r) => canRestore || !r.removedAt);
+  const seesRemoved = role === "admin" || role === "venue_manager" || role === "supervisor";
+  return (await readCatalogue(ctx.supabase, scope.id)).filter((r) => seesRemoved || !r.removedAt);
 }
 
 /** Every row a venue holds, removed ones included, through the given client (so row-level security decides, including which costs come back). */

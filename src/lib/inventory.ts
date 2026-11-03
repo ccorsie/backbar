@@ -156,6 +156,19 @@ export function byIngredient(rows: readonly OverviewRow[], scope?: VenueScope): 
     .sort((a, b) => a.name.localeCompare(b.name) || a.organisations[0]!.name.localeCompare(b.organisations[0]!.name));
 }
 
+/** The venues holding each ingredient under All Venues, keyed by exact name the same way byIngredient groups, so names differing only by case or spacing never collide. */
+export const holdersByName = (rows: readonly OverviewRow[]): Map<string, IngredientHolding["venues"]> => new Map(byIngredient(rows, { kind: "all" }).map((h) => [h.key, h.venues]));
+
+/** A holding's chip label, naming the brand unless the venue name already starts with it. */
+export const holdingLabel = (v: { venueName: string; organisationName: string }): string => (v.venueName.toLowerCase().startsWith(v.organisationName.toLowerCase()) ? v.venueName : `${v.organisationName} · ${v.venueName}`);
+
+/** What the "Used on your menus" list offers for a name: Restore for a removed row (or a note to ask a Venue Manager, for roles that can't restore), else Add for approvers and Request for others. */
+export function missingAction<R extends { name: string; removedAt?: string | null | undefined }>(name: string, catalogue: readonly R[], can: { restore: boolean; approve: boolean }): { kind: "restore"; row: R } | { kind: "removed" } | { kind: "add" } | { kind: "request" } {
+  const gone = catalogue.find((r) => r.removedAt && normName(r.name) === normName(name));
+  if (gone) return can.restore ? { kind: "restore", row: gone } : { kind: "removed" };
+  return can.approve ? { kind: "add" } : { kind: "request" };
+}
+
 // Messages for write failures. The page detects a conflict by CONFLICT_MESSAGE (isConflict), since only the message survives a server function call.
 export const DENIED_MESSAGE = "You can't do that at this venue.";
 export const CONFLICT_MESSAGE = "Someone else changed this quantity. Refresh and try again.";

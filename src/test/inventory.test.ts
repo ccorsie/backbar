@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { stockValue } from "@/lib/stock";
-import { byIngredient, CONFLICT_MESSAGE, DENIED_MESSAGE, isConflict, isLow, mapInventoryError, menuIngredientNames, missingFromCatalogue, parseScope, scopeParam, requestItemProblem, summarise, validateRequestStockItem, type OverviewRow } from "@/lib/inventory";
+import { byIngredient, CONFLICT_MESSAGE, DENIED_MESSAGE, holdersByName, holdingLabel, isConflict, isLow, mapInventoryError, menuIngredientNames, missingAction, missingFromCatalogue, parseScope, scopeParam, requestItemProblem, summarise, validateRequestStockItem, type OverviewRow } from "@/lib/inventory";
 
 const ID = "3f2c1d4e-1111-4222-8333-444455556666";
 const row = (o: Partial<OverviewRow> & { venueId: string; name: string }): OverviewRow => ({
@@ -190,5 +190,48 @@ describe("missingFromCatalogue (used on menus, not in the catalogue)", () => {
   it("is empty when everything is held, and an empty catalogue lists everything once, sorted", () => {
     expect(missingFromCatalogue(["Gin"], [{ name: "Gin" }])).toEqual([]);
     expect(missingFromCatalogue(["Rum", "gin", "Gin", "rum "], [])).toEqual(["gin", "Rum"]);
+  });
+});
+
+describe("holdersByName (the library cards under All Venues)", () => {
+  it("is keyed by exact name like byIngredient, so names differing only by case or spacing don't collide", () => {
+    const rows = [row({ venueId: "v1", name: "Gin", qty: 2 }), row({ venueId: "v2", name: "gin", organisationId: "org2", organisationName: "Org 2", qty: 5 }), row({ venueId: "v3", name: "Gin ", organisationId: "org2", organisationName: "Org 2" })];
+    const m = holdersByName(rows);
+    expect(m.get("Gin")!.map((v) => [v.venueId, v.qty])).toEqual([["v1", 2]]);
+    expect(m.get("gin")!.map((v) => [v.venueId, v.organisationName])).toEqual([["v2", "Org 2"]]);
+    expect(m.get("Gin ")!.map((v) => v.venueId)).toEqual(["v3"]);
+    expect(m.size).toBe(3);
+  });
+  it("combines the same exact name across organisations, each holding keeping its brand", () => {
+    const m = holdersByName([row({ venueId: "v1", name: "Gin" }), row({ venueId: "v2", name: "Gin", organisationId: "org2", organisationName: "Org 2" })]);
+    expect(m.get("Gin")!.map((v) => v.organisationName).sort()).toEqual(["Org 1", "Org 2"]);
+  });
+});
+
+describe("holdingLabel", () => {
+  it("names the brand with the venue, without repeating a brand the venue name already starts with", () => {
+    expect(holdingLabel({ venueName: "Leeds", organisationName: "Six by Nico" })).toBe("Six by Nico · Leeds");
+    expect(holdingLabel({ venueName: "Six by Nico Leeds", organisationName: "Six by Nico" })).toBe("Six by Nico Leeds");
+    expect(holdingLabel({ venueName: "six by nico leeds", organisationName: "Six by Nico" })).toBe("six by nico leeds");
+    expect(holdingLabel({ venueName: "Beat 6", organisationName: "Beat 6" })).toBe("Beat 6");
+  });
+});
+
+describe("missingAction (what the missing list offers)", () => {
+  const removedGin = { id: "r1", name: "Gin", removedAt: "2026-11-01T00:00:00Z" };
+  it("offers Restore to roles that can restore a removed item", () => {
+    expect(missingAction("gin", [removedGin], { restore: true, approve: true })).toEqual({ kind: "restore", row: removedGin });
+  });
+  it("tells a Supervisor or other staff to ask a Venue Manager instead of offering Add for a removed item", () => {
+    expect(missingAction(" Gin", [removedGin], { restore: false, approve: true })).toEqual({ kind: "removed" });
+    expect(missingAction("Gin", [removedGin], { restore: false, approve: false })).toEqual({ kind: "removed" });
+  });
+  it("offers Add to approvers and Request to everyone else for an item never held", () => {
+    expect(missingAction("Rum", [removedGin], { restore: true, approve: true })).toEqual({ kind: "add" });
+    expect(missingAction("Rum", [removedGin], { restore: false, approve: true })).toEqual({ kind: "add" });
+    expect(missingAction("Rum", [], { restore: false, approve: false })).toEqual({ kind: "request" });
+  });
+  it("an active row is not a removed one", () => {
+    expect(missingAction("Gin", [{ id: "a", name: "Gin", removedAt: null }], { restore: false, approve: false })).toEqual({ kind: "request" });
   });
 });

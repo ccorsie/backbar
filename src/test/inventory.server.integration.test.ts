@@ -226,8 +226,9 @@ describe.skipIf(!url || !key || !seed || !secret)("inventory server layer on the
       await adjustStockAs(ctx, { venueIngredientId: id, qty: 5, reason: "count" });
       await setMinimumAs(ctx, { venueIngredientId: id, min: 3 });
       await removeVenueIngredientAs(ctx, { venueIngredientId: id });
-      // Removed items are visible to a Venue Manager (to restore) but not to a Bartender.
-      expect((await getCatalogueAs(ctx, venueId.one)).find((r) => r.id === id)?.removedAt).not.toBeNull();
+      // Removed items are visible to a Venue Manager (to restore) and a Supervisor (so they're told to ask, not offered Add) but not to a Bartender.
+      expect((await getCatalogueAs(ctx, venueId.one)).find((r) => r.id === id)?.removedAt).toBeTruthy();
+      expect((await getCatalogueAs(await as("supervisor1"), venueId.one)).find((r) => r.id === id)?.removedAt).toBeTruthy();
       expect((await getCatalogueAs(await as("bartender1"), venueId.one)).some((r) => r.id === id)).toBe(false);
       expect((await getOverviewAs(ctx, { kind: "all" })).rows.some((r) => r.id === id)).toBe(false);
       await restoreVenueIngredientAs(ctx, { venueIngredientId: id });
