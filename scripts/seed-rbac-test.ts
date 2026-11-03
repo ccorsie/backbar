@@ -8,7 +8,7 @@
  */
 import { createClient } from "@supabase/supabase-js";
 
-import { isTestProjectUrl, TEST_MENU, testAccounts, testBarState, testPassword, venueNames, type TestVenue } from "../src/test/rbac-fixtures";
+import { isTestProjectUrl, orgNames, SEED_HOLDINGS, SEED_INGREDIENTS, TEST_MENU, testAccounts, testBarState, testPassword, venueNames, venueOrg, type TestOrg, type TestVenue } from "../src/test/rbac-fixtures";
 
 const url = process.env["RBAC_TEST_URL"];
 const secret = process.env["RBAC_TEST_SECRET_KEY"];
@@ -71,4 +71,31 @@ for (const [n, key] of (["one", "two", "three"] as const).entries()) {
 // bar_state (id 1): made-up items with distinctive prices and a stock list per venue, so price and cross-venue leaks are detectable.
 must(await db.from("bar_state").upsert({ id: 1, data: testBarState(venueIds) }), "bar_state");
 
-console.log(`Seeded ${testAccounts.length} accounts, ${Object.keys(venueIds).length} venues, ${Object.keys(venueIds).length} requests and bar_state.`);
+// Inventory: two organisations, shared definitions, and per-venue holdings with costs. Safe to re-run: existing rows are reset to the seed values, and each new row gets one 'migrated' movement.
+const orgIds = {} as Record<TestOrg, string>;
+for (const k of Object.keys(orgNames) as TestOrg[]) {
+  const found = must(await db.from("organisations").select("id").eq("name", orgNames[k]).maybeSingle(), `find organisation ${k}`);
+  orgIds[k] = found?.id ?? must(await db.from("organisations").insert({ name: orgNames[k] }).select("id").single(), `create organisation ${k}`).id;
+}
+for (const v of Object.keys(venueNames) as TestVenue[]) must(await db.from("venues").update({ organisation_id: orgIds[venueOrg[v]] }).eq("id", venueIds[v]), `link venue ${v} to its organisation`);
+const ingredientIds = new Map<string, string>();
+for (const i of SEED_INGREDIENTS) {
+  const found = must(await db.from("ingredients").select("id").eq("organisation_id", orgIds[i.org]).eq("name", i.name).maybeSingle(), `find ingredient ${i.name}`);
+  const id = found?.id ?? must(await db.from("ingredients").insert({ organisation_id: orgIds[i.org], name: i.name, category: i.category, abv: i.abv }).select("id").single(), `create ingredient ${i.name}`).id;
+  ingredientIds.set(`${i.org}:${i.name}`, id);
+  must(await db.from("ingredient_costs").upsert({ ingredient_id: id, reference_price: i.refPrice }), `reference price ${i.name}`);
+}
+for (const h of SEED_HOLDINGS) {
+  const ingredient_id = ingredientIds.get(`${venueOrg[h.venue]}:${h.ingredient}`)!;
+  const row = { venue_id: venueIds[h.venue], ingredient_id, unit: h.unit, qty: h.qty, min_qty: h.min, removed_at: null, counted_at: h.qty === null ? null : "2026-01-01T00:00:00Z" };
+  const found = must(await db.from("venue_ingredients").select("id").eq("venue_id", row.venue_id).eq("ingredient_id", ingredient_id).maybeSingle(), `find holding ${h.ingredient}`);
+  let id = found?.id as string | undefined;
+  if (id) must(await db.from("venue_ingredients").update(row).eq("id", id), `reset holding ${h.ingredient}`);
+  else {
+    id = must(await db.from("venue_ingredients").insert(row).select("id").single(), `create holding ${h.ingredient}`).id as string;
+    must(await db.from("stock_movements").insert({ venue_id: row.venue_id, venue_ingredient_id: id, qty_before: null, qty_after: h.qty, reason: "migrated", actor_email: "seed" }), `movement ${h.ingredient}`);
+  }
+  must(await db.from("venue_ingredient_costs").upsert({ venue_ingredient_id: id, price: h.price, supplier: h.supplier, item_code: h.itemCode }), `costs ${h.ingredient}`);
+}
+
+console.log(`Seeded ${testAccounts.length} accounts, ${Object.keys(orgNames).length} organisations, ${SEED_HOLDINGS.length} inventory holdings, ${Object.keys(venueIds).length} venues, ${Object.keys(venueIds).length} requests and bar_state.`);

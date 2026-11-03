@@ -71,6 +71,27 @@
       "when": 1793700002000,
       "tag": "0009_tighten_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1793700003000,
+      "tag": "0010_organisations",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1793700004000,
+      "tag": "0011_inventory",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1793700005000,
+      "tag": "0012_stock_functions",
+      "breakpoints": true
     }
   ]
 }

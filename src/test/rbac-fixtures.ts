@@ -64,3 +64,25 @@ export const testBarState = (venues: Record<TestVenue, string>) => ({
     { venueId: venues.three, asOf: "2026-01-03", items: { [TEST_ONE_ITEM.name]: { qty: 7, unit: "700ml" } } },
   ],
 });
+
+// Two organisations for the inventory tests: Test One and the inactive Test Three share Org A, Test Two is alone in Org B.
+export const orgNames = { a: "Test Org A", b: "Test Org B" } as const;
+export type TestOrg = keyof typeof orgNames;
+export const venueOrg: Record<TestVenue, TestOrg> = { one: "a", two: "b", three: "a" };
+export type SeedIngredient = { org: TestOrg; name: string; category: string; abv: number; refPrice: number };
+export type SeedHolding = { venue: TestVenue; ingredient: string; qty: number | null; min: number | null; unit: string; price: number; supplier: string; itemCode: string };
+export const SEED_INGREDIENTS: SeedIngredient[] = [
+  { org: "a", name: "Inv Gin", category: "Spirit", abv: 40, refPrice: 5.55 },
+  { org: "a", name: "Inv Rum", category: "Spirit", abv: 37.5, refPrice: 4.44 },
+  { org: "a", name: "Inv Counter", category: "Spirit", abv: 40, refPrice: 3.33 },
+  { org: "b", name: "Inv Tequila", category: "Spirit", abv: 38, refPrice: 6.66 },
+];
+export const SEED_HOLDINGS: SeedHolding[] = [
+  { venue: "one", ingredient: "Inv Gin", qty: 5, min: 2, unit: "700ml", price: 7.77, supplier: "Inv Supplier", itemCode: "INV-001" },
+  { venue: "one", ingredient: "Inv Rum", qty: null, min: null, unit: "700ml", price: 1.23, supplier: "Inv Supplier", itemCode: "INV-004" },
+  { venue: "one", ingredient: "Inv Counter", qty: 0, min: null, unit: "700ml", price: 2.34, supplier: "Inv Supplier", itemCode: "INV-005" },
+  { venue: "three", ingredient: "Inv Gin", qty: 9, min: null, unit: "700ml", price: 8.88, supplier: "Inv Supplier C", itemCode: "INV-003" },
+  { venue: "two", ingredient: "Inv Tequila", qty: 4, min: null, unit: "700ml", price: 9.19, supplier: "Inv Supplier B", itemCode: "INV-002" },
+];
+/** Text markers for inventory suppliers and item codes (prices are checked by column name, since numbers can appear inside timestamps). None may reach Bartender or Viewer. */
+export const INVENTORY_COST_MARKERS = ["Inv Supplier", "INV-00"];
