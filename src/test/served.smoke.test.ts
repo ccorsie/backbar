@@ -40,9 +40,12 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
     const res = await fetch(target, { method: isGet ? "GET" : "POST", headers: { ...headers, ...(!isGet && payload ? { "Content-Type": "application/json" } : {}) }, ...(!isGet && payload ? { body: payload } : {}) });
     return { status: res.status, text: await res.text() };
   };
+  // A server function that throws answers 200 with { result: undefined, error }, which the browser rethrows. Read straight from the wire format: t 2 is a constant, so no result was returned.
   const refused = async (r: { status: number; text: string }, message: string) => {
-    expect(r.status, r.text.slice(0, 300)).toBeGreaterThanOrEqual(400);
-    expect(r.text).toContain(message);
+    expect(r.status, r.text.slice(0, 300)).toBe(200);
+    const { k, v } = (JSON.parse(r.text) as { p: { k: string[]; v: { t: number; s: { message?: { s: string } } }[] } }).p;
+    expect(v[k.indexOf("error")]?.s.message?.s).toBe(message);
+    expect(v[k.indexOf("result")]?.t).toBe(2);
   };
   const result = <T,>(r: { status: number; text: string }): T => {
     expect(r.status, r.text.slice(0, 300)).toBe(200);
