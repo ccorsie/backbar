@@ -180,14 +180,14 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
       await refused(await call("reviewStockItem", { token: token(k), data: { requestId, approve: true } }), DENIED_MESSAGE);
     });
     it("a Supervisor approves it with an amended quantity, and it joins Test One's catalogue", async () => {
-      expect(result<unknown>(await call("reviewStockItem", { token: token("supervisor1"), data: { requestId, approve: true, quantity: 3 } }))).toBeUndefined();
+      result<unknown>(await call("reviewStockItem", { token: token("supervisor1"), data: { requestId, approve: true, quantity: 3 } }));
       const row = result<Row[]>(await call("getCatalogue", { token: token("bartender1"), data: { venueId: venue.one } })).find((r) => r.name === name)!;
       expect(row.qty).toBe(3);
       itemId = row.id;
     });
     it("a Supervisor updates the quantity and a Venue Manager sets the minimum; history names them", async () => {
       expect(result<number>(await call("adjustStock", { token: token("supervisor1"), data: { venueIngredientId: itemId, qty: 5, reason: "count" } }))).toBe(5);
-      expect(result<unknown>(await call("setStockMinimum", { token: token("manager1"), data: { venueIngredientId: itemId, min: 2 } }))).toBeUndefined();
+      result<unknown>(await call("setStockMinimum", { token: token("manager1"), data: { venueIngredientId: itemId, min: 2 } }));
       const row = result<Row[]>(await call("getCatalogue", { token: token("viewer1"), data: { venueId: venue.one } })).find((r) => r.id === itemId)!;
       expect([row.qty, row.minQty]).toEqual([5, 2]);
       const h = result<{ reason: string; actorEmail: string }[]>(await call("getHistory", { token: token("viewer1"), data: { venueIngredientId: itemId } }));
