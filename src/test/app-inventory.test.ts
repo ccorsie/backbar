@@ -9,7 +9,7 @@ import { STOCK_WINES, type Wine } from "@/lib/wines";
 const def = (name: string, ref: number | null, extra: Partial<DefinitionRow> = {}): DefinitionRow => ({ id: `id-${name}`, name, category: "Spirit", abv: 40, substitutes: [], bottleMl: 700, referencePrice: ref, ...extra });
 const row = (name: string, extra: Partial<CatalogueRow> = {}): CatalogueRow => ({
   id: `vi-${name}`, venueId: "v1", ingredientId: `id-${name}`, name, category: "Spirit", abv: 40, substitutes: [], ingredientBottleMl: 700,
-  product: null, bottleMl: 700, unit: "700ml", qty: 3, minQty: null, countedAt: "2026-11-01T10:00:00Z", removedAt: null, ...extra,
+  product: null, bottleMl: 700, unit: "700ml", qty: 3, minQty: null, parQty: null, countedAt: "2026-11-01T10:00:00Z", removedAt: null, ...extra,
 });
 const negroni = initialState.cocktails.find((c) => c.id === "negroni")!;
 const defs = [def("Gin", 28), def("Campari", 20), def("Sweet Vermouth", 15, { bottleMl: 750, abv: 16 })];

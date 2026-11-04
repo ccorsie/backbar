@@ -1,7 +1,7 @@
 import { DENIED_MESSAGE, mapInventoryError, ORDER_CONFLICT_MESSAGE, type VenueScope } from "./inventory";
 import { effectiveScope, fetchAll, num } from "./inventory.server";
 import { can, type Role } from "./permissions";
-import { orderTotals, outstanding, suggestLines, type ApprovedRequestLine, type OrderLineInput, type OrderStatus, type ReceiveLineInput, type SpendLine, type SuggestedLine, type SuggestItem } from "./purchasing";
+import { orderTotals, outstanding, suggestLines, type ApprovedRequestLine, type OrderLineInput, type OrderStatus, type ReceiveLineInput, type RequestLineStatus, type SpendLine, type SuggestedLine, type SuggestItem } from "./purchasing";
 import type { AuthContext } from "./users.server";
 import { myRole } from "./venue";
 
@@ -204,7 +204,7 @@ export async function getVenueSuppliersAs(ctx: AuthContext, venueId: string): Pr
 
 export type RequestLine = {
   id: string; requestId: string; venueId: string; venueName: string; kind: "ingredient" | "wine" | "cocktail"; name: string; position: number; venueIngredientId: string | null;
-  qtyRequested: number; qtyApproved: number | null; status: "pending" | "approved" | "rejected" | "ordered" | "received"; note: string | null; reason: string | null;
+  qtyRequested: number; qtyApproved: number | null; status: RequestLineStatus; note: string | null; reason: string | null;
   reviewerEmail: string | null; reviewedAt: string | null; orderLineId: string | null; createdAt: string;
   request: { status: string; requesterEmail: string; createdAt: string; notes: string | null };
 };

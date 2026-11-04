@@ -46,14 +46,14 @@ export async function getCatalogueAs(ctx: AuthContext, venueId: string): Promise
 
 /** Every row a venue holds, removed ones included, through the given client (so row-level security decides, including which costs come back). */
 async function readCatalogue(supabase: any, venueId: string): Promise<CatalogueRow[]> {
-  const select = "id, venue_id, ingredient_id, product, bottle_ml, unit, qty, min_qty, counted_at, removed_at, venue_ingredient_costs(price, item_code, supplier_id, suppliers(name)), ingredients!inner(name, category, abv, substitutes, bottle_ml, ingredient_costs(reference_price))";
+  const select = "id, venue_id, ingredient_id, product, bottle_ml, unit, qty, min_qty, par_qty, counted_at, removed_at, venue_ingredient_costs(price, item_code, supplier_id, suppliers(name)), ingredients!inner(name, category, abv, substitutes, bottle_ml, ingredient_costs(reference_price))";
   const rows = await fetchAll<any>((from, to) => supabase.from("venue_ingredients").select(select).eq("venue_id", venueId).order("id").range(from, to));
   return rows
     .map((r): CatalogueRow => {
       const c = r.venue_ingredient_costs, ref = r.ingredients.ingredient_costs;
       return {
         id: r.id, venueId: r.venue_id, ingredientId: r.ingredient_id, name: r.ingredients.name, category: r.ingredients.category, abv: num(r.ingredients.abv), substitutes: r.ingredients.substitutes ?? [], ingredientBottleMl: num(r.ingredients.bottle_ml),
-        product: r.product, bottleMl: num(r.bottle_ml), unit: r.unit, qty: num(r.qty), minQty: num(r.min_qty), countedAt: r.counted_at, removedAt: r.removed_at,
+        product: r.product, bottleMl: num(r.bottle_ml), unit: r.unit, qty: num(r.qty), minQty: num(r.min_qty), parQty: num(r.par_qty), countedAt: r.counted_at, removedAt: r.removed_at,
         // The supplier is the linked one (supplier_id); its name comes through the suppliers relation, for display.
         ...(c ? { price: num(c.price), supplierId: c.supplier_id ?? null, supplier: c.suppliers?.name ?? null, itemCode: c.item_code ?? null } : {}),
         ...(ref ? { referencePrice: num(ref.reference_price) } : {}),

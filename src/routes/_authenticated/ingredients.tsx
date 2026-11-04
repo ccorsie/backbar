@@ -12,6 +12,9 @@ import type { Ingredient } from "@/lib/cocktails";
 import { hasPendingSave, loadBar, money, recommendations, refreshIngredients, setState, toggleIn, useStore, useVenue } from "@/lib/store";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
+import { getSuppliers, setItemSupplier } from "@/lib/purchasing.functions";
+import { supplierChoices } from "@/lib/purchasing";
+import type { SupplierRow } from "@/lib/purchasing.server";
 import { addLibraryIngredients, getCatalogue, getOverview, removeVenueIngredient, renameImpact, renameIngredient, restoreVenueIngredient, updateIngredient, updateVenueIngredient } from "@/lib/inventory.functions";
 import { byIngredient, holdersByName, holdingLabel, menuIngredientNames, missingAction, missingFromCatalogue, normName, parseScope, recipesUsing, scopeParam, type CatalogueRow, type OverviewRow, type VenueScope } from "@/lib/inventory";
 import { scopeLabel, type PickerOrg, type PickerVenue } from "@/lib/venue-picker";
@@ -96,7 +99,7 @@ function Ingredients() {
 
       {scope.kind === "all" ? <LibraryView q={q} onlyShelf={onlyShelf} onPick={choose} />
         : scope.kind === "org" ? <BrandView scope={scope} q={q} onlyShelf={onlyShelf} onPick={choose} />
-        : <VenueCatalogue venueId={scope.id} venueName={isAdmin ? venues.find((v) => v.id === scope.id)?.name ?? "this venue" : myVenue?.name ?? "your venue"} menus={isAdmin ? venues.find((v) => v.id === scope.id)?.menus ?? null : null} menusState={!isAdmin ? "ok" : pickerQ.isError ? "error" : pickerQ.isLoading ? "loading" : "ok"} onMenusRetry={() => void pickerQ.refetch()} q={q} onlyShelf={onlyShelf} />}
+        : <VenueCatalogue venueId={scope.id} organisationId={isAdmin ? venues.find((v) => v.id === scope.id)?.organisationId ?? null : null} venueName={isAdmin ? venues.find((v) => v.id === scope.id)?.name ?? "this venue" : myVenue?.name ?? "your venue"} menus={isAdmin ? venues.find((v) => v.id === scope.id)?.menus ?? null : null} menusState={!isAdmin ? "ok" : pickerQ.isError ? "error" : pickerQ.isLoading ? "loading" : "ok"} onMenusRetry={() => void pickerQ.refetch()} q={q} onlyShelf={onlyShelf} />}
     </main>
   );
 }
@@ -269,13 +272,19 @@ function BrandView({ scope, q, onlyShelf, onPick }: { scope: VenueScope; q: stri
 }
 
 // ---- One venue: its catalogue ----
-function VenueCatalogue({ venueId, venueName, menus, menusState, onMenusRetry, q, onlyShelf }: { venueId: string; venueName: string; menus: string[] | null; menusState: "ok" | "loading" | "error"; onMenusRetry: () => void; q: string; onlyShelf: boolean }) {
+function VenueCatalogue({ venueId, organisationId, venueName, menus, menusState, onMenusRetry, q, onlyShelf }: { venueId: string; organisationId: string | null; venueName: string; menus: string[] | null; menusState: "ok" | "loading" | "error"; onMenusRetry: () => void; q: string; onlyShelf: boolean }) {
   const { isAdmin, role } = Route.useRouteContext();
   const s = useStore();
   const qc = useQueryClient();
   const catalogueFn = useServerFn(getCatalogue), restoreFn = useServerFn(restoreVenueIngredient);
   const showCosts = can(role, "seeCosts"), editor = can(role, "editCatalogue"), approver = can(role, "reviewRequests");
   const catalogue = useQuery({ queryKey: ["inventory", "catalogue", venueId], queryFn: () => catalogueFn({ data: { venueId } }) });
+  // The brand's suppliers, for the Supplier dropdown and to mark an archived one. The same query as New order: staff get their own brand's, the Super Admin asks for this venue's brand.
+  const suppliersFn = useServerFn(getSuppliers);
+  const suppliers = useQuery({
+    queryKey: ["purchasing", "suppliers", organisationId ?? "own", venueId], enabled: showCosts && (!isAdmin || !!organisationId),
+    queryFn: () => suppliersFn({ data: { ...(organisationId ? { organisationId } : {}), venueId } }),
+  });
   const [editing, setEditing] = useState<string | null>(null);
   const [history, setHistory] = useState<{ id: string; name: string } | null>(null);
   const [dialog, setDialog] = useState<{ name?: string } | null>(null);
@@ -312,7 +321,7 @@ function VenueCatalogue({ venueId, venueName, menus, menusState, onMenusRetry, q
           <section key={cat}>
             <h2 className="label mb-3">{cat}</h2>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {items.map((r) => <VenueCard key={r.id} r={r} venueName={venueName} showCosts={showCosts} editor={editor} open={editing === r.id} onToggle={() => setEditing(editing === r.id ? null : r.id)} onHistory={() => setHistory({ id: r.id, name: r.name })} onChanged={changed} />)}
+              {items.map((r) => <VenueCard key={r.id} r={r} venueName={venueName} suppliers={suppliers.data ?? null} suppliersError={suppliers.isError ? (suppliers.error as Error).message : null} showCosts={showCosts} editor={editor} open={editing === r.id} onToggle={() => setEditing(editing === r.id ? null : r.id)} onHistory={() => setHistory({ id: r.id, name: r.name })} onChanged={changed} />)}
             </div>
           </section>
         ))}
@@ -363,10 +372,23 @@ function VenueCatalogue({ venueId, venueName, menus, menusState, onMenusRetry, q
   );
 }
 
-function VenueCard({ r, venueName, showCosts, editor, open, onToggle, onHistory, onChanged }: { r: CatalogueRow; venueName: string; showCosts: boolean; editor: boolean; open: boolean; onToggle: () => void; onHistory: () => void; onChanged: () => void }) {
+function VenueCard({ r, venueName, suppliers, suppliersError, showCosts, editor, open, onToggle, onHistory, onChanged }: { r: CatalogueRow; venueName: string; suppliers: SupplierRow[] | null; suppliersError: string | null; showCosts: boolean; editor: boolean; open: boolean; onToggle: () => void; onHistory: () => void; onChanged: () => void }) {
   const { isAdmin } = Route.useRouteContext();
   const s = useStore();
-  const updFn = useServerFn(updateVenueIngredient), removeFn = useServerFn(removeVenueIngredient);
+  const qc = useQueryClient();
+  const updFn = useServerFn(updateVenueIngredient), removeFn = useServerFn(removeVenueIngredient), supplierFn = useServerFn(setItemSupplier);
+  const linked = suppliers?.find((x) => x.id === r.supplierId);
+  // The item's supplier by name, marked when the brand has archived it; "—" when none.
+  const supplierName = r.supplierId ? `${linked?.name ?? r.supplier ?? "Unknown supplier"}${linked?.archivedAt ? " (archived)" : ""}` : "—";
+  const saveSupplier = async (supplierId: string | null) => {
+    if (supplierId === (r.supplierId ?? null)) return;
+    setSt("saving");
+    try {
+      await supplierFn({ data: { venueIngredientId: r.id, supplierId } });
+      setSt("saved"); toast.success(`${r.name} saved`); onChanged();
+      void qc.invalidateQueries({ queryKey: ["purchasing"] });
+    } catch (e) { setSt((e as Error).message); toast.error(`${r.name} not saved`, { description: (e as Error).message }); }
+  };
   const [st, setSt] = useState("");
   const [removing, setRemoving] = useState(false);
   const on = s.shelf.includes(r.name);
@@ -394,7 +416,7 @@ function VenueCard({ r, venueName, showCosts, editor, open, onToggle, onHistory,
           {r.product && <p className="break-words text-xs text-primary">{r.product}</p>}
           <p className="text-xs text-muted-foreground">{r.category ?? "Other"} · {r.abv ?? "—"}%{showCosts && <> · {money(price, s)}/{size ?? "—"}ml</>} · in {recipesUsing(s.cocktails, r.name)} recipes</p>
           <p className="text-xs text-muted-foreground">{r.qty === null ? "Not counted" : `${r.qty}${r.unit ? ` × ${r.unit}` : ""}`} · {stockStatusLabel[status]}</p>
-          {showCosts && (r.supplier || r.itemCode) && <p className="break-words text-xs text-muted-foreground">{[r.supplier, r.itemCode].filter(Boolean).join(" · ")}</p>}
+          {showCosts && <p className="break-words text-xs text-muted-foreground">Supplier: {supplierName}{r.itemCode && ` · ${r.itemCode}`}</p>}
         </div>
         {isAdmin && <button className={`chip shrink-0 ${on ? "chip-on" : ""}`} onClick={() => setState((x) => ({ shelf: toggleIn(x.shelf, r.name) }))}>{on ? "✓ Have" : "Add"}</button>}
       </div>
@@ -415,8 +437,15 @@ function VenueCard({ r, venueName, showCosts, editor, open, onToggle, onHistory,
               <label><span className="label">Bottle ml</span><input type="number" className="field mt-1 w-full" defaultValue={r.bottleMl ?? ""} onBlur={(e) => num(e.target.value) !== r.bottleMl && void save({ bottle_ml: num(e.target.value) })} /></label>
               {showCosts && <>
                 <label><span className="label">Price</span><input type="number" step="any" className="field mt-1 w-full" defaultValue={r.price ?? ""} onBlur={(e) => num(e.target.value) !== (r.price ?? null) && void save({ price: num(e.target.value) })} /></label>
-                {/* The linked supplier (supplier_id), shown by name. Choosing one from the brand's suppliers comes with the Purchasing pages; the old free-text supplier is never written. */}
-                <div><span className="label">Supplier</span><p className="field mt-1 w-full truncate text-muted-foreground">{r.supplier ?? "—"}</p></div>
+                {/* The linked supplier (supplier_id), chosen from the brand's active suppliers. An archived one stays shown until another is picked. */}
+                <label><span className="label">Supplier</span>
+                  {suppliers
+                    ? <select className="field mt-1 w-full" value={r.supplierId ?? ""} onChange={(e) => void saveSupplier(e.target.value || null)}>
+                        <option value="">No supplier</option>
+                        {supplierChoices(suppliers, r.supplierId, r.supplier).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                      </select>
+                    : <p className="field mt-1 w-full truncate text-muted-foreground" title={suppliersError ?? undefined}>{suppliersError ? `${supplierName} (couldn't load suppliers)` : supplierName}</p>}
+                </label>
                 <label className="col-span-2"><span className="label">Item code</span><input className="field mt-1 w-full" defaultValue={r.itemCode ?? ""} onBlur={(e) => txt(e.target.value) !== (r.itemCode ?? null) && void save({ item_code: txt(e.target.value) })} /></label>
               </>}
               <Status st={st} />

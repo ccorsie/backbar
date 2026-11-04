@@ -178,3 +178,45 @@ export function orderAsText(o: OrderText): string {
   const body = o.lines.map((l) => `${dash(l.itemCode)} · ${known(l.product) ?? l.name} · ${l.qtyOrdered}${known(l.unit) ? ` × ${known(l.unit)}` : ""}`);
   return [...head, "", ...body].join("\n");
 }
+
+// ---- Requests and Home ----
+
+export type RequestLineStatus = "pending" | "approved" | "rejected" | "ordered" | "received";
+const lineStatusLabel: Record<RequestLineStatus, string> = { pending: "Pending", approved: "Approved", rejected: "Rejected", ordered: "Ordered", received: "Received" };
+/** A line's status for the Requests page. A line with no item on the venue's list is a note: pending shows as "Note", rejected as "Dismissed". */
+export const requestLineStatusLabel = (status: RequestLineStatus, venueIngredientId: string | null): string =>
+  venueIngredientId === null && status === "pending" ? "Note" : venueIngredientId === null && status === "rejected" ? "Dismissed" : lineStatusLabel[status];
+
+/** The quantity typed when approving: blank approves the quantity asked (null); otherwise a whole number from 1 to 999, the basket's limit. */
+export function reviewQuantity(v: string): { qty: number | null } | { error: string } {
+  const t = v.trim();
+  if (t === "") return { qty: null };
+  const n = /^\d+$/.test(t) ? Number(t) : NaN;
+  return n >= 1 && n <= 999 ? { qty: n } : { error: "Enter a whole number from 1 to 999, or leave it blank for the quantity asked." };
+}
+
+/** Request lines (as getRequestLines returns them, each request's lines in basket order) grouped by request, newest request first. */
+export function groupRequests<L extends { requestId: string; venueId: string; venueName: string; request: { createdAt: string } }>(lines: readonly L[]): { requestId: string; venueId: string; venueName: string; request: L["request"]; lines: L[] }[] {
+  const groups = new Map<string, { requestId: string; venueId: string; venueName: string; request: L["request"]; lines: L[] }>();
+  for (const l of lines) {
+    const g = groups.get(l.requestId);
+    if (g) g.lines.push(l);
+    else groups.set(l.requestId, { requestId: l.requestId, venueId: l.venueId, venueName: l.venueName, request: l.request, lines: [l] });
+  }
+  return [...groups.values()].sort((a, b) => b.request.createdAt.localeCompare(a.request.createdAt) || a.requestId.localeCompare(b.requestId));
+}
+
+/** Items counted below a minimum that is set. Not counted items and items without a minimum never count. */
+export const belowMinimum = (rows: readonly { qty: number | null; minQty?: number | null | undefined }[]): number =>
+  rows.filter((r) => r.qty !== null && r.minQty != null && r.qty < r.minQty).length;
+/** Orders waiting to be received: sent or part received. */
+export const waitingDelivery = (orders: readonly { status: string }[]): number => orders.filter((o) => o.status === "sent" || o.status === "part_received").length;
+
+/** The Ingredients page's Supplier choices: the brand's active suppliers (in the order given), with the item's current supplier first when it isn't one of them,
+ *  marked "(archived)" when the list says so. A new link can only be to an active supplier; the current one stays shown so the editor can see it and pick another. */
+export function supplierChoices(suppliers: readonly { id: string; name: string; archivedAt: string | null }[], currentId: string | null | undefined, currentName: string | null | undefined): { id: string; label: string }[] {
+  const active = suppliers.filter((s) => !s.archivedAt).map((s) => ({ id: s.id, label: s.name }));
+  if (!currentId || active.some((s) => s.id === currentId)) return active;
+  const known = suppliers.find((s) => s.id === currentId);
+  return [{ id: currentId, label: known ? `${known.name} (archived)` : currentName ?? "Unknown supplier" }, ...active];
+}

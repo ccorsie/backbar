@@ -10,6 +10,7 @@ import { PendingRequests } from "@/components/PendingRequests";
 import { RequestItemDialog, type RequestTarget } from "@/components/RequestItemDialog";
 import { meta } from "@/lib/meta";
 import { adjustStock, getCatalogue, getOverview, setStockMinimum } from "@/lib/inventory.functions";
+import { getOnOrder, setStockPar } from "@/lib/purchasing.functions";
 import { byIngredient, isConflict, parseScope, scopeParam, summarise, type CatalogueRow, type OverviewRow, type OverviewTotals, type VenueScope } from "@/lib/inventory";
 import { scopeLabel, venueRowsOf } from "@/lib/venue-picker";
 import { money, useStore, useVenue } from "@/lib/store";
@@ -82,7 +83,7 @@ function Overview({ scope, onPick }: { scope: VenueScope; onPick: (s: VenueScope
   };
   return (
     <>
-      <p className="mb-3 text-sm text-muted-foreground">Choose a single venue to change quantities or minimums.</p>
+      <p className="mb-3 text-sm text-muted-foreground">Choose a single venue to change quantities, minimums or pars.</p>
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {card("Ingredients", holdings.length, undefined, undefined, `${totals.items} on lists`)}
         {card("Running low", totals.low, filter === "low", () => { setFilter(filter === "low" ? "" : "low"); setMore(SHOW); })}
@@ -143,13 +144,15 @@ function VenueStockTable({ venueId, venueName }: { venueId: string; venueName: s
   const { role } = Route.useRouteContext();
   const s = useStore();
   const qc = useQueryClient();
-  const showCosts = can(role, "seeCosts"), editor = can(role, "editStock"), approver = can(role, "reviewRequests");
-  const catalogueFn = useServerFn(getCatalogue), adjustFn = useServerFn(adjustStock), minimumFn = useServerFn(setStockMinimum);
+  const showCosts = can(role, "seeCosts"), editor = can(role, "editStock"), approver = can(role, "reviewRequests"), buyer = can(role, "placeOrders");
+  const catalogueFn = useServerFn(getCatalogue), adjustFn = useServerFn(adjustStock), minimumFn = useServerFn(setStockMinimum), parFn = useServerFn(setStockPar), onOrderFn = useServerFn(getOnOrder);
   const key = ["inventory", "catalogue", venueId];
   const catalogue = useQuery({ queryKey: key, queryFn: () => catalogueFn({ data: { venueId } }) });
+  // What is still due on sent and part-received orders. Only for those who see orders: the server refuses Bartenders and Viewers.
+  const onOrder = useQuery({ queryKey: ["purchasing", "onOrder", venueId], enabled: buyer, queryFn: () => onOrderFn({ data: { venueId } }) });
   const [status, setStatus] = useState<StockStatus | "">("");
   const [q, setQ] = useState("");
-  const [qd, setQd] = useState<Record<string, string>>({}), [md, setMd] = useState<Record<string, string>>({});
+  const [qd, setQd] = useState<Record<string, string>>({}), [md, setMd] = useState<Record<string, string>>({}), [pd, setPd] = useState<Record<string, string>>({});
   const [state, setState] = useState<Record<string, "saving" | "saved" | string>>({});
   const [history, setHistory] = useState<{ id: string; name: string } | null>(null);
   const [dialog, setDialog] = useState<{ existing: RequestTarget | null } | null>(null);
@@ -206,6 +209,23 @@ function VenueStockTable({ venueId, venueName }: { venueId: string; venueName: s
       void qc.invalidateQueries({ queryKey: ["inventory"] });
     } catch (e) { failed("m" + r.id, "Minimum", e); }
   };
+  // Par: what a suggested order fills up to. Blank clears it; the server refuses one below the minimum and says so.
+  const savePar = async (r: CatalogueRowV, v: string) => {
+    const par = v.trim() === "" ? null : Number(v);
+    if (par !== null && (!Number.isFinite(par) || par < 0)) { mark("p" + r.id, "Enter a number, 0 or more."); return; }
+    if (par === r.parQty) { setPd((p) => { const m = { ...p }; delete m[r.id]; return m; }); mark("p" + r.id, null); return; }
+    mark("p" + r.id, "saving");
+    try {
+      await parFn({ data: { venueIngredientId: r.id, par } });
+      patch(r.id, (x) => ({ ...x, parQty: par }));
+      setPd((p) => { const m = { ...p }; delete m[r.id]; return m; });
+      mark("p" + r.id, "saved");
+      toast.success(`Par saved for ${r.name}`);
+      void qc.invalidateQueries({ queryKey: ["inventory"] });
+      void qc.invalidateQueries({ queryKey: ["purchasing"] });
+    } catch (e) { failed("p" + r.id, "Par", e); }
+  };
+  const due = (r: CatalogueRow) => { const n = onOrder.data?.[r.id]; return n ? <>{n}{r.unit && <span className="text-xs text-muted-foreground"> × {r.unit}</span>}</> : "—"; };
   const note = (id: string) => { const v = state[id]; return v && v !== "saving" && v !== "saved" ? <span className="block text-xs text-destructive" role="alert">{v}</span> : v === "saving" ? <span className="block text-xs text-muted-foreground">Saving…</span> : v === "saved" ? <span className="block text-xs text-primary">Saved</span> : null; };
 
   return (
@@ -234,7 +254,7 @@ function VenueStockTable({ venueId, venueName }: { venueId: string; venueName: s
               <h2 className="label mb-2">{cat}</h2>
               <table className="w-full text-sm">
                 <thead><tr className="text-left text-xs text-muted-foreground">
-                  <th className="py-1 font-normal">Item</th><th className="font-normal">Quantity</th><th className="font-normal">Status</th><th className="font-normal">Minimum</th>{showCosts && <th className="text-right font-normal">Value</th>}<th />
+                  <th className="py-1 font-normal">Item</th><th className="font-normal">Quantity</th><th className="font-normal">Status</th><th className="font-normal">Minimum</th><th className="font-normal">Par</th>{buyer && <th className="font-normal">On order</th>}{showCosts && <th className="text-right font-normal">Value</th>}<th />
                 </tr></thead>
                 <tbody>
                   {items.map((r) => (
@@ -251,6 +271,12 @@ function VenueStockTable({ venueId, venueName }: { venueId: string; venueName: s
                           ? <><input type="number" min={0} step="any" inputMode="decimal" className="field w-20 py-1" aria-label={`Minimum for ${r.name}`} placeholder="none" value={md[r.id] ?? (r.minQty ?? "")} onChange={(e) => setMd((p) => ({ ...p, [r.id]: e.target.value }))} onBlur={(e) => md[r.id] !== undefined && void saveMin(r, e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />{note("m" + r.id)}</>
                           : r.minQty ?? "—"}
                       </td>
+                      <td className="py-2 pr-3">
+                        {editor
+                          ? <><input type="number" min={0} step="any" inputMode="decimal" className="field w-20 py-1" aria-label={`Par for ${r.name}`} placeholder="none" value={pd[r.id] ?? (r.parQty ?? "")} onChange={(e) => setPd((p) => ({ ...p, [r.id]: e.target.value }))} onBlur={(e) => pd[r.id] !== undefined && void savePar(r, e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />{note("p" + r.id)}</>
+                          : r.parQty ?? "—"}
+                      </td>
+                      {buyer && <td className="whitespace-nowrap py-2 pr-3">{onOrder.isError ? <span className="text-xs text-destructive" title={(onOrder.error as Error).message}>Couldn't load</span> : due(r)}</td>}
                       {showCosts && <td className="py-2 text-right">{money(rowValue(r), s)}</td>}
                       <td className="whitespace-nowrap py-2 pl-3 text-right">
                         {!editor && <button className="btn-ghost mr-1 py-1" onClick={() => setDialog({ existing: { id: r.id, name: r.name, product: r.product, unit: r.unit } })}>Request change</button>}

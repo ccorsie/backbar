@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { CONFLICT_MESSAGE, DENIED_MESSAGE, mapInventoryError } from "@/lib/inventory";
 import {
-  dash, isOrderConflict, lineValue, orderAsText, ORDER_CONFLICT_MESSAGE, ORDER_STATUSES, orderStatusLabel, orderTotals, outstanding, spendBy, suggestLines, validateOrderLines, validateReceiveLines, validateSupplierFields, validateVenueSupplierFields,
+  belowMinimum, dash, groupRequests, supplierChoices, isOrderConflict, lineValue, orderAsText, ORDER_CONFLICT_MESSAGE, ORDER_STATUSES, orderStatusLabel, orderTotals, outstanding, requestLineStatusLabel, reviewQuantity, spendBy, suggestLines, validateOrderLines, validateReceiveLines, validateSupplierFields, validateVenueSupplierFields, waitingDelivery,
   type ApprovedRequestLine, type SpendLine, type SuggestItem,
 } from "@/lib/purchasing";
 import { stockValue } from "@/lib/stock";
@@ -199,5 +199,57 @@ describe("orderAsText", () => {
 describe("dash", () => {
   it("shows — for null, undefined and blank text, else the text", () => {
     expect([dash(null), dash(undefined), dash(""), dash("  "), dash("Wed")]).toEqual(["—", "—", "—", "—", "Wed"]);
+  });
+});
+
+
+describe("reviewQuantity", () => {
+  it("is null (as asked) when blank, else a whole number from 1 to 999", () => {
+    expect(reviewQuantity("")).toEqual({ qty: null });
+    expect(reviewQuantity("  ")).toEqual({ qty: null });
+    expect(reviewQuantity("3")).toEqual({ qty: 3 });
+    expect(reviewQuantity(" 999 ")).toEqual({ qty: 999 });
+    for (const v of ["0", "-1", "1.5", "1000", "x", "1e2"]) expect(reviewQuantity(v)).toEqual({ error: "Enter a whole number from 1 to 999, or leave it blank for the quantity asked." });
+  });
+});
+
+describe("groupRequests", () => {
+  const line = (requestId: string, position: number, createdAt: string) => ({ id: `${requestId}-${position}`, requestId, venueId: "v", venueName: "Leeds", position, request: { createdAt, status: "submitted", requesterEmail: "a@b", notes: null } });
+  it("groups lines by request, keeps their order, newest request first", () => {
+    const g = groupRequests([line("r1", 0, "2026-11-01T10:00:00Z"), line("r1", 1, "2026-11-01T10:00:00Z"), line("r2", 0, "2026-11-03T10:00:00Z")]);
+    expect(g.map((r) => [r.requestId, r.lines.map((l) => l.id)])).toEqual([["r2", ["r2-0"]], ["r1", ["r1-0", "r1-1"]]]);
+    expect(g[0]).toMatchObject({ venueId: "v", venueName: "Leeds", request: { createdAt: "2026-11-03T10:00:00Z" } });
+  });
+});
+
+describe("requestLineStatusLabel", () => {
+  it("names each status, and a rejected note-only line as dismissed", () => {
+    expect(["pending", "approved", "rejected", "ordered", "received"].map((s) => requestLineStatusLabel(s as never, "vi"))).toEqual(["Pending", "Approved", "Rejected", "Ordered", "Received"]);
+    expect(requestLineStatusLabel("rejected", null)).toBe("Dismissed");
+    expect(requestLineStatusLabel("pending", null)).toBe("Note");
+  });
+});
+
+describe("home purchasing figures", () => {
+  it("counts counted items below a minimum that is set", () => {
+    expect(belowMinimum([{ qty: 1, minQty: 2 }, { qty: 0, minQty: 1 }, { qty: 2, minQty: 2 }, { qty: null, minQty: 5 }, { qty: 0, minQty: null }, { qty: 1, minQty: undefined }])).toBe(2);
+  });
+  it("counts orders waiting to be received: sent or part received", () => {
+    expect(waitingDelivery([{ status: "draft" }, { status: "sent" }, { status: "part_received" }, { status: "received" }, { status: "cancelled" }])).toBe(2);
+  });
+});
+
+describe("supplierChoices", () => {
+  const s = (id: string, name: string, archivedAt: string | null = null) => ({ id, name, archivedAt });
+  const list = [s("a", "Tan&Ns"), s("b", "Old Co", "2026-10-01T00:00:00Z"), s("c", "Bibendum")];
+  it("offers the brand's active suppliers in the order given, never an archived one", () => {
+    expect(supplierChoices(list, null, null)).toEqual([{ id: "a", label: "Tan&Ns" }, { id: "c", label: "Bibendum" }]);
+    expect(supplierChoices(list, "a", "Tan&Ns")).toEqual([{ id: "a", label: "Tan&Ns" }, { id: "c", label: "Bibendum" }]);
+  });
+  it("keeps an item's archived supplier as the current choice, marked archived, first", () => {
+    expect(supplierChoices(list, "b", "Old Co")).toEqual([{ id: "b", label: "Old Co (archived)" }, { id: "a", label: "Tan&Ns" }, { id: "c", label: "Bibendum" }]);
+  });
+  it("keeps a current supplier missing from the list, by its name alone", () => {
+    expect(supplierChoices([], "z", "Gone Ltd")).toEqual([{ id: "z", label: "Gone Ltd" }]);
   });
 });

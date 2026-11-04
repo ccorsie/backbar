@@ -102,7 +102,7 @@ describe("venue stock access", () => {
   });
   const row = (venueId: string, name: string, extra: Partial<CatalogueRow> = {}): CatalogueRow => ({
     id: `${venueId}-${name}`, venueId, ingredientId: name, name, category: "Other", abv: null, substitutes: [], ingredientBottleMl: null,
-    product: null, bottleMl: null, unit: null, qty: null, minQty: null, countedAt: null, removedAt: null, ...extra,
+    product: null, bottleMl: null, unit: null, qty: null, minQty: null, parQty: null, countedAt: null, removedAt: null, ...extra,
   });
   const catalogue = {
     aberdeen: [row("aberdeen", "Aperol", { qty: 16.5, unit: "1x70cl", minQty: 20, countedAt: "2026-11-01T09:00:00Z", price: 16, supplier: "Tan&Ns", itemCode: "X-2" }), row("aberdeen", "House Red", { qty: 0, unit: "1x75cl", countedAt: "2026-11-01T09:00:00Z", price: 7, supplier: "Tan&Ns", itemCode: "X-1" })],

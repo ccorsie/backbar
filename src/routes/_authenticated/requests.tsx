@@ -1,28 +1,177 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { PageTitle } from "@/components/AppNav";
+import { NoVenue } from "@/components/PurchasingGate";
+import { usePickerData, VenuePicker } from "@/components/VenuePicker";
 import { meta } from "@/lib/meta";
 import { supabase } from "@/integrations/supabase/client";
 import { STATUSES, statusLabel, type RequestItem, type Status } from "@/lib/venue";
 import { announceBarChange } from "@/lib/live";
+import { can } from "@/lib/permissions";
+import { parseScope, scopeParam, type VenueScope } from "@/lib/inventory";
+import { scopeLabel } from "@/lib/venue-picker";
+import { useVenue } from "@/lib/store";
+import { getRequestLines, reviewRequestLine } from "@/lib/purchasing.functions";
+import { groupRequests, requestLineStatusLabel, reviewQuantity } from "@/lib/purchasing";
+import type { RequestLine } from "@/lib/purchasing.server";
 
 export const Route = createFileRoute("/_authenticated/requests")({
   head: () => meta("Venue requests", "Supply requests sent in by each venue, with their status."),
+  // The Super Admin's venue scope, the same address parameter as Stock and Orders: all, org:<id> or venue:<id>.
+  validateSearch: (q: Record<string, unknown>): { venue?: string } => (typeof q["venue"] === "string" ? { venue: q["venue"] } : {}),
   component: Requests,
 });
 
-type Req = { id: string; venue_id: string; venue_name: string; user_email: string; status: Status; notes: string; items: RequestItem[]; created_at: string };
+const kindLabel = (k: RequestItem["kind"]) => (k === "cocktail" ? "Cocktail" : k === "wine" ? "Wine" : "Bottle / mixer");
+const stamp = (iso: string) => new Date(iso).toLocaleString("en-GB");
 
+/** Supervisors and above get the request lines (their venue's queue; the Super Admin's is read-only, every venue). Bartenders and Viewers keep the plain list of what was sent:
+ *  the server refuses them request lines. */
 function Requests() {
-  const { isAdmin } = Route.useRouteContext();
-  const qc = useQueryClient();
-  const [venue, setVenue] = useState("");
+  const { role } = Route.useRouteContext();
+  return can(role, "placeOrders") ? <RequestQueue /> : <OurRequests />;
+}
+
+/** Shared filters: request status and date sent. */
+function useFilters() {
   const [status, setStatus] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const keep = (r: { status: string; createdAt: string }) => (!status || r.status === status) && (!from || r.createdAt.slice(0, 10) >= from) && (!to || r.createdAt.slice(0, 10) <= to);
+  const controls = (
+    <>
+      <select className="field" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status"><option value="">Any status</option>{STATUSES.map((x) => <option key={x} value={x}>{statusLabel[x]}</option>)}</select>
+      <label className="text-sm">From <input className="field w-full" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+      <label className="text-sm">To <input className="field w-full" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+    </>
+  );
+  return { keep, controls };
+}
+
+// ---- Venue Manager and Supervisor (own venue, review each line); Super Admin (every venue, read-only) ----
+function RequestQueue() {
+  const { isAdmin, role } = Route.useRouteContext();
+  const myVenue = useVenue();
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const { q: pickerQ, orgs, venues } = usePickerData(isAdmin);
+  const scope: VenueScope | null = isAdmin ? parseScope(search.venue) : myVenue ? { kind: "venue", id: myVenue.id } : null;
+  const param = scope ? scopeParam(scope) : "";
+  // The database refuses the Super Admin's reviews, so the page doesn't offer them.
+  const reviewer = !isAdmin && can(role, "reviewRequests");
+  const linesFn = useServerFn(getRequestLines);
+  // Under ["venue_requests"] so live updates refresh it.
+  const lines = useQuery({ queryKey: ["venue_requests", "lines", param], enabled: !!scope, queryFn: () => linesFn({ data: { scope: param } }) });
+  const { keep, controls } = useFilters();
   const [open, setOpen] = useState<string | null>(null);
+  const requests = useMemo(() => groupRequests(lines.data ?? []), [lines.data]);
+
+  if (!scope) return <NoVenue />;
+  const list = requests.filter((r) => keep(r.request));
+  const label = isAdmin ? scopeLabel(scope, orgs, venues) : myVenue?.name ?? "Your venue";
+  return (
+    <main className="mx-auto max-w-5xl px-5 py-10">
+      <PageTitle title={isAdmin ? "Venue requests" : "Our requests"} sub={isAdmin ? `${label} · what each venue's staff have asked for. Each venue reviews its own.` : `${label} · approve, amend or reject each line. Approved lines go on the next order to their supplier.`}>
+        {isAdmin && <VenuePicker value={scope} onChange={(v) => void navigate({ search: { venue: scopeParam(v) } })} orgs={orgs} venues={venues} loading={pickerQ.isLoading} />}
+      </PageTitle>
+      {isAdmin && pickerQ.isError && <p className="panel mb-6 text-destructive">Couldn't load the venue list. {(pickerQ.error as Error).message} <button className="underline" onClick={() => void pickerQ.refetch()}>Try again</button></p>}
+      <div className="panel mb-6 grid gap-3 sm:grid-cols-3">{controls}</div>
+      {lines.isLoading && <p className="text-muted-foreground">Loading…</p>}
+      {lines.isError && <p className="panel text-destructive">Couldn't load requests. {(lines.error as Error).message} <button className="underline" onClick={() => void lines.refetch()}>Try again</button></p>}
+      {lines.isSuccess && list.length === 0 && <p className="text-muted-foreground">No requests match.</p>}
+      <ul className="grid gap-3">
+        {list.map((r) => {
+          const pending = r.lines.filter((l) => l.status === "pending").length;
+          const st = r.request.status as Status;
+          return (
+            <li key={r.requestId} className="panel">
+              <button className="flex w-full flex-wrap items-center justify-between gap-2 text-left" aria-expanded={open === r.requestId} onClick={() => setOpen(open === r.requestId ? null : r.requestId)}>
+                <div>
+                  <p className="font-display text-xl">{r.venueName}</p>
+                  <p className="text-xs text-muted-foreground">{r.request.requesterEmail} · {stamp(r.request.createdAt)} · {r.lines.length} item{r.lines.length === 1 ? "" : "s"}</p>
+                </div>
+                <span className="flex flex-wrap gap-1">
+                  {reviewer && pending > 0 && st !== "cancelled" && <span className="chip chip-on">{pending} to review</span>}
+                  <span className={`chip ${st === "submitted" ? "chip-on" : ""}`}>{statusLabel[st] ?? r.request.status}</span>
+                </span>
+              </button>
+              {open === r.requestId && (
+                <div className="mt-4 overflow-x-auto border-t border-border pt-4">
+                  <table className="w-full text-sm">
+                    <thead><tr className="text-left text-xs text-muted-foreground"><th className="py-1 font-normal">Item</th><th className="text-right font-normal">Asked</th><th className="text-right font-normal">Approved</th><th className="pl-3 font-normal">Line</th></tr></thead>
+                    <tbody>{r.lines.map((l) => <LineRow key={l.id} line={l} review={reviewer && st !== "cancelled"} />)}</tbody>
+                  </table>
+                  {r.request.notes && <p className="mt-3 whitespace-pre-wrap text-sm"><span className="label">Notes: </span>{r.request.notes}</p>}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </main>
+  );
+}
+
+/** One request line. A pending line with an item can be approved (as asked, or an amended quantity) or rejected; a note (no item on the venue's list) can only be dismissed. */
+function LineRow({ line: l, review }: { line: RequestLine; review: boolean }) {
+  const qc = useQueryClient();
+  const reviewFn = useServerFn(reviewRequestLine);
+  const [qty, setQty] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const note = l.venueIngredientId === null;
+  const act = review && l.status === "pending";
+  const decide = async (approve: boolean) => {
+    const q = approve ? reviewQuantity(qty) : { qty: null };
+    if ("error" in q) { setProblem(q.error); return; }
+    setProblem(""); setBusy(true);
+    try {
+      await reviewFn({ data: { lineId: l.id, approve, quantity: q.qty, reason: reason.trim() || null } });
+      toast.success(`${l.name} ${approve ? "approved" : note ? "dismissed" : "rejected"}`);
+      void announceBarChange();
+      await Promise.all([qc.invalidateQueries({ queryKey: ["venue_requests"] }), qc.invalidateQueries({ queryKey: ["purchasing"] })]);
+    } catch (e) {
+      // Keep what was typed so it can be tried again.
+      setProblem((e as Error).message);
+      toast.error(`${l.name} not saved`, { description: (e as Error).message });
+    } finally { setBusy(false); }
+  };
+  return (
+    <tr className="border-t border-border align-top">
+      <td className="py-2 pr-3">
+        {l.name}
+        <span className="block text-xs text-muted-foreground">{kindLabel(l.kind)}{note && " · not on your list, so it stays a note"}{l.note && ` · ${l.note}`}</span>
+        {act && (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            {!note && <input type="number" min={1} max={999} step={1} inputMode="numeric" className="field w-20 py-1" aria-label={`Approve quantity for ${l.name}`} placeholder={String(l.qtyRequested)} value={qty} onChange={(e) => setQty(e.target.value)} />}
+            <input className="field min-w-0 flex-1 py-1" maxLength={1000} aria-label={`Reason for ${l.name}`} placeholder="Reason (optional)" value={reason} onChange={(e) => setReason(e.target.value)} />
+            {!note && <button className="btn py-1" disabled={busy} aria-label={`Approve ${l.name}`} onClick={() => void decide(true)}>Approve</button>}
+            <button className="btn-ghost py-1" disabled={busy} aria-label={`${note ? "Dismiss" : "Reject"} ${l.name}`} onClick={() => void decide(false)}>{note ? "Dismiss" : "Reject"}</button>
+          </div>
+        )}
+        {problem && <span className="mt-1 block text-xs text-destructive" role="alert">{problem}</span>}
+      </td>
+      <td className="py-2 text-right">{l.qtyRequested}</td>
+      <td className="py-2 text-right">{l.qtyApproved ?? "—"}</td>
+      <td className="py-2 pl-3">
+        {requestLineStatusLabel(l.status, l.venueIngredientId)}
+        {l.reviewerEmail && <span className="block text-xs text-muted-foreground">by {l.reviewerEmail}{l.reviewedAt ? `, ${stamp(l.reviewedAt)}` : ""}</span>}
+        {l.reason && <span className="block text-xs text-muted-foreground">{l.reason}</span>}
+      </td>
+    </tr>
+  );
+}
+
+// ---- Bartender and Viewer: what their venue has sent, read-only ----
+type Req = { id: string; venue_id: string; venue_name: string; user_email: string; status: Status; notes: string; items: RequestItem[]; created_at: string };
+
+function OurRequests() {
+  const [open, setOpen] = useState<string | null>(null);
+  const { keep, controls } = useFilters();
   // RLS limits venue accounts to their own venue's requests.
   const reqs = useQuery({
     queryKey: ["venue_requests"],
@@ -32,38 +181,22 @@ function Requests() {
       return data as unknown as Req[];
     },
   });
-  const upd = useMutation({
-    mutationFn: async (v: { id: string; status: Status }) => {
-      const { error } = await supabase.from("venue_requests").update({ status: v.status, updated_at: new Date().toISOString() }).eq("id", v.id);
-      if (error) throw new Error(error.message);
-    },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["venue_requests"] }); void announceBarChange(); toast.success("Status updated"); },
-    onError: (e: Error) => toast.error(e.message),
-  });
-
-  const all = reqs.data ?? [];
-  const venues = [...new Map(all.map((r) => [r.venue_id, r.venue_name])).entries()];
-  const list = all.filter((r) => (!venue || r.venue_id === venue) && (!status || r.status === status)
-    && (!from || r.created_at.slice(0, 10) >= from) && (!to || r.created_at.slice(0, 10) <= to));
+  const list = (reqs.data ?? []).filter((r) => keep({ status: r.status, createdAt: r.created_at }));
 
   return (
     <main className="mx-auto max-w-5xl px-5 py-10">
-      <PageTitle title={isAdmin ? "Venue requests" : "Our requests"} sub={isAdmin ? "What each venue needs. Open one to see the full list and update its status." : "Requests your venue has sent and where they're up to."} />
-      <div className="panel mb-6 grid gap-3 sm:grid-cols-4">
-        {isAdmin && <select className="field" value={venue} onChange={(e) => setVenue(e.target.value)} aria-label="Venue"><option value="">All venues</option>{venues.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select>}
-        <select className="field" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status"><option value="">Any status</option>{STATUSES.map((x) => <option key={x} value={x}>{statusLabel[x]}</option>)}</select>
-        <label className="text-sm">From <input className="field w-full" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-        <label className="text-sm">To <input className="field w-full" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
-      </div>
+      <PageTitle title="Our requests" sub="Requests your venue has sent and where they're up to." />
+      <div className="panel mb-6 grid gap-3 sm:grid-cols-3">{controls}</div>
       {reqs.isLoading && <p className="text-muted-foreground">Loading…</p>}
-      {!reqs.isLoading && list.length === 0 && <p className="text-muted-foreground">No requests match.</p>}
+      {reqs.isError && <p className="panel text-destructive">Couldn't load requests. {(reqs.error as Error).message} <button className="underline" onClick={() => void reqs.refetch()}>Try again</button></p>}
+      {reqs.isSuccess && list.length === 0 && <p className="text-muted-foreground">No requests match.</p>}
       <ul className="grid gap-3">
         {list.map((r) => (
           <li key={r.id} className="panel">
-            <button className="flex w-full flex-wrap items-center justify-between gap-2 text-left" onClick={() => setOpen(open === r.id ? null : r.id)}>
+            <button className="flex w-full flex-wrap items-center justify-between gap-2 text-left" aria-expanded={open === r.id} onClick={() => setOpen(open === r.id ? null : r.id)}>
               <div>
                 <p className="font-display text-xl">{r.venue_name}</p>
-                <p className="text-xs text-muted-foreground">{r.user_email} · {new Date(r.created_at).toLocaleString("en-GB")} · {r.items.length} item{r.items.length === 1 ? "" : "s"}</p>
+                <p className="text-xs text-muted-foreground">{r.user_email} · {stamp(r.created_at)} · {r.items.length} item{r.items.length === 1 ? "" : "s"}</p>
               </div>
               <span className={`chip ${r.status === "submitted" ? "chip-on" : ""}`}>{statusLabel[r.status]}</span>
             </button>
@@ -71,14 +204,9 @@ function Requests() {
               <div className="mt-4 border-t border-border pt-4">
                 <table className="w-full text-sm">
                   <thead><tr className="text-left text-muted-foreground"><th>Item</th><th>Type</th><th className="text-right">Qty</th></tr></thead>
-                  <tbody>{r.items.map((i) => <tr key={i.kind + i.id} className="border-t border-border"><td className="py-1">{i.name}<div className="text-xs text-muted-foreground">{i.detail}</div></td><td>{i.kind === "cocktail" ? "Cocktail" : i.kind === "wine" ? "Wine" : "Bottle / mixer"}</td><td className="text-right">{i.qty}</td></tr>)}</tbody>
+                  <tbody>{r.items.map((i) => <tr key={i.kind + i.id} className="border-t border-border"><td className="py-1">{i.name}<div className="text-xs text-muted-foreground">{i.detail}</div></td><td>{kindLabel(i.kind)}</td><td className="text-right">{i.qty}</td></tr>)}</tbody>
                 </table>
                 {r.notes && <p className="mt-3 whitespace-pre-wrap text-sm"><span className="label">Notes: </span>{r.notes}</p>}
-                {isAdmin && (
-                  <div className="mt-4 flex flex-wrap gap-2">
-                    {STATUSES.map((x) => <button key={x} disabled={upd.isPending} className={`chip ${r.status === x ? "chip-on" : ""}`} onClick={() => upd.mutate({ id: r.id, status: x })}>{statusLabel[x]}</button>)}
-                  </div>
-                )}
               </div>
             )}
           </li>

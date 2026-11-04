@@ -8,6 +8,8 @@ import { can, roleLabel } from "@/lib/permissions";
 import { useServerFn } from "@tanstack/react-start";
 import { STOCK_STATUSES, stockStatusLabel, stockTotals, stockValue, venueTotals } from "@/lib/stock";
 import { getOverview } from "@/lib/inventory.functions";
+import { getOrders } from "@/lib/purchasing.functions";
+import { belowMinimum, waitingDelivery } from "@/lib/purchasing";
 
 export const Route = createFileRoute("/_authenticated/home")({
   head: () => meta("Home", "Stock and requests at a glance."),
@@ -40,11 +42,34 @@ function Home() {
   const overview = useQuery({ queryKey: ["inventory", "overview", "all"], enabled: isAdmin, queryFn: () => overviewFn({ data: { scope: "all" } }) });
   const openBy = (venueId: string) => (open.data ?? []).filter((r) => r.venue_id === venueId).length;
   const openCount = open.isSuccess ? String(open.data.length) : "—";
+  // Orders for the Purchasing card: every venue's for the Super Admin, the venue's own for Venue Managers and Supervisors (the same query as the Orders page). Nobody else asks.
+  const buyer = can(role, "placeOrders");
+  const ordersScope = isAdmin ? "all" : myVenue ? `venue:${myVenue.id}` : "";
+  const ordersFn = useServerFn(getOrders);
+  const orders = useQuery({ queryKey: ["purchasing", "orders", ordersScope], enabled: buyer && !!ordersScope, queryFn: () => ordersFn({ data: { scope: ordersScope } }) });
+  const purchasing = (below: number | null) => buyer && (
+    <section className="mb-6" aria-label="Purchasing">
+      <h2 className="label mb-2">Purchasing</h2>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Link to="/orders" className="panel p-4">
+          <p className="label">Waiting for delivery</p>
+          <p className="mt-1 font-display text-2xl text-primary">{orders.isSuccess ? waitingDelivery(orders.data) : "—"}</p>
+          <p className="text-xs text-muted-foreground">{orders.isError ? "Couldn't load orders" : "Sent or part received"}</p>
+        </Link>
+        <Link to="/stock" className="panel p-4">
+          <p className="label">Below minimum</p>
+          <p className="mt-1 font-display text-2xl text-primary">{below ?? "—"}</p>
+          <p className="text-xs text-muted-foreground">Counted items under their minimum</p>
+        </Link>
+      </div>
+    </section>
+  );
 
   if (isAdmin) {
     return (
       <main className="mx-auto max-w-6xl px-5 py-10">
         <PageTitle title="Home" sub={roleLabel[role]} />
+        {purchasing(overview.data ? belowMinimum(overview.data.rows) : null)}
         <section className="panel overflow-x-auto">
           <h2 className="label mb-2">Venues</h2>
           {venues.isLoading && <p className="text-sm text-muted-foreground">Loading venues…</p>}
@@ -108,6 +133,7 @@ function Home() {
           ))}
         </div>
       </>}
+      {purchasing(stock ? belowMinimum(stock.rows.map((r) => ({ qty: r.qty, minQty: r.min }))) : 0)}
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Link to="/requests" className="panel p-4"><p className="label">Open requests</p><p className="mt-1 font-display text-2xl text-primary">{openCount}</p></Link>
         {can(role, "seeCosts") && (

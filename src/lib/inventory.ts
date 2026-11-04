@@ -10,7 +10,7 @@ export const LIBRARY_MISSING_MESSAGE = `The ${LIBRARY_ORGANISATION} organisation
 /** One venue's holding of one ingredient, as the catalogue reads it. Cost fields are present only when the caller may see them. */
 export type CatalogueRow = {
   id: string; venueId: string; ingredientId: string; name: string; category: string | null; abv: number | null; substitutes: string[]; ingredientBottleMl: number | null;
-  product: string | null; bottleMl: number | null; unit: string | null; qty: number | null; minQty: number | null; countedAt: string | null; removedAt: string | null;
+  product: string | null; bottleMl: number | null; unit: string | null; qty: number | null; minQty: number | null; parQty: number | null; countedAt: string | null; removedAt: string | null;
   /** Present only when the caller may see costs. supplierId is the linked supplier; supplier is its name, for display. */
   price?: number | null; supplierId?: string | null; supplier?: string | null; itemCode?: string | null; referencePrice?: number | null;
 };
