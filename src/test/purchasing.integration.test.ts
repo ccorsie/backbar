@@ -640,7 +640,15 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing tables on the test
         expect(am.map((m) => [m.reason, m.qty_before, m.qty_after])).toEqual([["delivery", aBefore, aBefore + 1], ["price", aBefore + 1, aBefore + 1]]);
         expect(am[0]!.note).toContain(o.id);
         expect(am[0]!.note).toContain(r1);
+        // Ruling 32: a delivery's note names the order and receipt, never the supplier.
+        expect(am[0]!.note).toBe(`Delivery, order ${o.id}, receipt ${r1}`);
         expect(am[1]!.note).toMatch(/4\b.*4\.5/);
+        // Ruling 32: reading stock_movements directly, cost roles get the price movement; Bartender and Viewer get the delivery only; another venue gets nothing.
+        const seen = async (k: string) => must(await db(k).from("stock_movements").select("reason, note").eq("venue_ingredient_id", vid("A")).in("id", am.map((m) => m.id)), `movements as ${k}`).map((m) => m.reason).sort();
+        for (const k of ["admin", "manager1", "supervisor1"]) expect(await seen(k), k).toEqual(["delivery", "price"]);
+        for (const k of ["bartender1", "viewer1"]) expect(await seen(k), k).toEqual(["delivery"]);
+        for (const k of ["manager2", "bartender2"]) expect(await seen(k), k).toEqual([]);
+        for (const k of ["bartender1", "viewer1"]) expect(must(await db(k).from("stock_movements").select("id").eq("venue_ingredient_id", vid("A")).eq("reason", "price"), k)).toEqual([]);
         expect(am.every((m) => m.actor_email === "supervisor1@backbar-test.invalid")).toBe(true);
         expect(await priceOf(vid("A"))).toBe(4.5);
         // B was Not counted: it becomes the received quantity. No price given, so no price movement.

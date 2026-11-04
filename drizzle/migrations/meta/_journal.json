@@ -169,6 +169,13 @@
       "when": 1793700016000,
       "tag": "0024_purchasing_move_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1793700017000,
+      "tag": "0025_purchasing_history_privacy",
+      "breakpoints": true
     }
   ]
 }

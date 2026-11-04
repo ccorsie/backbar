@@ -1,7 +1,7 @@
--- Plan B2 Task 4, last step: remove the free-text supplier from venue_ingredient_costs. NOT in the journal; apply it by hand, last, once (after 0024_purchasing_move_checks).
+-- Plan B2 Task 4, last step: remove the free-text supplier from venue_ingredient_costs. NOT in the journal; apply it by hand, last, once (after 0025_purchasing_history_privacy).
 -- Was 0023_drop_supplier_text, then 0024 (Ruling 24); renamed 0026 (Ruling 31) so the journaled move checks could take 0024.
 -- Apply only when ALL of these hold:
---   1. 0022 to 0024 are applied, and scripts/migrate-purchasing.ts --apply has run, and its final --check passed. Run that --check BEFORE applying this: afterwards there is no text to check.
+--   1. 0022 to 0025 are applied, and scripts/migrate-purchasing.ts --apply has run, and its final --check passed. Run that --check BEFORE applying this: afterwards there is no text to check.
 --   2. The new code is live (Ingredients shows the Supplier dropdown; nothing reads or writes the text any more) and no tab is open on old code (everyone has hard-refreshed).
 --   3. A fresh backup of every table, venue_ingredient_costs included, has just been taken. The backup is the only copy of the text afterwards.
 -- One transaction: if any part fails, nothing changes. It stops, naming up to five items, if any item still has supplier text but no supplier (run migrate-purchasing.ts --apply, then retry)
