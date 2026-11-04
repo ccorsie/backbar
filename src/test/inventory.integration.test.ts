@@ -85,11 +85,12 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
   });
 
   describe("reads", () => {
+    // Items other files add stay: "req ..." (inventory, purchasing) and "Mig ..." (purchasing-migrate.integration).
     it.each(staff1)("%s reads exactly their own venue's inventory, organisation and history", async (k) => {
-      const rows = ((await db(k).from("venue_ingredients").select("id, venue_id, ingredients(name)")).data as unknown as { id: string; venue_id: string; ingredients: { name: string } }[]).filter((r) => !/^req /i.test(r.ingredients.name) && !APP_ITEM_NAMES.includes(r.ingredients.name));
+      const rows = ((await db(k).from("venue_ingredients").select("id, venue_id, ingredients(name)")).data as unknown as { id: string; venue_id: string; ingredients: { name: string } }[]).filter((r) => !/^(req|mig) /i.test(r.ingredients.name) && !APP_ITEM_NAMES.includes(r.ingredients.name));
       expect(rows.map((r) => r.id).sort()).toEqual(SEED_HOLDINGS.filter((h) => h.venue === "one").map((h) => viOf("one", h.ingredient)).sort());
       expect(rows.every((r) => r.venue_id === venueId.one)).toBe(true);
-      expect((await db(k).from("ingredients").select("name")).data!.map((r) => r.name).filter((n) => !/^req /i.test(n) && !APP_ITEM_NAMES.includes(n)).sort()).toEqual(["Inv Counter", "Inv Gin", "Inv Rum"]);
+      expect((await db(k).from("ingredients").select("name")).data!.map((r) => r.name).filter((n) => !/^(req|mig) /i.test(n) && !APP_ITEM_NAMES.includes(n)).sort()).toEqual(["Inv Counter", "Inv Gin", "Inv Rum"]);
       expect((await db(k).from("organisations").select("id")).data).toEqual([{ id: orgId.a }]);
       const moves = (await db(k).from("stock_movements").select("venue_id")).data!;
       expect(moves.length).toBeGreaterThan(0);
