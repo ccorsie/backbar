@@ -1,5 +1,5 @@
 import { DENIED_MESSAGE, mapInventoryError, ORDER_CONFLICT_MESSAGE, type VenueScope } from "./inventory";
-import { effectiveScope, fetchAll } from "./inventory.server";
+import { effectiveScope, fetchAll, num } from "./inventory.server";
 import { can, type Role } from "./permissions";
 import { orderTotals, outstanding, suggestLines, type ApprovedRequestLine, type OrderLineInput, type OrderStatus, type ReceiveLineInput, type SpendLine, type SuggestedLine, type SuggestItem } from "./purchasing";
 import type { AuthContext } from "./users.server";
@@ -10,7 +10,6 @@ import { myRole } from "./venue";
 // (Bartender, Viewer): prices, supplier account details and spend never reach them from the server. Everyone but the Super Admin is limited to their own venue whatever scope is sent.
 // Writes call the security-definer database functions, which take the person and role from the session; an order function's BB409 says the order changed.
 
-const num = (x: unknown): number | null => (x === null || x === undefined ? null : Number(x));
 const one = <T,>(x: T | T[] | null | undefined): T | null => (Array.isArray(x) ? (x[0] ?? null) : (x ?? null));
 
 /** effectiveScope, refused for roles that can't place orders. */
@@ -46,10 +45,10 @@ export type OrderSummary = {
   lines: number; value: number | null; unpriced: number;
 };
 
-const ORDER_SELECT = "id, venue_id, supplier_id, status, notes, version, created_by_email, created_at, sent_by_email, sent_at, closed_by_email, closed_at, venues(name), suppliers(name), purchase_order_lines(qty_ordered, expected_price, venue_ingredients(unit))";
+const ORDER_SELECT = "id, venue_id, supplier_id, status, notes, version, created_by_email, created_at, sent_by_email, sent_at, closed_by_email, closed_at, venues(name), suppliers(name), purchase_order_lines(qty_ordered, expected_price, unit)";
 function toSummary(o: any): OrderSummary {
   const lines = (o.purchase_order_lines ?? []) as any[];
-  const totals = orderTotals(lines.map((l) => ({ qty: Number(l.qty_ordered), unit: one<any>(l.venue_ingredients)?.unit ?? null, price: num(l.expected_price) })));
+  const totals = orderTotals(lines.map((l) => ({ qty: Number(l.qty_ordered), unit: l.unit ?? null, price: num(l.expected_price) })));
   return {
     id: o.id, venueId: o.venue_id, venueName: one<any>(o.venues)?.name ?? "", supplierId: o.supplier_id, supplierName: one<any>(o.suppliers)?.name ?? "", status: o.status, notes: o.notes, version: o.version,
     createdByEmail: o.created_by_email, createdAt: o.created_at, sentByEmail: o.sent_by_email, sentAt: o.sent_at, closedByEmail: o.closed_by_email, closedAt: o.closed_at,
@@ -68,7 +67,8 @@ export async function getOrdersAs(ctx: AuthContext, requested: VenueScope): Prom
 export type OrderLine = {
   id: string; venueIngredientId: string; name: string; product: string | null; itemCode: string | null; unit: string | null;
   qtyOrdered: number; expectedPrice: number | null; qtyReceived: number; outstanding: number;
-  requestLineId: string | null; requestedBy: string | null;
+  /** The approved request lines this line fills (Ruling 23), and their requesters' emails, each once. */
+  requestLineIds: string[]; requestedBy: string[];
 };
 export type Receipt = { id: string; receivedAt: string; receivedByEmail: string; note: string | null; lines: { orderLineId: string; qtyReceived: number; invoicePrice: number | null }[] };
 export type VenueSupplier = { venueId: string; supplierId: string; supplierName: string; archived: boolean; accountNumber: string | null; contact: string | null; orderCutoff: string | null; deliveryDays: string | null; notes: string | null };
@@ -91,7 +91,7 @@ export async function getOrderAs(ctx: AuthContext, orderId: string): Promise<Ord
   if (!o) return null;
   const [lines, receipts, vs] = await Promise.all([
     fetchAll<any>((from, to) => ctx.supabase.from("purchase_order_lines")
-      .select("id, venue_ingredient_id, qty_ordered, expected_price, product, item_code, request_line_id, venue_ingredients(unit, ingredients(name)), goods_receipt_lines(qty_received), venue_request_lines!purchase_order_lines_request_line_fkey(venue_requests(user_email))")
+      .select("id, venue_ingredient_id, qty_ordered, expected_price, product, item_code, unit, venue_ingredients(ingredients(name)), goods_receipt_lines(qty_received), venue_request_lines(id, position, venue_requests(user_email))")
       .eq("order_id", orderId).order("id").range(from, to)),
     fetchAll<any>((from, to) => ctx.supabase.from("goods_receipts").select("id, received_at, received_by_email, note, goods_receipt_lines(order_line_id, qty_received, invoice_price)").eq("order_id", orderId).order("received_at").order("id").range(from, to)),
     ctx.supabase.from("venue_suppliers").select(VENUE_SUPPLIER_SELECT).eq("venue_id", o.venue_id).eq("supplier_id", o.supplier_id).maybeSingle(),
@@ -104,10 +104,11 @@ export async function getOrderAs(ctx: AuthContext, orderId: string): Promise<Ord
         const item = one<any>(l.venue_ingredients);
         const qtyOrdered = Number(l.qty_ordered);
         const qtyReceived = ((l.goods_receipt_lines ?? []) as any[]).reduce((n, g) => n + Number(g.qty_received), 0);
+        const reqs = ((l.venue_request_lines ?? []) as any[]).sort((a, b) => a.id.localeCompare(b.id));
         return {
-          id: l.id, venueIngredientId: l.venue_ingredient_id, name: one<any>(item?.ingredients)?.name ?? "", product: l.product, itemCode: l.item_code, unit: item?.unit ?? null,
+          id: l.id, venueIngredientId: l.venue_ingredient_id, name: one<any>(item?.ingredients)?.name ?? "", product: l.product, itemCode: l.item_code, unit: l.unit ?? null,
           qtyOrdered, expectedPrice: num(l.expected_price), qtyReceived, outstanding: outstanding({ qtyOrdered, qtyReceived }),
-          requestLineId: l.request_line_id, requestedBy: one<any>(one<any>(l.venue_request_lines)?.venue_requests)?.user_email ?? null,
+          requestLineIds: reqs.map((r) => r.id as string), requestedBy: [...new Set(reqs.map((r) => one<any>(r.venue_requests)?.user_email as string | undefined).filter((e): e is string => !!e))],
         };
       })
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
@@ -200,23 +201,23 @@ export async function getVenueSuppliersAs(ctx: AuthContext, venueId: string): Pr
 }
 
 export type RequestLine = {
-  id: string; requestId: string; venueId: string; venueName: string; kind: "ingredient" | "wine" | "cocktail"; name: string; venueIngredientId: string | null;
+  id: string; requestId: string; venueId: string; venueName: string; kind: "ingredient" | "wine" | "cocktail"; name: string; position: number; venueIngredientId: string | null;
   qtyRequested: number; qtyApproved: number | null; status: "pending" | "approved" | "rejected" | "ordered" | "received"; note: string | null; reason: string | null;
   reviewerEmail: string | null; reviewedAt: string | null; orderLineId: string | null; createdAt: string;
   request: { status: string; requesterEmail: string; createdAt: string; notes: string | null };
 };
 
-/** Request lines in scope with their request, ordered by id (a position column comes later; Ruling 21). The Super Admin reads every venue's, read-only. */
+/** Request lines in scope with their request: grouped by request, each request's lines in basket order (position, then id; Ruling 21). The Super Admin reads every venue's, read-only. */
 export async function getRequestLinesAs(ctx: AuthContext, requested: VenueScope): Promise<RequestLine[]> {
   const ids = await scopeVenues(ctx, requested);
   if (ids?.length === 0) return [];
   const rows = await fetchAll<any>((from, to) => inVenues(ctx.supabase.from("venue_request_lines")
-    .select("id, request_id, venue_id, kind, name, venue_ingredient_id, qty_requested, qty_approved, status, note, reason, reviewer_email, reviewed_at, order_line_id, created_at, venue_requests(status, user_email, created_at, notes, venue_name)"), ids)
-    .order("id").range(from, to));
+    .select("id, request_id, venue_id, kind, name, position, venue_ingredient_id, qty_requested, qty_approved, status, note, reason, reviewer_email, reviewed_at, order_line_id, created_at, venue_requests(status, user_email, created_at, notes, venue_name)"), ids)
+    .order("request_id").order("position").order("id").range(from, to));
   return rows.map((r) => {
     const q = one<any>(r.venue_requests);
     return {
-      id: r.id, requestId: r.request_id, venueId: r.venue_id, venueName: q?.venue_name ?? "", kind: r.kind, name: r.name, venueIngredientId: r.venue_ingredient_id,
+      id: r.id, requestId: r.request_id, venueId: r.venue_id, venueName: q?.venue_name ?? "", kind: r.kind, name: r.name, position: r.position, venueIngredientId: r.venue_ingredient_id,
       qtyRequested: Number(r.qty_requested), qtyApproved: num(r.qty_approved), status: r.status, note: r.note, reason: r.reason,
       reviewerEmail: r.reviewer_email, reviewedAt: r.reviewed_at, orderLineId: r.order_line_id, createdAt: r.created_at,
       request: { status: q?.status ?? "", requesterEmail: q?.user_email ?? "", createdAt: q?.created_at ?? "", notes: q?.notes ?? null },
@@ -224,18 +225,18 @@ export async function getRequestLinesAs(ctx: AuthContext, requested: VenueScope)
   });
 }
 
-/** Every delivered line in scope, for spendBy: the invoice price (the receipt stores the expected one when none was entered) and the item's stock unit. */
+/** Every delivered line in scope, for spendBy: the invoice price (the receipt stores the expected one when none was entered) and the order line's unit (Ruling 25). */
 export async function getSpendAs(ctx: AuthContext, requested: VenueScope): Promise<SpendLine[]> {
   const ids = await scopeVenues(ctx, requested);
   if (ids?.length === 0) return [];
   const rows = await fetchAll<any>((from, to) => inVenues(ctx.supabase.from("goods_receipt_lines")
-    .select("id, venue_id, qty_received, invoice_price, goods_receipts!inner(received_at, purchase_orders!inner(supplier_id, suppliers(name), venues(name))), purchase_order_lines!inner(venue_ingredients(unit))"), ids)
+    .select("id, venue_id, qty_received, invoice_price, goods_receipts!inner(received_at, purchase_orders!inner(supplier_id, suppliers(name), venues(name))), purchase_order_lines!inner(unit)"), ids)
     .order("id").range(from, to));
   return rows.map((l) => {
     const r = one<any>(l.goods_receipts), o = one<any>(r?.purchase_orders);
     return {
       venueId: l.venue_id, venueName: one<any>(o?.venues)?.name ?? "", supplierId: o?.supplier_id ?? "", supplierName: one<any>(o?.suppliers)?.name ?? "", receivedAt: r?.received_at ?? "",
-      qty: Number(l.qty_received), unit: one<any>(one<any>(l.purchase_order_lines)?.venue_ingredients)?.unit ?? null, price: num(l.invoice_price),
+      qty: Number(l.qty_received), unit: one<any>(l.purchase_order_lines)?.unit ?? null, price: num(l.invoice_price),
     };
   });
 }
@@ -266,12 +267,12 @@ export const createPurchaseOrderAs = (ctx: AuthContext, d: { venueId: string; su
   order<string>(ctx, "create_purchase_order", { _venue: d.venueId, _supplier: d.supplierId, _notes: d.notes ?? null });
 /** Replaces a draft's lines. Returns the new version. */
 export const setOrderLinesAs = (ctx: AuthContext, d: { orderId: string; lines: OrderLineInput[]; version: number }) =>
-  order<number>(ctx, "set_order_lines", { _order: d.orderId, _lines: d.lines.map((l) => ({ vi: l.venueIngredientId, qty: l.qty, ...(l.requestLineId ? { request_line: l.requestLineId } : {}) })), _version: d.version });
+  order<number>(ctx, "set_order_lines", { _order: d.orderId, _lines: d.lines.map((l) => ({ vi: l.venueIngredientId, qty: l.qty, ...(l.requestLineIds.length ? { request_lines: l.requestLineIds } : {}) })), _version: d.version });
 export const sendPurchaseOrderAs = (ctx: AuthContext, d: { orderId: string; version: number }) => order<number>(ctx, "send_purchase_order", { _order: d.orderId, _version: d.version });
 export const cancelPurchaseOrderAs = (ctx: AuthContext, d: { orderId: string; version: number }) => order<number>(ctx, "cancel_purchase_order", { _order: d.orderId, _version: d.version });
 /** "The rest isn't coming": a part-received order becomes received. */
 export const closePurchaseOrderAs = (ctx: AuthContext, d: { orderId: string; version: number }) => order<number>(ctx, "close_purchase_order", { _order: d.orderId, _version: d.version });
-/** Receives a delivery in one transaction (stock, price changes, statuses). A line's price is sent only when it differs from the expected one. A repeated clientKey returns the first receipt. Returns the receipt id. */
+/** Receives a delivery in one transaction (stock, price changes, statuses). A line with no price (null) is received at its expected price; a price given that differs from the item's updates it. A repeated clientKey returns the first receipt. Returns the receipt id. */
 export const receivePurchaseOrderAs = (ctx: AuthContext, d: { orderId: string; lines: ReceiveLineInput[]; clientKey: string; version: number; note?: string | null | undefined }) =>
   order<string>(ctx, "receive_purchase_order", { _order: d.orderId, _lines: d.lines.map((l) => ({ line: l.orderLineId, qty: l.qty, ...(l.price !== null ? { price: l.price } : {}) })), _client_key: d.clientKey, _version: d.version, _note: d.note ?? null });
 

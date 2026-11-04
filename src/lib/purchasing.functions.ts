@@ -56,7 +56,7 @@ export const createPurchaseOrder = createServerFn({ method: "POST" }).middleware
   .inputValidator((d: { venueId: string; supplierId: string; notes?: string | null }) => ({ venueId: id(d?.venueId, "venue"), supplierId: id(d?.supplierId, "supplier"), notes: optText(d?.notes, "Notes", 1000) }))
   .handler(async ({ data, context }) => (await server()).createPurchaseOrderAs(context, data));
 export const setOrderLines = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator((d: { orderId: string; version: number; lines: { venueIngredientId: string; qty: number; requestLineId?: string | null }[] }) => ({ ...orderVersion(d), lines: validateOrderLines(d?.lines) }))
+  .inputValidator((d: { orderId: string; version: number; lines: { venueIngredientId: string; qty: number; requestLineIds?: string[] }[] }) => ({ ...orderVersion(d), lines: validateOrderLines(d?.lines) }))
   .handler(async ({ data, context }) => (await server()).setOrderLinesAs(context, data));
 export const sendPurchaseOrder = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator((d: { orderId: string; version: number }) => orderVersion(d))
   .handler(async ({ data, context }) => (await server()).sendPurchaseOrderAs(context, data));

@@ -155,6 +155,13 @@
       "when": 1793700014000,
       "tag": "0022_migrate_purchasing",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1793700015000,
+      "tag": "0023_purchasing_fixes",
+      "breakpoints": true
     }
   ]
 }

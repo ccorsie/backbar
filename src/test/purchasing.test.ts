@@ -144,7 +144,11 @@ describe("errors", () => {
 describe("input validation", () => {
   const v = "00000000-0000-4000-8000-000000000001";
   it("order lines need an item and a whole quantity above 0", () => {
-    expect(validateOrderLines([{ venueIngredientId: v, qty: 2 }, { venueIngredientId: v, qty: 1, requestLineId: v }])).toEqual([{ venueIngredientId: v, qty: 2, requestLineId: null }, { venueIngredientId: v, qty: 1, requestLineId: v }]);
+    const w = "00000000-0000-4000-8000-000000000002";
+    expect(validateOrderLines([{ venueIngredientId: v, qty: 2 }, { venueIngredientId: v, qty: 1, requestLineIds: [v, w] }])).toEqual([{ venueIngredientId: v, qty: 2, requestLineIds: [] }, { venueIngredientId: v, qty: 1, requestLineIds: [v, w] }]);
+    expect(() => validateOrderLines([{ venueIngredientId: v, qty: 1, requestLineIds: v }])).toThrow();
+    expect(() => validateOrderLines([{ venueIngredientId: v, qty: 1, requestLineIds: ["x"] }])).toThrow();
+    expect(() => validateOrderLines([{ venueIngredientId: v, qty: 1, requestLineIds: [v, v] }])).toThrow();
     for (const qty of [0, -1, 1.5, NaN, Infinity, "2"]) expect(() => validateOrderLines([{ venueIngredientId: v, qty }])).toThrow();
     expect(() => validateOrderLines([{ venueIngredientId: "x", qty: 1 }])).toThrow();
     expect(() => validateOrderLines("x")).toThrow();

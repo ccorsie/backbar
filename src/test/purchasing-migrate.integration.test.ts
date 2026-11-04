@@ -204,6 +204,9 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing data move on the t
       expect(l.reviewed_at).toBeNull();
       expect(l.order_line_id).toBeNull();
     }
+    // Ruling 21: each line's position is its item's place in the request (1, 2, ...).
+    const items = must(await svc.from("venue_requests").select("items").eq("id", req["submitted"]!).single(), "items").items as { name: string }[];
+    expect([...s].sort((a, b) => a.position - b.position).map((l) => [l.position, l.name])).toEqual(items.map((it, i) => [i + 1, it.name.trim()]));
     expect((await lines("in_progress")).map((l) => [l.venue_ingredient_id, Number(l.qty_requested), l.status])).toEqual([[giA, 4, "pending"]]);
     const red = must(await svc.from("venue_ingredients").select("id, ingredients!inner(name)").eq("venue_id", venueId.two).eq("ingredients.name", "Test Red Two").single(), "Test Red Two");
     expect((await lines("wines")).map((l) => [l.kind, l.name, l.venue_ingredient_id, Number(l.qty_requested), l.status]).sort(byName)).toEqual([
@@ -240,7 +243,7 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing data move on the t
     expect(await suppliersNamed(supText)).toHaveLength(2);
   });
 
-  it("the check 0023 runs refuses while an item has supplier text and no supplier, and passes once all are linked", async () => {
+  it("the check 0024 runs refuses while an item has supplier text and no supplier, and passes once all are linked", async () => {
     await addItem("late", "one", `Mig Late ${runId}`, `Mig Late Sup ${runId}`);
     const refused = await svc.rpc("purchasing_check_supplier_text");
     code(refused, "22023");

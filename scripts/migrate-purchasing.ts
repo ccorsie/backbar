@@ -9,7 +9,7 @@
  * --target is required. Test reads RBAC_TEST_URL and RBAC_TEST_SECRET_KEY and refuses anything but the back-bar-test project. Live reads SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY from the
  * environment (Bun loads .env; values are never printed), refuses any other project, and needs the literal flag --confirm-live. Safe to re-run: a second apply adds nothing.
  * Prints suppliers by brand (with the items linked to each), items linked, items with text still unlinked, and request lines. Run the last --check before applying
- * 0023_drop_supplier_text by hand: after it the supplier text is gone and this script can't run.
+ * 0024_drop_supplier_text by hand: after it the supplier text is gone and this script can't run.
  */
 import { createClient } from "@supabase/supabase-js";
 

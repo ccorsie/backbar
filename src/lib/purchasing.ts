@@ -15,8 +15,7 @@ export const orderStatusLabel: Record<OrderStatus, string> = { draft: "Draft", s
 export type SuggestItem = { venueIngredientId: string; name: string; product: string | null; unit: string | null; itemCode: string | null; qty: number | null; minQty: number | null; parQty: number | null; price: number | null };
 /** An approved request line not yet on an order, for an item on the venue's list. */
 export type ApprovedRequestLine = { id: string; venueIngredientId: string; qtyApproved: number; requesterEmail: string };
-/** A suggested order line. qty = suggested (from par) + requested, with every approved request line for the item in requestLines.
- *  Note: set_order_lines links one request line per order line (and an item appears once per order), so with several request lines for one item only one can be linked. */
+/** A suggested order line. qty = suggested (from par) + requested, with every approved request line for the item in requestLines; all of them go on the order line (Ruling 23). */
 export type SuggestedLine = Omit<SuggestItem, "qty" | "minQty" | "parQty"> & {
   inStock: number | null; minQty: number | null; parQty: number | null; onOrder: number;
   qty: number; suggested: number; requested: number; requestedBy: string[];
@@ -121,9 +120,14 @@ export const clientKey = (v: unknown): string => {
   return v;
 };
 
-export type OrderLineInput = { venueIngredientId: string; qty: number; requestLineId: string | null };
+/** One order line: an item, a whole quantity and the approved request lines it fills (any number, each once). */
+export type OrderLineInput = { venueIngredientId: string; qty: number; requestLineIds: string[] };
 export const validateOrderLines = (v: unknown): OrderLineInput[] =>
-  list(v, "order lines").map((l: any) => ({ venueIngredientId: id(l?.venueIngredientId), qty: whole(l?.qty, 1, "Quantity"), requestLineId: l?.requestLineId == null ? null : id(l.requestLineId, "request line") }));
+  list(v, "order lines").map((l: any) => {
+    const ids = l?.requestLineIds == null ? [] : list(l.requestLineIds, "request lines").map((r) => id(r, "request line"));
+    if (new Set(ids).size !== ids.length) throw new Error("A request line can only go on one order line.");
+    return { venueIngredientId: id(l?.venueIngredientId), qty: whole(l?.qty, 1, "Quantity"), requestLineIds: ids };
+  });
 
 export type ReceiveLineInput = { orderLineId: string; qty: number; price: number | null };
 export function validateReceiveLines(v: unknown): ReceiveLineInput[] {
@@ -144,8 +148,10 @@ function textFields(v: unknown, caps: Record<string, number>): Record<string, st
     const cap = caps[k];
     if (cap === undefined) throw new Error(`Unknown field ${k}.`);
     if (x !== null && typeof x !== "string") throw new Error(`Invalid ${k}.`);
-    const t = x === null ? null : optText(x, k, cap);
-    out[k] = t !== null && (t.trim() || k === "name") ? t : k === "name" ? (x as string) : null;
+    if (x === null) { out[k] = null; continue; }
+    optText(x, k, cap); // the length cap
+    // A blank name is passed on for the database to refuse; any other blank field is stored as null.
+    out[k] = k !== "name" && !x.trim() ? null : x;
   }
   return out;
 }

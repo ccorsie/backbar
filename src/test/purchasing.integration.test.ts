@@ -74,9 +74,10 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing tables on the test
     if (found.error) throw new Error(`find receipt: ${found.error.message}`);
     const existing = found.data;
     if (existing) {
-      const line = must(await svc.from("purchase_order_lines").select("id, request_line_id").eq("order_id", existing.order_id).single(), "find order line");
+      const line = must(await svc.from("purchase_order_lines").select("id").eq("order_id", existing.order_id).single(), "find order line");
       const rl = must(await svc.from("goods_receipt_lines").select("id").eq("receipt_id", existing.id).single(), "find receipt line");
-      fixture[v] = { purchase_orders: existing.order_id, purchase_order_lines: line.id, goods_receipts: existing.id, goods_receipt_lines: rl.id, venue_request_lines: line.request_line_id };
+      const reqLine = must(await svc.from("venue_request_lines").select("id").eq("order_line_id", line.id).single(), "find request line");
+      fixture[v] = { purchase_orders: existing.order_id, purchase_order_lines: line.id, goods_receipts: existing.id, goods_receipt_lines: rl.id, venue_request_lines: reqLine.id };
       return;
     }
     const request = must(await svc.from("venue_requests").select("id").eq("client_key", `rbac-seed-${v}`).single(), "seed request");
@@ -89,7 +90,7 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing tables on the test
       await svc.from("purchase_orders").insert({ venue_id: venueId[v], supplier_id: supplierId.get(seedSupplierKey(v, h.ingredient)), status: "part_received", created_by: userIds.get(manager.key), created_by_email: manager.email, sent_by: userIds.get(manager.key), sent_by_email: manager.email, sent_at: now }).select("id").single(),
       "order",
     );
-    const line = must(await svc.from("purchase_order_lines").insert({ order_id: order.id, venue_id: venueId[v], venue_ingredient_id: item, qty_ordered: 2, expected_price: h.price, item_code: h.itemCode, request_line_id: reqLine.id }).select("id").single(), "order line");
+    const line = must(await svc.from("purchase_order_lines").insert({ order_id: order.id, venue_id: venueId[v], venue_ingredient_id: item, qty_ordered: 2, expected_price: h.price, item_code: h.itemCode, unit: h.unit }).select("id").single(), "order line");
     must(await svc.from("venue_request_lines").update({ status: "ordered", order_line_id: line.id }).eq("id", reqLine.id).select("id"), "link request line");
     const receipt = must(await svc.from("goods_receipts").insert({ order_id: order.id, venue_id: venueId[v], client_key: clientKey, received_by: userIds.get(manager.key), received_by_email: manager.email }).select("id").single(), "receipt");
     const rl = must(await svc.from("goods_receipt_lines").insert({ receipt_id: receipt.id, order_id: order.id, venue_id: venueId[v], order_line_id: line.id, qty_received: 1, invoice_price: h.price }).select("id").single(), "receipt line");
@@ -414,7 +415,7 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing tables on the test
       return r.data as never;
     };
     // A draft by supervisor1 with these lines, sent. Returns the order and its version.
-    const sentOrder = async (lines: { vi: string; qty: number; request_line?: string }[], supplier = "a1") => {
+    const sentOrder = async (lines: { vi: string; qty: number; request_line?: string; request_lines?: string[] }[], supplier = "a1") => {
       const id = val(await create("supervisor1", supplier)) as string;
       const v = val(await setLines("supervisor1", id, lines, 1)) as number;
       return { id, version: val(await send("supervisor1", id, v)) as number };
@@ -434,14 +435,13 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing tables on the test
     };
     const reqLine = async (id: string) => must(await service().from("venue_request_lines").select("status, order_line_id").eq("id", id).single(), "request line");
     const reqStatus = async (id: string) => must(await service().from("venue_requests").select("status").eq("id", id).single(), "request").status;
-    // Ruling 2: the order line's request link and the request line's order link always agree, both ways.
+    // Ruling 23: the request line's order_line_id is the one link (the order line has no copy), and it always points at a line for the same item.
     const linksAgree = async (order: string, requestLines: string[]) => {
-      const lines = await linesOf(order);
-      const rls = must(await service().from("venue_request_lines").select("id, order_line_id").in("id", requestLines), "request lines");
+      expect((await linesOf(order)).every((l) => !("request_line_id" in l))).toBe(true);
+      const rls = must(await service().from("venue_request_lines").select("id, order_line_id, venue_ingredient_id").in("id", requestLines), "request lines");
       const linked = rls.flatMap((r) => (r.order_line_id ? [r.order_line_id as string] : []));
-      const targets = linked.length ? must(await service().from("purchase_order_lines").select("id, request_line_id").in("id", linked), "linked lines") : [];
-      for (const l of lines) if (l.request_line_id && requestLines.includes(l.request_line_id)) expect(rls.find((r) => r.id === l.request_line_id)?.order_line_id, `line ${l.id}`).toBe(l.id);
-      for (const r of rls) if (r.order_line_id) expect(targets.find((t) => t.id === r.order_line_id)?.request_line_id, `request line ${r.id}`).toBe(r.id);
+      const targets = linked.length ? must(await service().from("purchase_order_lines").select("id, venue_ingredient_id").in("id", linked), "linked lines") : [];
+      for (const r of rls) if (r.order_line_id) expect(targets.find((t) => t.id === r.order_line_id)?.venue_ingredient_id, `request line ${r.id}`).toBe(r.venue_ingredient_id);
     };
 
     beforeAll(async () => {
@@ -703,7 +703,49 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing tables on the test
       });
     });
 
+    describe("order line unit (Ruling 25)", () => {
+      it("an order line keeps the item's unit as it was when the line was added", async () => {
+        const u = await makeItem("U", 1, 2);
+        const id = val(await create("supervisor1")) as string;
+        ok(await setLines("supervisor1", id, [{ vi: u, qty: 1 }], 1));
+        expect((await lineFor(id, u)).unit).toBe("700ml");
+        ok(await db("manager1").rpc("update_venue_ingredient", { _vi: u, _fields: { unit: "6x700ml" } }));
+        expect((await lineFor(id, u)).unit).toBe("700ml");
+        ok(await cancel("supervisor1", id, 2));
+      });
+    });
+
     describe("request lines (Ruling 2)", () => {
+      it("Ruling 23: two approved lines for one item go on one order line; send, cancel and receive move both", async () => {
+        const rq = await makeRequest([{ vi: vid("A") }, { vi: vid("A") }]);
+        const [l1, l2] = rq.lines as [string, string];
+        const id = val(await create("supervisor1")) as string;
+        let v = val(await setLines("supervisor1", id, [{ vi: vid("A"), qty: 4, request_lines: [l1, l2] }], 1)) as number;
+        const line = await lineFor(id, vid("A"));
+        expect([(await reqLine(l1)).order_line_id, (await reqLine(l2)).order_line_id]).toEqual([line.id, line.id]);
+        await linksAgree(id, rq.lines);
+        v = val(await send("supervisor1", id, v)) as number;
+        expect([(await reqLine(l1)).status, (await reqLine(l2)).status]).toEqual(["ordered", "ordered"]);
+        ok(await cancel("supervisor1", id, v));
+        expect([await reqLine(l1), await reqLine(l2)]).toEqual([{ status: "approved", order_line_id: null }, { status: "approved", order_line_id: null }]);
+        // On a new order (the single request_line and the list together), received in full: both received and the request fulfilled.
+        const o = await sentOrder([{ vi: vid("A"), qty: 4, request_line: l1, request_lines: [l2] }]);
+        expect([(await reqLine(l1)).status, (await reqLine(l2)).status]).toEqual(["ordered", "ordered"]);
+        const ol = await lineFor(o.id, vid("A"));
+        ok(await receive("supervisor1", o.id, [{ line: ol.id, qty: 4 }], `r23-${runId}`, o.version));
+        expect([(await reqLine(l1)).status, (await reqLine(l2)).status]).toEqual(["received", "received"]);
+        expect(await reqStatus(rq.id)).toBe("fulfilled");
+        await linksAgree(o.id, rq.lines);
+      });
+      it("Ruling 23: request_lines must be a list of ids, each named once", async () => {
+        const rq = await makeRequest([{ vi: vid("A") }]);
+        const [l1] = rq.lines as [string];
+        const id = val(await create("supervisor1")) as string;
+        for (const bad of [{ request_lines: l1 }, { request_lines: [l1, l1] }, { request_line: l1, request_lines: [l1] }, { request_lines: ["nope"] }, { request_lines: [5] }]) code(await setLines("supervisor1", id, [{ vi: vid("A"), qty: 1, ...bad }], 1), "22023");
+        expect(await linesOf(id)).toEqual([]);
+        expect(await reqLine(l1)).toEqual({ status: "approved", order_line_id: null });
+        ok(await cancel("supervisor1", id, 1));
+      });
       it("set links both ways, replace unlinks dropped lines, send marks them ordered, cancel returns them to approved and clears both links", async () => {
         const rq = await makeRequest([{ vi: vid("A") }, { vi: vid("X") }]);
         const [l1, l2] = rq.lines as [string, string];
@@ -726,7 +768,7 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing tables on the test
         await linksAgree(id, rq.lines);
         ok(await cancel("supervisor1", id, v));
         expect(await reqLine(l1)).toEqual({ status: "approved", order_line_id: null });
-        expect((await linesOf(id)).map((l) => l.request_line_id)).toEqual([null]);
+        expect(await linesOf(id)).toHaveLength(1);
         await linksAgree(id, rq.lines);
       });
       it("only an approved, unlinked request line of this venue, for the same item, may be linked", async () => {
@@ -814,6 +856,13 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing tables on the test
           ["cocktail", "Test Sour", null, 1, null, "pending", venueId.one, null, null],
           ["ingredient", "Inv Gin", viOf("one", "Inv Gin"), 2, null, "pending", venueId.one, null, null],
         ].sort());
+      });
+      it("Ruling 21: lines keep the basket's item order in position", async () => {
+        const r = await submit("bartender1", [sour, rum, gin]);
+        ok(r);
+        expect(must(await service().from("venue_request_lines").select("name, position").eq("request_id", r.data as string).order("position"), "lines")).toEqual([
+          { name: "Test Sour", position: 1 }, { name: "Inv Rum", position: 2 }, { name: "Inv Gin", position: 3 },
+        ]);
       });
       it.each(["manager1", "supervisor1"])("%s can send a request for their own venue", async (k) => {
         const r = await submit(k, [gin]);
@@ -948,6 +997,37 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing tables on the test
         for (const q of [0, -1, 1.5, "NaN", "Infinity", "-Infinity"]) msg(await review("manager1", rq.lines[0]!, true, q), "22023", /whole number/i);
         expect((await lineRow(rq.lines[0]!)).status).toBe("pending");
         expect((await requestRow(rq.id)).status).toBe("submitted");
+      });
+      it("an amended quantity above 999 (the basket's limit) is refused", async () => {
+        const rq = await sent([gin]);
+        msg(await review("manager1", rq.lines[0]!, true, 1000), "22023", /between 1 and 999/i);
+        expect((await lineRow(rq.lines[0]!)).status).toBe("pending");
+        ok(await review("manager1", rq.lines[0]!, true, 999));
+        expect((await lineRow(rq.lines[0]!)).qty_approved).toBe(999);
+      });
+      it("a blank or whitespace reason is stored as null", async () => {
+        const rq = await sent([gin, rum]);
+        ok(await review("manager1", rq.lines[0]!, false, null, "   "));
+        ok(await review("manager1", rq.lines[1]!, true, null, ""));
+        expect([(await lineRow(rq.lines[0]!)).reason, (await lineRow(rq.lines[1]!)).reason]).toEqual([null, null]);
+      });
+      it("a line whose item has since been removed can't be approved, only rejected", async () => {
+        const name = `req pur ${runId} removed item`;
+        const add = await db("manager1").rpc("add_venue_ingredient_direct", { _venue: venueId.one, _name: name, _category: "Spirit", _product: null, _unit: "700ml", _note: null, _quantity: 1 });
+        ok(add);
+        const rq = await sent([{ kind: "ingredient", id: name, name, qty: 1, detail: null, item_name: name }]);
+        expect((await lineRow(rq.lines[0]!)).venue_ingredient_id).toBe(add.data);
+        ok(await db("manager1").rpc("remove_venue_ingredient", { _vi: add.data }));
+        msg(await review("manager1", rq.lines[0]!, true), "22023", /restore it first/i);
+        expect((await lineRow(rq.lines[0]!)).status).toBe("pending");
+        ok(await review("manager1", rq.lines[0]!, false));
+      });
+      it("Ruling 16: a request of notes only is not fulfilled while any of its lines is pending", async () => {
+        const rq = await sent([sour, { ...sour, id: "test-other", name: "Test Other" }]);
+        ok(await review("manager1", rq.lines[0]!, false));
+        expect((await requestRow(rq.id)).status).toBe("in_progress");
+        ok(await review("manager1", rq.lines[1]!, false));
+        expect((await requestRow(rq.id)).status).toBe("fulfilled");
       });
       it("rejecting records the reason and no approved quantity", async () => {
         const rq = await sent([gin, rum]);

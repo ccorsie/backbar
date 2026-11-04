@@ -31,7 +31,8 @@ export async function effectiveScope(ctx: AuthContext, scope: VenueScope): Promi
 }
 
 type Costs = { price: number | null } | null;
-const num = (x: unknown): number | null => (x === null || x === undefined ? null : Number(x));
+/** A numeric column as a number; null stays null (unknown), never 0. */
+export const num = (x: unknown): number | null => (x === null || x === undefined ? null : Number(x));
 
 // ---- Reads ----
 

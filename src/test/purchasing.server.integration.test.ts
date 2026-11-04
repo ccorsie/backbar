@@ -7,7 +7,7 @@ import { addVenueIngredientDirectAs, getCatalogueAs, getHistoryAs, setMinimumAs,
 import { isOrderConflict, lineValue, ORDER_CONFLICT_MESSAGE, spendBy } from "@/lib/purchasing";
 import {
   archiveSupplierAs, cancelPurchaseOrderAs, closePurchaseOrderAs, createPurchaseOrderAs, getOnOrderAs, getOrderAs, getOrdersAs, getRequestLinesAs, getSpendAs, getSuggestionsAs, getSuppliersAs, getVenueSuppliersAs,
-  receivePurchaseOrderAs, saveSupplierAs, saveVenueSupplierAs, sendPurchaseOrderAs, setItemSupplierAs, setOrderLinesAs, setStockParAs,
+  receivePurchaseOrderAs, reviewRequestLineAs, saveSupplierAs, saveVenueSupplierAs, sendPurchaseOrderAs, setItemSupplierAs, setOrderLinesAs, setStockParAs,
 } from "@/lib/purchasing.server";
 import { stockValue } from "@/lib/stock";
 import type { AuthContext } from "@/lib/users.server";
@@ -131,7 +131,7 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing server layer on th
     it("creates, fills and sends; what is sent is on order and no longer suggested", async () => {
       const s = await as("supervisor1");
       orderId = await createPurchaseOrderAs(s, { venueId: venueId.one, supplierId: supplier.get("a1")!, notes: nm("order") });
-      version = await setOrderLinesAs(s, { orderId, version: 1, lines: [{ venueIngredientId: item.pack, qty: 3, requestLineId: null }, { venueIngredientId: item.noPar, qty: 2, requestLineId: null }] });
+      version = await setOrderLinesAs(s, { orderId, version: 1, lines: [{ venueIngredientId: item.pack, qty: 3, requestLineIds: [] }, { venueIngredientId: item.noPar, qty: 2, requestLineIds: [] }] });
       version = await sendPurchaseOrderAs(s, { orderId, version });
       const on = await getOnOrderAs(s, venueId.one);
       expect([on[item.pack], on[item.noPar], on[item.uncounted]]).toEqual([3, 2, undefined]);
@@ -176,6 +176,19 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing server layer on th
       const bySupplier = spendBy(lines, "supplier");
       expect(bySupplier.find((r) => r.key === supplier.get("a1"))?.value).toBeGreaterThanOrEqual(21.6 - 1e-9);
     });
+    it("Ruling 25: the order's value and the spend keep the line's unit when the item's unit changes", async () => {
+      const m = await as("manager1"), s = await as("supervisor1");
+      const before = (await getOrdersAs(s, { kind: "all" })).find((x) => x.id === orderId)!.value;
+      const spendBefore = (await getSpendAs(s, { kind: "all" })).filter((l) => l.unit === "24x330ml" && l.price === 0.9);
+      await updateVenueIngredientAs(m, { venueIngredientId: item.pack, fields: { unit: "12x330ml" } });
+      try {
+        expect((await getOrdersAs(s, { kind: "all" })).find((x) => x.id === orderId)!.value).toBe(before);
+        expect((await getOrderAs(s, orderId))!.lines.find((l) => l.venueIngredientId === item.pack)!.unit).toBe("24x330ml");
+        expect((await getSpendAs(s, { kind: "all" })).filter((l) => l.unit === "24x330ml" && l.price === 0.9)).toEqual(spendBefore);
+      } finally {
+        await updateVenueIngredientAs(m, { venueIngredientId: item.pack, fields: { unit: "24x330ml" } });
+      }
+    });
     it("a stale version says the order changed and writes nothing; then it closes", async () => {
       const s = await as("supervisor1");
       const e = await closePurchaseOrderAs(s, { orderId, version: version - 1 }).then(() => null, (x: Error) => x);
@@ -194,6 +207,37 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing server layer on th
       await cancelPurchaseOrderAs(s, { orderId: draft, version: 1 });
       expect((await getOrderAs(s, draft))!.order.status).toBe("cancelled");
       await fails(createPurchaseOrderAs(await as("bartender1"), { venueId: venueId.one, supplierId: supplier.get("a1")! }), DENIED_MESSAGE);
+    });
+  });
+
+  describe("several requests for one item (Ruling 23) and request line order (Ruling 21)", () => {
+    it("two approved request lines for one item are suggested together and both go on the one order line", async () => {
+      const m = await as("manager1"), s = await as("supervisor1");
+      const name = nm("requested");
+      const vi = await addVenueIngredientDirectAs(m, { venueId: venueId.one, name, unit: "700ml", quantity: 5 });
+      await setItemSupplierAs(m, { venueIngredientId: vi, supplierId: supplier.get("a1")! });
+      // Two requests, from a Bartender and a Supervisor, each naming the item second in its basket.
+      const send = async (k: string, qty: number) => {
+        const items = [{ kind: "cocktail", id: "test-sour", name: "Test Sour", qty: 1, detail: null }, { kind: "ingredient", id: name, name, qty, detail: null, item_name: name }];
+        const { data, error } = await (await as(k)).supabase.rpc("submit_venue_request", { _items: items, _notes: "", _client_key: `psrv-${run}-${k}` });
+        if (error) throw new Error(error.message);
+        return data as string;
+      };
+      const requests = [await send("bartender1", 2), await send("supervisor1", 3)];
+      const lines = (await getRequestLinesAs(s, { kind: "all" })).filter((l) => requests.includes(l.requestId));
+      // Ruling 21: each request's lines come back in basket order.
+      for (const r of requests) expect(lines.filter((l) => l.requestId === r).map((l) => l.kind)).toEqual(["cocktail", "ingredient"]);
+      const mine = lines.filter((l) => l.venueIngredientId === vi);
+      for (const l of mine) await reviewRequestLineAs(m, { lineId: l.id, approve: true });
+      const sug = (await getSuggestionsAs(s, { venueId: venueId.one, supplierId: supplier.get("a1")! })).lines.find((l) => l.venueIngredientId === vi)!;
+      expect(sug).toMatchObject({ qty: 5, suggested: 0, requested: 5, requestedBy: expect.arrayContaining([emailOf("bartender1"), emailOf("supervisor1")]) });
+      const id = await createPurchaseOrderAs(s, { venueId: venueId.one, supplierId: supplier.get("a1")! });
+      await setOrderLinesAs(s, { orderId: id, version: 1, lines: [{ venueIngredientId: vi, qty: sug.qty, requestLineIds: sug.requestLines.map((r) => r.id) }] });
+      const line = (await getOrderAs(s, id))!.lines[0]!;
+      expect(line.requestLineIds.sort()).toEqual(mine.map((l) => l.id).sort());
+      expect(line.requestedBy.sort()).toEqual([emailOf("bartender1"), emailOf("supervisor1")].sort());
+      expect((await getRequestLinesAs(s, { kind: "all" })).filter((l) => l.venueIngredientId === vi).every((l) => l.orderLineId === line.id)).toBe(true);
+      await cancelPurchaseOrderAs(s, { orderId: id, version: 2 });
     });
   });
 
@@ -255,8 +299,11 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing server layer on th
       expect((await getVenueSuppliersAs(a, venueId.one))[0]).toMatchObject({ venueId: venueId.one, accountNumber: SEED_VENUE_SUPPLIERS[0]!.account_number, contact: SEED_VENUE_SUPPLIERS[0]!.contact });
       const lines = await getRequestLinesAs(a, { kind: "venue", id: venueId.two });
       expect(lines.every((l) => l.venueId === venueId.two)).toBe(true);
+      // Ruling 21: lines of one request are in position order.
       const all2 = await getRequestLinesAs(a, { kind: "all" });
-      expect(all2.map((l) => l.id)).toEqual([...all2.map((l) => l.id)].sort());
+      const byReq = new Map<string, number[]>();
+      for (const l of all2) byReq.set(l.requestId, [...(byReq.get(l.requestId) ?? []), l.position]);
+      for (const p of byReq.values()) expect(p).toEqual([...p].sort((x, y) => x - y));
     });
   });
 

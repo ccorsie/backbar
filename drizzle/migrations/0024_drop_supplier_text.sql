@@ -1,4 +1,5 @@
--- Plan B2 Task 4, last step: remove the free-text supplier from venue_ingredient_costs. NOT in the journal; apply it by hand, last, once.
+-- Plan B2 Task 4, last step: remove the free-text supplier from venue_ingredient_costs. NOT in the journal; apply it by hand, last, once (after 0023_purchasing_fixes).
+-- Was 0023_drop_supplier_text; renamed 0024 (Ruling 24) so the journaled fixes could take 0023.
 -- Apply only when ALL of these hold:
 --   1. 0022 is applied, and scripts/migrate-purchasing.ts --apply has run, and its final --check passed. Run that --check BEFORE applying this: afterwards there is no text to check.
 --   2. The new code is live (Ingredients shows the Supplier dropdown; nothing reads or writes the text any more) and no tab is open on old code (everyone has hard-refreshed).
