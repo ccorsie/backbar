@@ -286,7 +286,10 @@ The website uses Supabase for logins and data. To stop relying on Lovable Cloud:
    and service-role key, then rebuild the site (step 5).
 4. Ask Lovable for a data export (More → Database) and import the `bar_state` row
    and the inventory tables (organisations, ingredients, ingredient_costs,
-   venue_ingredients, venue_ingredient_costs, stock_movements, stock_item_requests).
+   venue_ingredients, venue_ingredient_costs, stock_movements, stock_item_requests)
+   and, once purchasing is live, its tables (suppliers, venue_suppliers,
+   purchase_orders, purchase_order_lines, goods_receipts, goods_receipt_lines,
+   venue_requests, venue_request_lines).
    If you only have an older `bar_state` that still holds ingredients and stock
    lists, import it and run `scripts/migrate-inventory.ts` to move them into the
    inventory tables (see README). Accounts can't be moved with their passwords;
@@ -312,7 +315,9 @@ insert into public.organisations (name) values ('Six by Nico'), ('Somewhere'), (
 
 `Six by Nico` is required, spelled exactly like that. Add any other brands you run. Signed-in users have no write access to this table, so it can't be done from the app or with the publishable key.
 
-Setup order: 1) Accounts → invite staff with their role; 2) Venues → add a venue in its organisation, tick its menus, tick its staff; 3) staff sign in, fill the Basket, press Submit; 4) you see it under Venue requests and change the status. Deactivating a venue immediately stops its staff seeing menus or sending requests.
+`deploy/schema.sql` also includes the purchasing tables (the section starting at `-- ===== Purchasing`): suppliers per organisation, each venue's account details with them, par levels, supplier orders, deliveries and supply-request lines. Supervisors and above place and receive their own venue's orders; Bartenders and Viewers never see prices, spend or account details. On a database set up before purchasing, run only that section once, then `scripts/migrate-purchasing.ts` (see README) and, last, `drizzle/migrations/0026_drop_supplier_text.sql` by hand. On a fresh install, after `deploy/schema.sql` and `0018_inventory_switch.sql`, apply `0026_drop_supplier_text.sql` too: with no old supplier text it has nothing to check.
+
+Setup order: 1) Accounts → invite staff with their role; 2) Venues → add a venue in its organisation, tick its menus, tick its staff; 3) staff sign in, fill the Basket, press Submit; 4) the venue's Venue Manager and Supervisors approve, amend or reject each line under Requests (you see every venue's, read-only), and approved lines feed their next order to that supplier. Deactivating a venue immediately stops its staff seeing menus or sending requests.
 
 ## Customer QR menus, cocktail photos and venue deletion
 

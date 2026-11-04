@@ -3,8 +3,9 @@
 Private cocktail and bar-management web app for a group of UK venues: one admin
 manages recipes, ingredients, menus and venues; venue staff see their own menus,
 keep their own venue's ingredients and stock (what each role may do is in
-`src/lib/permissions.ts`), request new items and send supply requests; customers
-see a no-login QR menu.
+`src/lib/permissions.ts`), request new items and send supply requests; Supervisors
+and above order stock from suppliers and receive deliveries; customers see a no-login
+QR menu.
 
 Back Bar 2.0 continues the original Lovable-built Back Bar independently. Nothing
 is synced to Lovable. Project documentation and work logs live in Notion
@@ -51,13 +52,22 @@ Run them one file at a time, because each signs in every account and together th
 can hit the auth rate limit. Items they create are named `req …` and stay on the
 test project, because stock history can't be deleted.
 
+Purchasing adds three more, run the same way: `purchasing.integration.test.ts`
+(tables, access rules and the order, delivery and request functions),
+`purchasing.server.integration.test.ts` (the server layer per role) and
+`purchasing-migrate.integration.test.ts` (the supplier and request data move and
+its checks).
+
 ### Smoke test of a real build
 
 `src/test/served.smoke.test.ts` sends real HTTP requests to a production build
 running locally against `back-bar-test`, so it covers the auth middleware,
 validators and server imports, and per role the inventory: catalogue, overview,
 a request and its approval, stock and minimum updates, and the refusals for other
-venues and for Bartender or Viewer edits and approvals. It is skipped unless `scripts/smoke-served.ts` runs
+venues and for Bartender or Viewer edits and approvals; and purchasing: a supply request
+reviewed, an order created, filled, sent, received with a new price and closed, and the
+refusals and absence of prices, spend and account details for Bartender, Viewer and the
+other venue. It is skipped unless `scripts/smoke-served.ts` runs
 it. Build it away from the live `.env`, in a throwaway worktree outside the repo:
 
 1. `git worktree add --detach <folder> HEAD`
@@ -76,13 +86,32 @@ it. Build it away from the live `.env`, in a throwaway worktree outside the repo
 
 ## Database
 
-- Schema: `drizzle/migrations/0000`–`0017`, applied in order (`deploy/schema.sql`
-  holds the same for a fresh project). `0018_inventory_switch.sql` was the last
-  step of the switch, applied by hand to live on 3 Nov 2026, and isn't in the
-  journal: on a fresh project run it after the rest (read its header first). It
-  makes venues need an organisation, leaves `save_bar_state` as the only way to
-  write `bar_state`, and removes the old ingredients and stock from it, so the
-  migrate script can't run after it.
+- Schema: `drizzle/migrations/0000`–`0017` and `0019`–`0024`, applied in order
+  (`deploy/schema.sql` holds the same for a fresh project). Two files aren't in the
+  journal and are applied by hand (read each header first):
+  `0018_inventory_switch.sql` was the last step of the inventory switch, applied to
+  live on 3 Nov 2026; on a fresh project run it after the rest. It makes venues need
+  an organisation, leaves `save_bar_state` as the only way to write `bar_state`, and
+  removes the old ingredients and stock from it, so the inventory migrate script
+  can't run after it. `0026_drop_supplier_text.sql` is the last step of purchasing,
+  run last of all (see below).
+- Purchasing: brand suppliers, each venue's supplier account details, par levels,
+  supplier orders with their lines, deliveries (`goods_receipts`) and one line per
+  supply-request item (`venue_request_lines`). As with the inventory, every change
+  goes through a database function that checks the role and venue from the session.
+- `scripts/migrate-purchasing.ts` moves the free-text item suppliers into supplier
+  records and links every item, and gives old supply requests their lines.
+  `--target test` or `--target live --confirm-live` is required; it is a dry run
+  unless `--apply` is given, `--check` writes nothing, and it is safe to re-run.
+  It fails the check on anything not moved, on old request quantities that aren't
+  whole numbers from 1 to 999, and on items whose supplier text names a different
+  supplier from the one they are linked to; items linked to an archived supplier
+  are listed as notes. Publishing order: apply the migrations, run the move on live
+  (dry run, `--apply`, `--check`), deploy the new code straight away with no
+  supplier edits in between, check the app signed in and hard-refresh every open
+  tab, take a backup and run `--check` once more, then apply
+  `0026_drop_supplier_text.sql` by hand. It refuses to run while any check would
+  fail, and afterwards the script can't run.
 - Inventory: organisations, shared ingredient definitions, each venue's own
   catalogue and stock (`venue_ingredients`), costs in two separate tables, an
   append-only `stock_movements` history and `stock_item_requests`. Signed-in users

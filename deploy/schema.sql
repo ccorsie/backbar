@@ -982,6 +982,1627 @@ END $$;
 REVOKE EXECUTE ON FUNCTION public.save_bar_state(jsonb), public.rename_ingredient(uuid, text), public.rename_ingredient_impact(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.save_bar_state(jsonb), public.rename_ingredient(uuid, text), public.rename_ingredient_impact(uuid) TO authenticated, service_role;
 
--- ---- 0018_inventory_switch.sql: NOT included here; applied to live by hand on 3 Nov 2026. Run it last on a fresh project. ----
+-- ---- 0018_inventory_switch.sql: NOT included here; applied to live by hand on 3 Nov 2026. On a fresh project run it after this file, before 0026. ----
 -- On a database moved from the old document it is the last step (Plan B1 Task 9 Step 7): venues.organisation_id NOT NULL, the direct bar_state write policies dropped,
 -- and the old ingredients and stock removed from bar_state, in one transaction. Read its header first and run it from drizzle/migrations/0018_inventory_switch.sql.
+
+-- ===== Purchasing (Plan B2): suppliers, venue supplier details, par levels, orders, deliveries and request lines =====
+-- Migrations 0019 to 0024, unchanged and in order. Writes go only through the security-definer functions below; nobody has direct write access to these tables.
+-- On an existing database, run only from this section once, then scripts/migrate-purchasing.ts (dry run, --apply, --check) and, last, 0026 by hand (see below).
+
+-- ---- 0019_purchasing_tables.sql ----
+-- Purchasing (Plan B2, Task 1): suppliers, venue supplier details, orders, deliveries and request lines, a supplier link on each venue item's costs, and a par level next to the minimum. Additive apart from widening the stock_movements reason list and redefining set_stock_minimum and update_venue_ingredient (all existing behaviour kept).
+-- Follows 0011 to 0016: RLS on every table, signed-in users get SELECT only, helpers wrapped in scalar subqueries (one InitPlan per query), every write through a security-definer function taking the person and role from the session.
+-- Order, delivery and request-line functions come in later tasks; the tables carry their columns now.
+
+-- Text caps for purchasing writes: names and short fields 200, notes 1000 (spec section 2).
+CREATE OR REPLACE FUNCTION public.purchasing_check_text(_label text, _value text, _max int) RETURNS void
+LANGUAGE plpgsql IMMUTABLE SET search_path = public
+AS $$
+BEGIN
+  IF length(_value) > _max THEN RAISE EXCEPTION '% is too long', _label USING ERRCODE = '22023'; END IF;
+END $$;
+
+-- Brand supplier list, managed by the Super Admin. Archived suppliers stay on old orders and links but can't be newly linked or ordered from.
+CREATE TABLE public.suppliers (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  organisation_id uuid NOT NULL REFERENCES public.organisations(id) ON DELETE RESTRICT,
+  name text NOT NULL CHECK (btrim(name) <> '' AND length(name) <= 200),
+  phone text CHECK (length(phone) <= 200),
+  email text CHECK (length(email) <= 200),
+  website text CHECK (length(website) <= 200),
+  notes text CHECK (length(notes) <= 1000),
+  archived_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+-- One name per organisation, ignoring case and runs of spaces (the same matching as ingredients).
+CREATE UNIQUE INDEX suppliers_org_name_key ON public.suppliers (organisation_id, lower(btrim(regexp_replace(name, '\s+', ' ', 'g'))));
+
+-- A venue's own account with a supplier of its organisation. One row per venue and supplier.
+CREATE TABLE public.venue_suppliers (
+  venue_id uuid NOT NULL REFERENCES public.venues(id) ON DELETE RESTRICT,
+  supplier_id uuid NOT NULL REFERENCES public.suppliers(id) ON DELETE RESTRICT,
+  account_number text CHECK (length(account_number) <= 200),
+  contact text CHECK (length(contact) <= 200),
+  order_cutoff text CHECK (length(order_cutoff) <= 200),
+  delivery_days text CHECK (length(delivery_days) <= 200),
+  notes text CHECK (length(notes) <= 1000),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (venue_id, supplier_id)
+);
+CREATE INDEX venue_suppliers_supplier_idx ON public.venue_suppliers (supplier_id);
+
+-- Each venue item's supplier (replaces the free-text supplier, which stays until the data move has linked every item).
+ALTER TABLE public.venue_ingredient_costs ADD COLUMN supplier_id uuid REFERENCES public.suppliers(id) ON DELETE RESTRICT;
+CREATE INDEX venue_ingredient_costs_supplier_idx ON public.venue_ingredient_costs (supplier_id);
+
+-- Par: the level a suggested order fills up to. Never below the minimum when both are set.
+ALTER TABLE public.venue_ingredients ADD COLUMN par_qty numeric CHECK (par_qty IS NULL OR (par_qty >= 0 AND par_qty < 'Infinity'::numeric));
+ALTER TABLE public.venue_ingredients ADD CONSTRAINT venue_ingredients_par_at_least_min CHECK (par_qty IS NULL OR min_qty IS NULL OR par_qty >= min_qty);
+
+-- History gains deliveries and price changes (still append-only).
+ALTER TABLE public.stock_movements DROP CONSTRAINT stock_movements_reason_check;
+ALTER TABLE public.stock_movements ADD CONSTRAINT stock_movements_reason_check CHECK (reason IN ('migrated','count','adjustment','minimum','added','removed','restored','delivery','price'));
+
+-- Orders: draft -> sent -> part_received -> received; cancelled from draft or sent. version starts at 1 and is bumped by every change, for conflict checks.
+-- closed_by/at record who cancelled an order or closed a part-received one.
+CREATE TABLE public.purchase_orders (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  venue_id uuid NOT NULL REFERENCES public.venues(id) ON DELETE RESTRICT,
+  supplier_id uuid NOT NULL REFERENCES public.suppliers(id) ON DELETE RESTRICT,
+  status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'sent', 'part_received', 'received', 'cancelled')),
+  notes text CHECK (length(notes) <= 1000),
+  version int NOT NULL DEFAULT 1 CHECK (version >= 1),
+  created_by uuid NOT NULL,
+  created_by_email text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  sent_by uuid,
+  sent_by_email text,
+  sent_at timestamptz,
+  closed_by uuid,
+  closed_by_email text,
+  closed_at timestamptz,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT purchase_orders_id_venue_key UNIQUE (id, venue_id),
+  CONSTRAINT purchase_orders_draft_unsent CHECK (status <> 'draft' OR (sent_at IS NULL AND closed_at IS NULL)),
+  CONSTRAINT purchase_orders_sent_has_time CHECK (status NOT IN ('sent', 'part_received', 'received') OR sent_at IS NOT NULL),
+  CONSTRAINT purchase_orders_cancelled_closed CHECK (status <> 'cancelled' OR closed_at IS NOT NULL)
+);
+CREATE INDEX purchase_orders_venue_status_idx ON public.purchase_orders (venue_id, status);
+CREATE INDEX purchase_orders_supplier_idx ON public.purchase_orders (supplier_id);
+
+-- Request lines: one row per line of a venue_requests basket. The item link is set when the line matches the venue's list; cocktails and unmatched lines stay as notes.
+-- venue_requests gets a (id, venue_id) key so a line's venue must be its request's venue.
+ALTER TABLE public.venue_requests ADD CONSTRAINT venue_requests_id_venue_key UNIQUE (id, venue_id);
+CREATE TABLE public.venue_request_lines (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  request_id uuid NOT NULL,
+  venue_id uuid NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('ingredient', 'wine', 'cocktail')),
+  name text NOT NULL CHECK (btrim(name) <> '' AND length(name) <= 200), -- a copy of the line's name, as sent
+  venue_ingredient_id uuid,
+  qty_requested numeric NOT NULL CHECK (qty_requested > 0 AND qty_requested < 'Infinity'::numeric),
+  qty_approved numeric CHECK (qty_approved IS NULL OR (qty_approved > 0 AND qty_approved < 'Infinity'::numeric)),
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'ordered', 'received')),
+  note text CHECK (length(note) <= 1000), -- the requester's
+  reason text CHECK (length(reason) <= 1000), -- the reviewer's
+  reviewed_by uuid,
+  reviewer_email text,
+  reviewed_at timestamptz,
+  order_line_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT venue_request_lines_id_venue_key UNIQUE (id, venue_id),
+  CONSTRAINT venue_request_lines_request_fkey FOREIGN KEY (request_id, venue_id) REFERENCES public.venue_requests (id, venue_id) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT venue_request_lines_vi_fkey FOREIGN KEY (venue_ingredient_id, venue_id) REFERENCES public.venue_ingredients (id, venue_id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT venue_request_lines_reviewed_together CHECK ((status = 'pending') = (reviewed_at IS NULL)),
+  CONSTRAINT venue_request_lines_approved_quantity CHECK (status NOT IN ('approved', 'ordered', 'received') OR qty_approved IS NOT NULL),
+  CONSTRAINT venue_request_lines_ordered_has_line CHECK (status NOT IN ('ordered', 'received') OR order_line_id IS NOT NULL)
+);
+CREATE INDEX venue_request_lines_request_idx ON public.venue_request_lines (request_id);
+CREATE INDEX venue_request_lines_venue_status_idx ON public.venue_request_lines (venue_id, status);
+CREATE INDEX venue_request_lines_vi_idx ON public.venue_request_lines (venue_ingredient_id);
+
+-- Order lines: product, item code and expected price are copies taken when the line is added, so later catalogue edits don't rewrite the order.
+CREATE TABLE public.purchase_order_lines (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL,
+  venue_id uuid NOT NULL,
+  venue_ingredient_id uuid NOT NULL,
+  qty_ordered numeric NOT NULL CHECK (qty_ordered > 0 AND qty_ordered < 'Infinity'::numeric AND qty_ordered = trunc(qty_ordered)),
+  expected_price numeric CHECK (expected_price IS NULL OR (expected_price >= 0 AND expected_price < 'Infinity'::numeric)),
+  product text CHECK (length(product) <= 200),
+  item_code text CHECK (length(item_code) <= 200),
+  request_line_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT purchase_order_lines_id_venue_key UNIQUE (id, venue_id),
+  CONSTRAINT purchase_order_lines_id_order_venue_key UNIQUE (id, order_id, venue_id),
+  CONSTRAINT purchase_order_lines_order_fkey FOREIGN KEY (order_id, venue_id) REFERENCES public.purchase_orders (id, venue_id) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT purchase_order_lines_vi_fkey FOREIGN KEY (venue_ingredient_id, venue_id) REFERENCES public.venue_ingredients (id, venue_id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT purchase_order_lines_request_line_fkey FOREIGN KEY (request_line_id, venue_id) REFERENCES public.venue_request_lines (id, venue_id) ON DELETE RESTRICT ON UPDATE RESTRICT
+);
+CREATE INDEX purchase_order_lines_order_idx ON public.purchase_order_lines (order_id);
+CREATE INDEX purchase_order_lines_vi_idx ON public.purchase_order_lines (venue_ingredient_id);
+-- A request line goes into at most one order line.
+CREATE UNIQUE INDEX purchase_order_lines_request_line_key ON public.purchase_order_lines (request_line_id) WHERE request_line_id IS NOT NULL;
+ALTER TABLE public.venue_request_lines ADD CONSTRAINT venue_request_lines_order_line_fkey FOREIGN KEY (order_line_id, venue_id) REFERENCES public.purchase_order_lines (id, venue_id) ON DELETE RESTRICT ON UPDATE RESTRICT;
+CREATE INDEX venue_request_lines_order_line_idx ON public.venue_request_lines (order_line_id);
+
+-- Deliveries. The client key makes a retried submit a no-op: unique per order.
+CREATE TABLE public.goods_receipts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL,
+  venue_id uuid NOT NULL,
+  client_key text NOT NULL CHECK (btrim(client_key) <> '' AND length(client_key) <= 200),
+  note text CHECK (length(note) <= 1000),
+  received_by uuid NOT NULL,
+  received_by_email text NOT NULL DEFAULT '',
+  received_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT goods_receipts_order_client_key UNIQUE (order_id, client_key),
+  CONSTRAINT goods_receipts_id_order_venue_key UNIQUE (id, order_id, venue_id),
+  CONSTRAINT goods_receipts_order_fkey FOREIGN KEY (order_id, venue_id) REFERENCES public.purchase_orders (id, venue_id) ON DELETE RESTRICT ON UPDATE RESTRICT
+);
+CREATE INDEX goods_receipts_venue_idx ON public.goods_receipts (venue_id);
+
+-- A receipt line's order line must belong to the receipt's order (both keys carry order and venue).
+CREATE TABLE public.goods_receipt_lines (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  receipt_id uuid NOT NULL,
+  order_id uuid NOT NULL,
+  venue_id uuid NOT NULL,
+  order_line_id uuid NOT NULL,
+  qty_received numeric NOT NULL CHECK (qty_received >= 0 AND qty_received < 'Infinity'::numeric),
+  invoice_price numeric CHECK (invoice_price IS NULL OR (invoice_price >= 0 AND invoice_price < 'Infinity'::numeric)),
+  CONSTRAINT goods_receipt_lines_receipt_line_key UNIQUE (receipt_id, order_line_id),
+  CONSTRAINT goods_receipt_lines_receipt_fkey FOREIGN KEY (receipt_id, order_id, venue_id) REFERENCES public.goods_receipts (id, order_id, venue_id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT goods_receipt_lines_order_line_fkey FOREIGN KEY (order_line_id, order_id, venue_id) REFERENCES public.purchase_order_lines (id, order_id, venue_id) ON DELETE RESTRICT ON UPDATE RESTRICT
+);
+CREATE INDEX goods_receipt_lines_order_line_idx ON public.goods_receipt_lines (order_line_id);
+CREATE INDEX goods_receipt_lines_venue_idx ON public.goods_receipt_lines (venue_id);
+
+-- A venue only deals with its own organisation's suppliers, whoever writes (service key included). FOR SHARE keeps the venue and supplier from changing organisation until this write commits.
+CREATE OR REPLACE FUNCTION public.purchasing_supplier_org_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public
+AS $$
+DECLARE _venue uuid; _venue_org uuid; _supplier_org uuid;
+BEGIN
+  IF NEW.supplier_id IS NULL THEN RETURN NEW; END IF;
+  IF TG_TABLE_NAME = 'venue_ingredient_costs' THEN
+    SELECT vi.venue_id INTO _venue FROM public.venue_ingredients vi WHERE vi.id = NEW.venue_ingredient_id;
+  ELSE
+    _venue := NEW.venue_id;
+  END IF;
+  SELECT v.organisation_id INTO _venue_org FROM public.venues v WHERE v.id = _venue FOR SHARE;
+  SELECT s.organisation_id INTO _supplier_org FROM public.suppliers s WHERE s.id = NEW.supplier_id FOR SHARE;
+  IF _venue_org IS NULL OR _venue_org IS DISTINCT FROM _supplier_org THEN
+    RAISE EXCEPTION 'A venue can only use suppliers from its own organisation' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER venue_suppliers_org_check BEFORE INSERT OR UPDATE OF venue_id, supplier_id ON public.venue_suppliers FOR EACH ROW EXECUTE FUNCTION public.purchasing_supplier_org_guard();
+CREATE TRIGGER purchase_orders_org_check BEFORE INSERT OR UPDATE OF venue_id, supplier_id ON public.purchase_orders FOR EACH ROW EXECUTE FUNCTION public.purchasing_supplier_org_guard();
+CREATE TRIGGER venue_ingredient_costs_supplier_org_check BEFORE INSERT OR UPDATE OF venue_ingredient_id, supplier_id ON public.venue_ingredient_costs FOR EACH ROW EXECUTE FUNCTION public.purchasing_supplier_org_guard();
+REVOKE EXECUTE ON FUNCTION public.purchasing_supplier_org_guard() FROM PUBLIC, anon, authenticated;
+
+-- A supplier in use can't move to another organisation; neither can a venue that has suppliers or orders (org_change_guard covers venues holding inventory).
+CREATE OR REPLACE FUNCTION public.purchasing_org_change_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public
+AS $$
+BEGIN
+  IF NEW.organisation_id IS DISTINCT FROM OLD.organisation_id AND (
+    (TG_TABLE_NAME = 'suppliers' AND (EXISTS (SELECT 1 FROM public.venue_suppliers WHERE supplier_id = OLD.id) OR EXISTS (SELECT 1 FROM public.purchase_orders WHERE supplier_id = OLD.id) OR EXISTS (SELECT 1 FROM public.venue_ingredient_costs WHERE supplier_id = OLD.id)))
+    OR (TG_TABLE_NAME = 'venues' AND (EXISTS (SELECT 1 FROM public.venue_suppliers WHERE venue_id = OLD.id) OR EXISTS (SELECT 1 FROM public.purchase_orders WHERE venue_id = OLD.id)))
+  ) THEN
+    RAISE EXCEPTION 'Cannot change organisation while suppliers or orders use it' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER suppliers_org_change BEFORE UPDATE OF organisation_id ON public.suppliers FOR EACH ROW EXECUTE FUNCTION public.purchasing_org_change_guard();
+CREATE TRIGGER venues_purchasing_org_change BEFORE UPDATE OF organisation_id ON public.venues FOR EACH ROW EXECUTE FUNCTION public.purchasing_org_change_guard();
+REVOKE EXECUTE ON FUNCTION public.purchasing_org_change_guard() FROM PUBLIC, anon, authenticated;
+
+-- Grants: read only for signed-in users, through the policies below.
+ALTER TABLE public.suppliers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.venue_suppliers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.purchase_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.purchase_order_lines ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.goods_receipts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.goods_receipt_lines ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.venue_request_lines ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.suppliers, public.venue_suppliers, public.purchase_orders, public.purchase_order_lines, public.goods_receipts, public.goods_receipt_lines, public.venue_request_lines FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.suppliers, public.venue_suppliers, public.purchase_orders, public.purchase_order_lines, public.goods_receipts, public.goods_receipt_lines, public.venue_request_lines TO authenticated;
+GRANT ALL ON public.suppliers, public.venue_suppliers, public.purchase_orders, public.purchase_order_lines, public.goods_receipts, public.goods_receipt_lines, public.venue_request_lines TO service_role;
+
+-- Super Admin reads all; Venue Managers and Supervisors read their own organisation's suppliers and their own venue's rows. Bartenders and Viewers read none.
+CREATE POLICY "Read own organisation suppliers" ON public.suppliers FOR SELECT TO authenticated
+  USING ((SELECT public.has_role(auth.uid(), 'admin')) OR (organisation_id = (SELECT public.my_org_id()) AND (SELECT public.my_role()) = ANY('{venue_manager,supervisor}'::public.app_role[])));
+CREATE POLICY "Read own venue supplier details" ON public.venue_suppliers FOR SELECT TO authenticated
+  USING ((SELECT public.has_role(auth.uid(), 'admin')) OR (venue_id = (SELECT public.my_venue_id()) AND (SELECT public.my_role()) = ANY('{venue_manager,supervisor}'::public.app_role[])));
+CREATE POLICY "Read own venue orders" ON public.purchase_orders FOR SELECT TO authenticated
+  USING ((SELECT public.has_role(auth.uid(), 'admin')) OR (venue_id = (SELECT public.my_venue_id()) AND (SELECT public.my_role()) = ANY('{venue_manager,supervisor}'::public.app_role[])));
+CREATE POLICY "Read own venue order lines" ON public.purchase_order_lines FOR SELECT TO authenticated
+  USING ((SELECT public.has_role(auth.uid(), 'admin')) OR (venue_id = (SELECT public.my_venue_id()) AND (SELECT public.my_role()) = ANY('{venue_manager,supervisor}'::public.app_role[])));
+CREATE POLICY "Read own venue receipts" ON public.goods_receipts FOR SELECT TO authenticated
+  USING ((SELECT public.has_role(auth.uid(), 'admin')) OR (venue_id = (SELECT public.my_venue_id()) AND (SELECT public.my_role()) = ANY('{venue_manager,supervisor}'::public.app_role[])));
+CREATE POLICY "Read own venue receipt lines" ON public.goods_receipt_lines FOR SELECT TO authenticated
+  USING ((SELECT public.has_role(auth.uid(), 'admin')) OR (venue_id = (SELECT public.my_venue_id()) AND (SELECT public.my_role()) = ANY('{venue_manager,supervisor}'::public.app_role[])));
+CREATE POLICY "Read own venue request lines" ON public.venue_request_lines FOR SELECT TO authenticated
+  USING ((SELECT public.has_role(auth.uid(), 'admin')) OR (venue_id = (SELECT public.my_venue_id()) AND (SELECT public.my_role()) = ANY('{venue_manager,supervisor}'::public.app_role[])));
+
+-- Super Admin only. A null _id creates a supplier in _org; otherwise edits it (_org, if given, must be its organisation). Fields: name, phone, email, website, notes. Returns the id.
+CREATE OR REPLACE FUNCTION public.save_supplier(_id uuid, _org uuid, _fields jsonb) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE _row public.suppliers; _name text;
+BEGIN
+  IF auth.uid() IS NULL OR NOT public.has_role(auth.uid(), 'admin') THEN PERFORM public.inventory_deny(); END IF;
+  PERFORM public.inventory_check_fields(_fields, ARRAY[]::text[], ARRAY['name', 'phone', 'email', 'website', 'notes']);
+  PERFORM public.purchasing_check_text('Phone', _fields ->> 'phone', 200);
+  PERFORM public.purchasing_check_text('Email', _fields ->> 'email', 200);
+  PERFORM public.purchasing_check_text('Website', _fields ->> 'website', 200);
+  PERFORM public.purchasing_check_text('Notes', _fields ->> 'notes', 1000);
+  IF _id IS NULL OR _fields ? 'name' THEN
+    _name := btrim(regexp_replace(coalesce(_fields ->> 'name', ''), '\s+', ' ', 'g'));
+    IF _name = '' OR length(_name) > 200 THEN RAISE EXCEPTION 'Name must be 1 to 200 characters' USING ERRCODE = '22023'; END IF;
+  END IF;
+  BEGIN
+    IF _id IS NULL THEN
+      IF _org IS NULL OR NOT EXISTS (SELECT 1 FROM public.organisations WHERE id = _org) THEN RAISE EXCEPTION 'No such organisation' USING ERRCODE = '22023'; END IF;
+      INSERT INTO public.suppliers (organisation_id, name, phone, email, website, notes)
+      VALUES (_org, _name, _fields ->> 'phone', _fields ->> 'email', _fields ->> 'website', _fields ->> 'notes') RETURNING id INTO _id;
+    ELSE
+      SELECT * INTO _row FROM public.suppliers WHERE id = _id FOR UPDATE;
+      IF NOT FOUND THEN RAISE EXCEPTION 'No such supplier' USING ERRCODE = '22023'; END IF;
+      IF _org IS NOT NULL AND _org <> _row.organisation_id THEN RAISE EXCEPTION 'A supplier cannot move to another organisation' USING ERRCODE = '22023'; END IF;
+      UPDATE public.suppliers SET
+        name = CASE WHEN _fields ? 'name' THEN _name ELSE name END,
+        phone = CASE WHEN _fields ? 'phone' THEN _fields ->> 'phone' ELSE phone END,
+        email = CASE WHEN _fields ? 'email' THEN _fields ->> 'email' ELSE email END,
+        website = CASE WHEN _fields ? 'website' THEN _fields ->> 'website' ELSE website END,
+        notes = CASE WHEN _fields ? 'notes' THEN _fields ->> 'notes' ELSE notes END,
+        updated_at = now()
+      WHERE id = _id;
+    END IF;
+  EXCEPTION WHEN unique_violation THEN
+    RAISE EXCEPTION 'A supplier with this name already exists in this organisation' USING ERRCODE = '22023';
+  END;
+  RETURN _id;
+END $$;
+
+-- Super Admin only. Archiving keeps the supplier on old orders and links; restoring clears it.
+CREATE OR REPLACE FUNCTION public.archive_supplier(_id uuid, _archived boolean) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+BEGIN
+  IF auth.uid() IS NULL OR NOT public.has_role(auth.uid(), 'admin') THEN PERFORM public.inventory_deny(); END IF;
+  IF _archived IS NULL THEN RAISE EXCEPTION 'Archived must be true or false' USING ERRCODE = '22023'; END IF;
+  UPDATE public.suppliers SET archived_at = CASE WHEN _archived THEN coalesce(archived_at, now()) ELSE NULL END, updated_at = now() WHERE id = _id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'No such supplier' USING ERRCODE = '22023'; END IF;
+END $$;
+
+-- Venue Manager at the venue, or Super Admin. Creates or edits the venue's details with one of its organisation's suppliers. Fields: account_number, contact, order_cutoff, delivery_days, notes.
+CREATE OR REPLACE FUNCTION public.save_venue_supplier(_venue uuid, _supplier uuid, _fields jsonb) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE _org uuid;
+BEGIN
+  IF auth.uid() IS NULL THEN PERFORM public.inventory_deny(); END IF;
+  IF _venue IS NULL OR NOT public.has_venue_role(_venue, ARRAY['venue_manager']::public.app_role[]) THEN PERFORM public.inventory_deny(); END IF;
+  PERFORM public.inventory_check_fields(_fields, ARRAY[]::text[], ARRAY['account_number', 'contact', 'order_cutoff', 'delivery_days', 'notes']);
+  PERFORM public.purchasing_check_text('Account number', _fields ->> 'account_number', 200);
+  PERFORM public.purchasing_check_text('Contact', _fields ->> 'contact', 200);
+  PERFORM public.purchasing_check_text('Order cut-off', _fields ->> 'order_cutoff', 200);
+  PERFORM public.purchasing_check_text('Delivery days', _fields ->> 'delivery_days', 200);
+  PERFORM public.purchasing_check_text('Notes', _fields ->> 'notes', 1000);
+  SELECT v.organisation_id INTO _org FROM public.venues v WHERE v.id = _venue FOR SHARE;
+  IF _org IS NULL OR NOT EXISTS (SELECT 1 FROM public.suppliers s WHERE s.id = _supplier AND s.organisation_id = _org) THEN
+    RAISE EXCEPTION 'No such supplier for this venue''s organisation' USING ERRCODE = '22023';
+  END IF;
+  INSERT INTO public.venue_suppliers (venue_id, supplier_id) VALUES (_venue, _supplier) ON CONFLICT DO NOTHING;
+  UPDATE public.venue_suppliers SET
+    account_number = CASE WHEN _fields ? 'account_number' THEN _fields ->> 'account_number' ELSE account_number END,
+    contact = CASE WHEN _fields ? 'contact' THEN _fields ->> 'contact' ELSE contact END,
+    order_cutoff = CASE WHEN _fields ? 'order_cutoff' THEN _fields ->> 'order_cutoff' ELSE order_cutoff END,
+    delivery_days = CASE WHEN _fields ? 'delivery_days' THEN _fields ->> 'delivery_days' ELSE delivery_days END,
+    notes = CASE WHEN _fields ? 'notes' THEN _fields ->> 'notes' ELSE notes END,
+    updated_at = now()
+  WHERE venue_id = _venue AND supplier_id = _supplier;
+END $$;
+
+-- Supervisor and above, like minimums. null clears the par; a par needs no minimum, but is never below one. Recorded as a 'minimum' movement whose note starts with "par".
+CREATE OR REPLACE FUNCTION public.set_stock_par(_vi uuid, _par numeric) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE _row public.venue_ingredients;
+BEGIN
+  IF auth.uid() IS NULL THEN PERFORM public.inventory_deny(); END IF;
+  _row := public.inventory_lock_row(_vi, ARRAY['venue_manager', 'supervisor']::public.app_role[]);
+  IF _par IS NOT NULL AND NOT (_par >= 0 AND _par < 'Infinity'::numeric) THEN RAISE EXCEPTION 'Par must be a finite number, zero or more' USING ERRCODE = '22023'; END IF;
+  IF _row.removed_at IS NOT NULL THEN RAISE EXCEPTION 'Restore this item before changing it' USING ERRCODE = '22023'; END IF;
+  IF _par IS NOT NULL AND _row.min_qty IS NOT NULL AND _par < _row.min_qty THEN RAISE EXCEPTION 'Par cannot be below the minimum' USING ERRCODE = '22023'; END IF;
+  UPDATE public.venue_ingredients SET par_qty = _par, updated_at = now() WHERE id = _vi;
+  PERFORM public.inventory_log(_vi, _row.venue_id, _row.qty, _row.qty, 'minimum', 'par ' || coalesce(_row.par_qty::text, 'none') || ' to ' || coalesce(_par::text, 'none'));
+END $$;
+
+-- As 0012, plus: a minimum above the item's par is refused, so the par check holds both ways.
+CREATE OR REPLACE FUNCTION public.set_stock_minimum(_vi uuid, _min numeric) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE _row public.venue_ingredients;
+BEGIN
+  IF auth.uid() IS NULL THEN PERFORM public.inventory_deny(); END IF;
+  _row := public.inventory_lock_row(_vi, ARRAY['venue_manager', 'supervisor']::public.app_role[]);
+  IF _min IS NOT NULL AND NOT (_min >= 0 AND _min < 'Infinity'::numeric) THEN RAISE EXCEPTION 'Minimum must be a finite number, zero or more' USING ERRCODE = '22023'; END IF;
+  IF _row.removed_at IS NOT NULL THEN RAISE EXCEPTION 'Restore this item before changing it' USING ERRCODE = '22023'; END IF;
+  IF _min IS NOT NULL AND _row.par_qty IS NOT NULL AND _min > _row.par_qty THEN RAISE EXCEPTION 'Minimum cannot be above the par' USING ERRCODE = '22023'; END IF;
+  UPDATE public.venue_ingredients SET min_qty = _min, updated_at = now() WHERE id = _vi;
+  PERFORM public.inventory_log(_vi, _row.venue_id, _row.qty, _row.qty, 'minimum', 'minimum ' || coalesce(_row.min_qty::text, 'none') || ' to ' || coalesce(_min::text, 'none'));
+END $$;
+
+-- As 0012, plus the supplier_id cost field: null unlinks; otherwise it must be a non-archived supplier of the venue's organisation.
+CREATE OR REPLACE FUNCTION public.update_venue_ingredient(_vi uuid, _fields jsonb) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE _row public.venue_ingredients; _supplier uuid;
+BEGIN
+  IF auth.uid() IS NULL THEN PERFORM public.inventory_deny(); END IF;
+  _row := public.inventory_lock_row(_vi, ARRAY['venue_manager']::public.app_role[]);
+  PERFORM public.inventory_check_fields(_fields, ARRAY['bottle_ml', 'price'], ARRAY['product', 'unit', 'supplier', 'item_code', 'supplier_id']);
+  IF _row.removed_at IS NOT NULL THEN RAISE EXCEPTION 'Restore this item before editing it' USING ERRCODE = '22023'; END IF;
+  IF _fields ->> 'supplier_id' IS NOT NULL THEN
+    BEGIN
+      _supplier := (_fields ->> 'supplier_id')::uuid;
+    EXCEPTION WHEN invalid_text_representation THEN
+      RAISE EXCEPTION 'Supplier must be an active supplier of this venue''s organisation' USING ERRCODE = '22023';
+    END;
+    -- FOR SHARE keeps the supplier from being archived until this link commits.
+    PERFORM 1 FROM public.suppliers s JOIN public.venues v ON v.organisation_id = s.organisation_id
+    WHERE s.id = _supplier AND v.id = _row.venue_id AND s.archived_at IS NULL FOR SHARE OF s;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Supplier must be an active supplier of this venue''s organisation' USING ERRCODE = '22023'; END IF;
+  END IF;
+  UPDATE public.venue_ingredients SET
+    product = CASE WHEN _fields ? 'product' THEN _fields ->> 'product' ELSE product END,
+    unit = CASE WHEN _fields ? 'unit' THEN _fields ->> 'unit' ELSE unit END,
+    bottle_ml = CASE WHEN _fields ? 'bottle_ml' THEN (_fields ->> 'bottle_ml')::numeric ELSE bottle_ml END,
+    updated_at = now()
+  WHERE id = _vi;
+  IF _fields ?| ARRAY['price', 'supplier', 'item_code', 'supplier_id'] THEN
+    INSERT INTO public.venue_ingredient_costs (venue_ingredient_id) VALUES (_vi) ON CONFLICT DO NOTHING;
+    UPDATE public.venue_ingredient_costs SET
+      price = CASE WHEN _fields ? 'price' THEN (_fields ->> 'price')::numeric ELSE price END,
+      supplier = CASE WHEN _fields ? 'supplier' THEN _fields ->> 'supplier' ELSE supplier END,
+      item_code = CASE WHEN _fields ? 'item_code' THEN _fields ->> 'item_code' ELSE item_code END,
+      supplier_id = CASE WHEN _fields ? 'supplier_id' THEN _supplier ELSE supplier_id END
+    WHERE venue_ingredient_id = _vi;
+  END IF;
+END $$;
+
+-- Follow 0005: fixed search_path above; execute revoked from PUBLIC and anon. CREATE OR REPLACE keeps the grants on set_stock_minimum and update_venue_ingredient.
+REVOKE EXECUTE ON FUNCTION public.purchasing_check_text(text, text, int) FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.save_supplier(uuid, uuid, jsonb), public.archive_supplier(uuid, boolean), public.save_venue_supplier(uuid, uuid, jsonb), public.set_stock_par(uuid, numeric) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.save_supplier(uuid, uuid, jsonb), public.archive_supplier(uuid, boolean), public.save_venue_supplier(uuid, uuid, jsonb), public.set_stock_par(uuid, numeric) TO authenticated, service_role;
+
+-- ---- 0020_purchase_orders.sql ----
+-- Purchasing (Plan B2, Task 2): create, fill, send, cancel, receive and close supplier orders. Purely additive: functions only.
+-- Who may act: has_venue_role(venue, Venue Manager or Supervisor), so the Super Admin at any venue, recorded as themself; Bartenders and Viewers never.
+-- Every change bumps the order's version: a stale version raises BB409 ("This order changed, reload") and writes nothing. Refusals raise 22023 with a plain sentence.
+-- Lock order, the same in every function so two of them never deadlock: the order row, then item rows in id order, then the supplier, then request lines in id order, then requests.
+
+-- Authorises the caller for an order and returns it locked. A missing order and a forbidden one look the same. Callers check the version themselves (receive looks up its client key first).
+CREATE OR REPLACE FUNCTION public.purchasing_lock_order(_order uuid) RETURNS public.purchase_orders
+LANGUAGE plpgsql SET search_path = public
+AS $$
+DECLARE _venue uuid; _row public.purchase_orders;
+BEGIN
+  IF auth.uid() IS NULL THEN PERFORM public.inventory_deny(); END IF;
+  SELECT venue_id INTO _venue FROM public.purchase_orders WHERE id = _order;
+  IF _venue IS NULL OR NOT public.has_venue_role(_venue, ARRAY['venue_manager', 'supervisor']::public.app_role[]) THEN PERFORM public.inventory_deny(); END IF;
+  SELECT * INTO _row FROM public.purchase_orders WHERE id = _order FOR UPDATE;
+  RETURN _row;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.purchasing_check_version(_row public.purchase_orders, _version int) RETURNS void
+LANGUAGE plpgsql SET search_path = public
+AS $$
+BEGIN
+  IF _version IS NULL OR _row.version <> _version THEN RAISE EXCEPTION 'This order changed, reload' USING ERRCODE = 'BB409'; END IF;
+END $$;
+
+-- An order's status in words, for messages.
+CREATE OR REPLACE FUNCTION public.purchasing_status_text(_status text) RETURNS text
+LANGUAGE sql IMMUTABLE SET search_path = public
+AS $$ SELECT CASE _status WHEN 'draft' THEN 'a draft' WHEN 'part_received' THEN 'part received' ELSE _status END $$;
+
+-- A uuid sent as a JSON string, or a 22023 with the given message.
+CREATE OR REPLACE FUNCTION public.purchasing_uuid(_v jsonb, _message text) RETURNS uuid
+LANGUAGE plpgsql IMMUTABLE SET search_path = public
+AS $$
+BEGIN
+  IF _v IS NULL OR jsonb_typeof(_v) <> 'string' THEN RAISE EXCEPTION '%', _message USING ERRCODE = '22023'; END IF;
+  RETURN (_v #>> '{}')::uuid;
+EXCEPTION WHEN invalid_text_representation THEN
+  RAISE EXCEPTION '%', _message USING ERRCODE = '22023';
+END $$;
+
+-- A whole number of at least _min sent as a JSON number (NaN and Infinity arrive as null, so they are refused), or a 22023 with the given message.
+CREATE OR REPLACE FUNCTION public.purchasing_whole(_v jsonb, _min numeric, _message text) RETURNS numeric
+LANGUAGE plpgsql IMMUTABLE SET search_path = public
+AS $$
+DECLARE _q numeric;
+BEGIN
+  IF _v IS NULL OR jsonb_typeof(_v) <> 'number' THEN RAISE EXCEPTION '%', _message USING ERRCODE = '22023'; END IF;
+  _q := (_v #>> '{}')::numeric;
+  IF _q < _min OR _q <> trunc(_q) THEN RAISE EXCEPTION '%', _message USING ERRCODE = '22023'; END IF;
+  RETURN _q;
+END $$;
+
+-- Marks Fulfilled each open request with a line on this order once all its orderable lines (those with an item) are received or rejected.
+-- The requests are locked first, so two orders finishing the last lines of one request at once can't both miss the other's line.
+CREATE OR REPLACE FUNCTION public.purchasing_fulfil_requests(_order uuid) RETURNS void
+LANGUAGE plpgsql SET search_path = public
+AS $$
+DECLARE _ids uuid[];
+BEGIN
+  SELECT array_agg(DISTINCT rl.request_id) INTO _ids FROM public.venue_request_lines rl JOIN public.purchase_order_lines l ON l.id = rl.order_line_id WHERE l.order_id = _order;
+  IF _ids IS NULL THEN RETURN; END IF;
+  PERFORM 1 FROM public.venue_requests WHERE id = ANY(_ids) ORDER BY id FOR UPDATE;
+  UPDATE public.venue_requests r SET status = 'fulfilled', updated_at = now()
+  WHERE r.id = ANY(_ids) AND r.status IN ('submitted', 'in_progress')
+    AND NOT EXISTS (SELECT 1 FROM public.venue_request_lines x WHERE x.request_id = r.id AND x.venue_ingredient_id IS NOT NULL AND x.status NOT IN ('received', 'rejected'));
+END $$;
+
+-- Supervisor and above at the venue. A new draft (version 1) with one of the venue's organisation's active suppliers.
+CREATE OR REPLACE FUNCTION public.create_purchase_order(_venue uuid, _supplier uuid, _notes text) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE _sup public.suppliers; _id uuid;
+BEGIN
+  IF auth.uid() IS NULL THEN PERFORM public.inventory_deny(); END IF;
+  IF _venue IS NULL OR NOT public.has_venue_role(_venue, ARRAY['venue_manager', 'supervisor']::public.app_role[]) THEN PERFORM public.inventory_deny(); END IF;
+  PERFORM public.purchasing_check_text('Notes', _notes, 1000);
+  -- FOR SHARE keeps the supplier from being archived until the order commits.
+  SELECT s.* INTO _sup FROM public.suppliers s JOIN public.venues v ON v.organisation_id = s.organisation_id WHERE s.id = _supplier AND v.id = _venue FOR SHARE OF s;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Choose one of this venue''s suppliers' USING ERRCODE = '22023'; END IF;
+  IF _sup.archived_at IS NOT NULL THEN RAISE EXCEPTION '% is archived and can''t take new orders', _sup.name USING ERRCODE = '22023'; END IF;
+  INSERT INTO public.purchase_orders (venue_id, supplier_id, notes, created_by, created_by_email)
+  VALUES (_venue, _supplier, _notes, auth.uid(), public.inventory_email()) RETURNING id INTO _id;
+  RETURN _id;
+END $$;
+
+-- Replaces a draft's lines. Each line is { vi, qty, request_line? }: an active item of the venue supplied by the order's supplier, a whole quantity above zero, and optionally an approved,
+-- unlinked request line of the venue for the same item, which is linked both ways. Expected price, product and item code are copied from the item. Returns the new version.
+CREATE OR REPLACE FUNCTION public.set_order_lines(_order uuid, _lines jsonb, _version int) RETURNS int
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  _row public.purchase_orders; _e jsonb; _vi uuid; _rl uuid;
+  _vis uuid[] := '{}'; _qtys numeric[] := '{}'; _rls uuid[] := '{}';
+  _item record; _req public.venue_request_lines; _line uuid; _new int;
+BEGIN
+  _row := public.purchasing_lock_order(_order);
+  PERFORM public.purchasing_check_version(_row, _version);
+  IF _row.status <> 'draft' THEN RAISE EXCEPTION 'Only a draft order''s lines can be changed (this order is %)', public.purchasing_status_text(_row.status) USING ERRCODE = '22023'; END IF;
+  IF _lines IS NULL OR jsonb_typeof(_lines) <> 'array' THEN RAISE EXCEPTION 'Lines must be a list' USING ERRCODE = '22023'; END IF;
+  FOR _e IN SELECT t.e FROM jsonb_array_elements(_lines) WITH ORDINALITY AS t(e, n) ORDER BY t.n LOOP
+    IF jsonb_typeof(_e) <> 'object' OR EXISTS (SELECT 1 FROM jsonb_object_keys(CASE WHEN jsonb_typeof(_e) = 'object' THEN _e ELSE '{}' END) k WHERE k <> ALL(ARRAY['vi', 'qty', 'request_line'])) THEN
+      RAISE EXCEPTION 'Each line needs an item and a quantity, and may name a request line' USING ERRCODE = '22023';
+    END IF;
+    _vi := public.purchasing_uuid(_e -> 'vi', 'Each line needs an item');
+    IF _vi = ANY(_vis) THEN RAISE EXCEPTION 'Each item can only be on an order once' USING ERRCODE = '22023'; END IF;
+    _rl := CASE WHEN coalesce(jsonb_typeof(_e -> 'request_line'), 'null') = 'null' THEN NULL ELSE public.purchasing_uuid(_e -> 'request_line', 'That request line can''t be found') END;
+    IF _rl = ANY(_rls) THEN RAISE EXCEPTION 'A request line can only go on one order line' USING ERRCODE = '22023'; END IF;
+    _vis := array_append(_vis, _vi);
+    _qtys := array_append(_qtys, public.purchasing_whole(_e -> 'qty', 1, 'Quantities must be whole numbers above zero'));
+    _rls := array_append(_rls, _rl);
+  END LOOP;
+
+  -- FOR SHARE: an item's supplier can't change (update_venue_ingredient locks the item) and it can't be removed until this commits.
+  PERFORM 1 FROM public.venue_ingredients WHERE id = ANY(_vis) ORDER BY id FOR SHARE;
+  -- The request lines this order links now and those it is about to link, in id order.
+  PERFORM 1 FROM public.venue_request_lines
+  WHERE id = ANY(_rls) OR order_line_id IN (SELECT id FROM public.purchase_order_lines WHERE order_id = _order) ORDER BY id FOR UPDATE;
+
+  -- Unlink the old lines' request lines first (their link to the order line is RESTRICT), then drop the old lines.
+  UPDATE public.venue_request_lines SET order_line_id = NULL WHERE order_line_id IN (SELECT id FROM public.purchase_order_lines WHERE order_id = _order);
+  DELETE FROM public.purchase_order_lines WHERE order_id = _order;
+
+  FOR _i IN 1 .. coalesce(array_length(_vis, 1), 0) LOOP
+    SELECT vi.venue_id, vi.removed_at, vi.product, i.name, c.price, c.item_code, c.supplier_id INTO _item
+    FROM public.venue_ingredients vi JOIN public.ingredients i ON i.id = vi.ingredient_id LEFT JOIN public.venue_ingredient_costs c ON c.venue_ingredient_id = vi.id
+    WHERE vi.id = _vis[_i];
+    IF NOT FOUND OR _item.venue_id <> _row.venue_id THEN RAISE EXCEPTION 'One of these items isn''t on this venue''s list' USING ERRCODE = '22023'; END IF;
+    IF _item.removed_at IS NOT NULL THEN RAISE EXCEPTION '% is removed from this venue''s list; restore it first', _item.name USING ERRCODE = '22023'; END IF;
+    IF _item.supplier_id IS DISTINCT FROM _row.supplier_id THEN
+      RAISE EXCEPTION '% isn''t supplied by %', _item.name, (SELECT s.name FROM public.suppliers s WHERE s.id = _row.supplier_id) USING ERRCODE = '22023';
+    END IF;
+    IF _rls[_i] IS NOT NULL THEN
+      SELECT * INTO _req FROM public.venue_request_lines WHERE id = _rls[_i];
+      IF NOT FOUND OR _req.venue_id <> _row.venue_id THEN RAISE EXCEPTION 'That request line can''t be found' USING ERRCODE = '22023'; END IF;
+      IF _req.status <> 'approved' THEN RAISE EXCEPTION 'Only an approved request line can go on an order' USING ERRCODE = '22023'; END IF;
+      IF _req.order_line_id IS NOT NULL THEN RAISE EXCEPTION 'This request line is already on another order' USING ERRCODE = '22023'; END IF;
+      IF _req.venue_ingredient_id IS DISTINCT FROM _vis[_i] THEN RAISE EXCEPTION 'A request line can only go on a line for the same item' USING ERRCODE = '22023'; END IF;
+    END IF;
+    INSERT INTO public.purchase_order_lines (order_id, venue_id, venue_ingredient_id, qty_ordered, expected_price, product, item_code, request_line_id)
+    VALUES (_order, _row.venue_id, _vis[_i], _qtys[_i], _item.price, _item.product, _item.item_code, _rls[_i]) RETURNING id INTO _line;
+    IF _rls[_i] IS NOT NULL THEN UPDATE public.venue_request_lines SET order_line_id = _line WHERE id = _rls[_i]; END IF;
+  END LOOP;
+
+  UPDATE public.purchase_orders SET version = version + 1, updated_at = now() WHERE id = _order RETURNING version INTO _new;
+  RETURN _new;
+END $$;
+
+-- Marks a draft as sent (the venue sends it the usual way). Refused for an archived supplier, an empty order, or a line whose item has since been removed or moved to another supplier.
+-- Linked request lines become ordered. Returns the new version.
+CREATE OR REPLACE FUNCTION public.send_purchase_order(_order uuid, _version int) RETURNS int
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE _row public.purchase_orders; _sup public.suppliers; _name text; _new int;
+BEGIN
+  _row := public.purchasing_lock_order(_order);
+  PERFORM public.purchasing_check_version(_row, _version);
+  IF _row.status <> 'draft' THEN RAISE EXCEPTION 'Only a draft order can be sent (this order is %)', public.purchasing_status_text(_row.status) USING ERRCODE = '22023'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.purchase_order_lines WHERE order_id = _order) THEN RAISE EXCEPTION 'Add at least one line before sending this order' USING ERRCODE = '22023'; END IF;
+  PERFORM 1 FROM public.venue_ingredients WHERE id IN (SELECT venue_ingredient_id FROM public.purchase_order_lines WHERE order_id = _order) ORDER BY id FOR SHARE;
+  SELECT * INTO _sup FROM public.suppliers WHERE id = _row.supplier_id FOR SHARE;
+  IF _sup.archived_at IS NOT NULL THEN RAISE EXCEPTION '% is archived, so this order can''t be sent', _sup.name USING ERRCODE = '22023'; END IF;
+  SELECT i.name INTO _name FROM public.purchase_order_lines l JOIN public.venue_ingredients vi ON vi.id = l.venue_ingredient_id JOIN public.ingredients i ON i.id = vi.ingredient_id
+  WHERE l.order_id = _order AND vi.removed_at IS NOT NULL ORDER BY i.name LIMIT 1;
+  IF FOUND THEN RAISE EXCEPTION '% has been removed from this venue''s list; restore it or take it off the order before sending', _name USING ERRCODE = '22023'; END IF;
+  SELECT i.name INTO _name FROM public.purchase_order_lines l JOIN public.venue_ingredients vi ON vi.id = l.venue_ingredient_id JOIN public.ingredients i ON i.id = vi.ingredient_id
+  LEFT JOIN public.venue_ingredient_costs c ON c.venue_ingredient_id = vi.id
+  WHERE l.order_id = _order AND c.supplier_id IS DISTINCT FROM _row.supplier_id ORDER BY i.name LIMIT 1;
+  IF FOUND THEN RAISE EXCEPTION '% is no longer supplied by %; take it off the order before sending', _name, _sup.name USING ERRCODE = '22023'; END IF;
+  UPDATE public.purchase_orders SET status = 'sent', sent_by = auth.uid(), sent_by_email = public.inventory_email(), sent_at = now(), version = version + 1, updated_at = now()
+  WHERE id = _order RETURNING version INTO _new;
+  UPDATE public.venue_request_lines SET status = 'ordered'
+  WHERE order_line_id IN (SELECT id FROM public.purchase_order_lines WHERE order_id = _order) AND status = 'approved';
+  RETURN _new;
+END $$;
+
+-- Cancels a draft or sent order while nothing has been received. Linked request lines go back to approved and both links are cleared, so they can go on another order. Returns the new version.
+CREATE OR REPLACE FUNCTION public.cancel_purchase_order(_order uuid, _version int) RETURNS int
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE _row public.purchase_orders; _new int;
+BEGIN
+  _row := public.purchasing_lock_order(_order);
+  PERFORM public.purchasing_check_version(_row, _version);
+  IF _row.status IN ('part_received', 'received') OR EXISTS (SELECT 1 FROM public.goods_receipts WHERE order_id = _order) THEN
+    RAISE EXCEPTION 'Something has already been received on this order, so it can''t be cancelled' USING ERRCODE = '22023';
+  END IF;
+  IF _row.status = 'cancelled' THEN RAISE EXCEPTION 'This order is already cancelled' USING ERRCODE = '22023'; END IF;
+  PERFORM 1 FROM public.venue_request_lines WHERE order_line_id IN (SELECT id FROM public.purchase_order_lines WHERE order_id = _order) ORDER BY id FOR UPDATE;
+  UPDATE public.venue_request_lines SET status = 'approved', order_line_id = NULL WHERE order_line_id IN (SELECT id FROM public.purchase_order_lines WHERE order_id = _order);
+  UPDATE public.purchase_order_lines SET request_line_id = NULL WHERE order_id = _order AND request_line_id IS NOT NULL;
+  UPDATE public.purchase_orders SET status = 'cancelled', closed_by = auth.uid(), closed_by_email = public.inventory_email(), closed_at = now(), version = version + 1, updated_at = now()
+  WHERE id = _order RETURNING version INTO _new;
+  RETURN _new;
+END $$;
+
+-- Receives a delivery on a sent or part-received order in one transaction. Lines are { line, qty, price? }: a line of this order, the whole quantity received (0 = missing, more than ordered is allowed),
+-- and the invoice price when it differs (omitted = as expected). Each received quantity is added to stock as a 'delivery' movement (Not counted becomes the received quantity); a price that differs
+-- from the item's updates it with a 'price' movement keeping the old one. A repeated submit with the same client key returns the first receipt and writes nothing. Returns the receipt id.
+CREATE OR REPLACE FUNCTION public.receive_purchase_order(_order uuid, _lines jsonb, _client_key text, _version int, _note text) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  _row public.purchase_orders; _rid uuid; _e jsonb; _id uuid; _p numeric;
+  _ids uuid[] := '{}'; _qtys numeric[] := '{}'; _prices numeric[] := '{}';
+  _l record; _after numeric; _supplier text; _where text;
+BEGIN
+  _row := public.purchasing_lock_order(_order);
+  IF _client_key IS NULL OR btrim(_client_key) = '' OR length(_client_key) > 200 THEN RAISE EXCEPTION 'Client key must be 1 to 200 characters' USING ERRCODE = '22023'; END IF;
+  PERFORM public.purchasing_check_text('Note', _note, 1000);
+  -- A retry or double click: the order lock makes the second call wait, then it finds the first one's receipt.
+  SELECT id INTO _rid FROM public.goods_receipts WHERE order_id = _order AND client_key = _client_key;
+  IF FOUND THEN RETURN _rid; END IF;
+  PERFORM public.purchasing_check_version(_row, _version);
+  IF _row.status = 'draft' THEN RAISE EXCEPTION 'Mark this order as sent before receiving it' USING ERRCODE = '22023'; END IF;
+  IF _row.status NOT IN ('sent', 'part_received') THEN RAISE EXCEPTION 'This order is already %, so it can''t be received', _row.status USING ERRCODE = '22023'; END IF;
+
+  IF _lines IS NULL OR jsonb_typeof(_lines) <> 'array' OR jsonb_array_length(_lines) = 0 THEN RAISE EXCEPTION 'Enter at least one line to receive' USING ERRCODE = '22023'; END IF;
+  FOR _e IN SELECT t.e FROM jsonb_array_elements(_lines) WITH ORDINALITY AS t(e, n) ORDER BY t.n LOOP
+    IF jsonb_typeof(_e) <> 'object' OR EXISTS (SELECT 1 FROM jsonb_object_keys(CASE WHEN jsonb_typeof(_e) = 'object' THEN _e ELSE '{}' END) k WHERE k <> ALL(ARRAY['line', 'qty', 'price'])) THEN
+      RAISE EXCEPTION 'Each line needs an order line and a quantity, and may give a price' USING ERRCODE = '22023';
+    END IF;
+    _id := public.purchasing_uuid(_e -> 'line', 'Each line needs an order line');
+    IF _id = ANY(_ids) THEN RAISE EXCEPTION 'Each order line can only be received once per delivery' USING ERRCODE = '22023'; END IF;
+    _p := NULL;
+    IF coalesce(jsonb_typeof(_e -> 'price'), 'null') <> 'null' THEN
+      IF jsonb_typeof(_e -> 'price') <> 'number' THEN RAISE EXCEPTION 'Invoice prices must be numbers, zero or more' USING ERRCODE = '22023'; END IF;
+      _p := (_e ->> 'price')::numeric;
+      IF _p < 0 THEN RAISE EXCEPTION 'Invoice prices must be numbers, zero or more' USING ERRCODE = '22023'; END IF;
+    END IF;
+    _ids := array_append(_ids, _id);
+    _qtys := array_append(_qtys, public.purchasing_whole(_e -> 'qty', 0, 'Quantities received must be whole numbers, zero or more'));
+    _prices := array_append(_prices, _p);
+  END LOOP;
+  IF (SELECT count(*) FROM public.purchase_order_lines WHERE id = ANY(_ids) AND order_id = _order) <> array_length(_ids, 1) THEN
+    RAISE EXCEPTION 'One of these lines isn''t on this order' USING ERRCODE = '22023';
+  END IF;
+
+  -- A sent order's lines can't change (set_order_lines needs a draft and we hold the order), so lock their items, in id order, before writing.
+  PERFORM 1 FROM public.venue_ingredients WHERE id IN (SELECT venue_ingredient_id FROM public.purchase_order_lines WHERE id = ANY(_ids)) ORDER BY id FOR UPDATE;
+  SELECT s.name INTO _supplier FROM public.suppliers s WHERE s.id = _row.supplier_id;
+  INSERT INTO public.goods_receipts (order_id, venue_id, client_key, note, received_by, received_by_email)
+  VALUES (_order, _row.venue_id, _client_key, _note, auth.uid(), public.inventory_email()) RETURNING id INTO _rid;
+  _where := 'order ' || _order || ', receipt ' || _rid;
+
+  FOR _i IN 1 .. array_length(_ids, 1) LOOP
+    SELECT l.id, l.venue_ingredient_id, l.expected_price, vi.qty, vi.removed_at, i.name, c.price INTO _l
+    FROM public.purchase_order_lines l JOIN public.venue_ingredients vi ON vi.id = l.venue_ingredient_id JOIN public.ingredients i ON i.id = vi.ingredient_id
+    LEFT JOIN public.venue_ingredient_costs c ON c.venue_ingredient_id = vi.id
+    WHERE l.id = _ids[_i];
+    -- An item moved to another supplier is still received; a removed one only once restored (a missing line, 0 with no price, is still recorded).
+    IF _l.removed_at IS NOT NULL AND (_qtys[_i] > 0 OR _prices[_i] IS NOT NULL) THEN
+      RAISE EXCEPTION '% has been removed from this venue''s list; restore it first to receive it', _l.name USING ERRCODE = '22023';
+    END IF;
+    INSERT INTO public.goods_receipt_lines (receipt_id, order_id, venue_id, order_line_id, qty_received, invoice_price)
+    VALUES (_rid, _order, _row.venue_id, _l.id, _qtys[_i], coalesce(_prices[_i], _l.expected_price));
+    IF _qtys[_i] > 0 THEN
+      _after := coalesce(_l.qty, 0) + _qtys[_i];
+      UPDATE public.venue_ingredients SET qty = _after, counted_at = CASE WHEN qty IS NULL THEN now() ELSE counted_at END, updated_at = now() WHERE id = _l.venue_ingredient_id;
+      PERFORM public.inventory_log(_l.venue_ingredient_id, _row.venue_id, _l.qty, _after, 'delivery', 'Delivery from ' || coalesce(_supplier, 'supplier') || ', ' || _where);
+      IF _prices[_i] IS NOT NULL AND _prices[_i] IS DISTINCT FROM _l.price THEN
+        INSERT INTO public.venue_ingredient_costs (venue_ingredient_id) VALUES (_l.venue_ingredient_id) ON CONFLICT DO NOTHING;
+        UPDATE public.venue_ingredient_costs SET price = _prices[_i] WHERE venue_ingredient_id = _l.venue_ingredient_id;
+        PERFORM public.inventory_log(_l.venue_ingredient_id, _row.venue_id, _after, _after, 'price', 'price ' || coalesce(_l.price::text, 'none') || ' to ' || _prices[_i]::text || ', ' || _where);
+      END IF;
+    END IF;
+  END LOOP;
+
+  -- Linked request lines whose order line is now fully received.
+  UPDATE public.venue_request_lines rl SET status = 'received'
+  FROM public.purchase_order_lines l
+  WHERE rl.order_line_id = l.id AND l.order_id = _order AND rl.status = 'ordered'
+    AND l.qty_ordered <= (SELECT coalesce(sum(g.qty_received), 0) FROM public.goods_receipt_lines g WHERE g.order_line_id = l.id);
+  PERFORM public.purchasing_fulfil_requests(_order);
+  UPDATE public.purchase_orders SET
+    status = CASE WHEN EXISTS (
+      SELECT 1 FROM public.purchase_order_lines l WHERE l.order_id = _order
+        AND l.qty_ordered > (SELECT coalesce(sum(g.qty_received), 0) FROM public.goods_receipt_lines g WHERE g.order_line_id = l.id)
+    ) THEN 'part_received' ELSE 'received' END,
+    version = version + 1, updated_at = now()
+  WHERE id = _order;
+  RETURN _rid;
+END $$;
+
+-- "The rest isn't coming": sets a part-received order to received and records who closed it. Its remaining linked request lines become received. Returns the new version.
+CREATE OR REPLACE FUNCTION public.close_purchase_order(_order uuid, _version int) RETURNS int
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE _row public.purchase_orders; _new int;
+BEGIN
+  _row := public.purchasing_lock_order(_order);
+  PERFORM public.purchasing_check_version(_row, _version);
+  IF _row.status <> 'part_received' THEN RAISE EXCEPTION 'Only a part-received order can be closed (this order is %)', public.purchasing_status_text(_row.status) USING ERRCODE = '22023'; END IF;
+  UPDATE public.venue_request_lines SET status = 'received' WHERE order_line_id IN (SELECT id FROM public.purchase_order_lines WHERE order_id = _order) AND status = 'ordered';
+  PERFORM public.purchasing_fulfil_requests(_order);
+  UPDATE public.purchase_orders SET status = 'received', closed_by = auth.uid(), closed_by_email = public.inventory_email(), closed_at = now(), version = version + 1, updated_at = now()
+  WHERE id = _order RETURNING version INTO _new;
+  RETURN _new;
+END $$;
+
+-- Follow 0005: fixed search_path above; helpers not callable by clients; execute revoked from PUBLIC and anon.
+REVOKE EXECUTE ON FUNCTION public.purchasing_lock_order(uuid), public.purchasing_check_version(public.purchase_orders, int), public.purchasing_status_text(text), public.purchasing_uuid(jsonb, text), public.purchasing_whole(jsonb, numeric, text), public.purchasing_fulfil_requests(uuid) FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.create_purchase_order(uuid, uuid, text), public.set_order_lines(uuid, jsonb, int), public.send_purchase_order(uuid, int), public.cancel_purchase_order(uuid, int), public.receive_purchase_order(uuid, jsonb, text, int, text), public.close_purchase_order(uuid, int) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.create_purchase_order(uuid, uuid, text), public.set_order_lines(uuid, jsonb, int), public.send_purchase_order(uuid, int), public.cancel_purchase_order(uuid, int), public.receive_purchase_order(uuid, jsonb, text, int, text), public.close_purchase_order(uuid, int) TO authenticated, service_role;
+
+-- ---- 0021_request_lines.sql ----
+-- Purchasing (Plan B2, Task 3): supply requests are sent and reviewed through functions. submit_venue_request takes the venue, venue name, user and email from the session and makes one
+-- request line per basket line; review_request_line lets the venue's own Venue Manager and Supervisors approve, amend or reject each line. Signed-in users lose direct insert and update on venue_requests.
+-- Refusals raise 22023 with a plain sentence (as 0020); a caller who may not act gets inventory_deny(). Lock order matches 0020: request lines in id order, then requests.
+
+-- Marks Fulfilled each of these requests that is still open once all its orderable lines (those with an item) are received or rejected. Locks the requests in id order first.
+-- 0020's purchasing_fulfil_requests(order) now uses this, so receiving, closing and rejecting share one rule.
+CREATE OR REPLACE FUNCTION public.purchasing_fulfil_request_ids(_ids uuid[]) RETURNS void
+LANGUAGE plpgsql SET search_path = public
+AS $$
+BEGIN
+  IF _ids IS NULL OR cardinality(_ids) = 0 THEN RETURN; END IF;
+  PERFORM 1 FROM public.venue_requests WHERE id = ANY(_ids) ORDER BY id FOR UPDATE;
+  UPDATE public.venue_requests r SET status = 'fulfilled', updated_at = now()
+  WHERE r.id = ANY(_ids) AND r.status IN ('submitted', 'in_progress')
+    AND NOT EXISTS (SELECT 1 FROM public.venue_request_lines x WHERE x.request_id = r.id AND x.venue_ingredient_id IS NOT NULL AND x.status NOT IN ('received', 'rejected'));
+END $$;
+
+CREATE OR REPLACE FUNCTION public.purchasing_fulfil_requests(_order uuid) RETURNS void
+LANGUAGE plpgsql SET search_path = public
+AS $$
+BEGIN
+  PERFORM public.purchasing_fulfil_request_ids((SELECT array_agg(DISTINCT rl.request_id) FROM public.venue_request_lines rl JOIN public.purchase_order_lines l ON l.id = rl.order_line_id WHERE l.order_id = _order));
+END $$;
+
+-- Venue Manager, Supervisor and Bartender at their own venue (and a Super Admin who has one). Each item is { kind, id, name, qty, detail, item_name? }: kind ingredient, wine or cocktail,
+-- a whole quantity from 1 to 999 (as the basket), and item_name the venue item it is for. An ingredient or wine line whose item_name matches one of the venue's active items
+-- (ignoring case and spacing) is linked to it; cocktails and anything unmatched stay as note-only lines. The items are kept on the request as sent, without item_name.
+-- A repeated client key from the same person returns the request already saved and changes nothing. Returns the request id.
+CREATE OR REPLACE FUNCTION public.submit_venue_request(_items jsonb, _notes text, _client_key text) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  _venue uuid; _venue_name text; _e jsonb; _qty numeric; _vi uuid;
+  _kinds text[] := '{}'; _names text[] := '{}'; _qtys numeric[] := '{}'; _items_for text[] := '{}'; _copy jsonb := '[]'; _id uuid;
+BEGIN
+  IF auth.uid() IS NULL THEN PERFORM public.inventory_deny(); END IF;
+  IF NOT public.has_role(auth.uid(), 'admin') AND coalesce(public.my_role() = ANY('{venue_manager,supervisor,bartender}'::public.app_role[]), false) IS NOT TRUE THEN PERFORM public.inventory_deny(); END IF;
+  _venue := public.my_venue_id();
+  IF _venue IS NULL THEN RAISE EXCEPTION 'Your account isn''t linked to an active venue. Ask the admin.' USING ERRCODE = '22023'; END IF;
+  SELECT name INTO _venue_name FROM public.venues WHERE id = _venue;
+
+  IF _client_key IS NULL OR btrim(_client_key) = '' OR length(_client_key) > 200 THEN RAISE EXCEPTION 'Invalid request.' USING ERRCODE = '22023'; END IF;
+  PERFORM public.purchasing_check_text('Notes', _notes, 2000);
+  IF _items IS NULL OR jsonb_typeof(_items) <> 'array' OR jsonb_array_length(_items) > 200 THEN RAISE EXCEPTION 'Invalid basket.' USING ERRCODE = '22023'; END IF;
+  IF jsonb_array_length(_items) = 0 THEN RAISE EXCEPTION 'Your basket is empty.' USING ERRCODE = '22023'; END IF;
+  FOR _e IN SELECT t.e FROM jsonb_array_elements(_items) WITH ORDINALITY AS t(e, n) ORDER BY t.n LOOP
+    IF jsonb_typeof(_e) <> 'object' OR EXISTS (SELECT 1 FROM jsonb_object_keys(CASE WHEN jsonb_typeof(_e) = 'object' THEN _e ELSE '{}' END) k WHERE k <> ALL(ARRAY['kind', 'id', 'name', 'qty', 'detail', 'item_name']))
+      OR coalesce(_e ->> 'kind', '') NOT IN ('ingredient', 'wine', 'cocktail')
+      OR jsonb_typeof(_e -> 'id') IS DISTINCT FROM 'string' OR length(_e ->> 'id') > 200
+      OR coalesce(jsonb_typeof(_e -> 'detail'), 'null') NOT IN ('string', 'null')
+      OR coalesce(jsonb_typeof(_e -> 'item_name'), 'null') NOT IN ('string', 'null') THEN
+      RAISE EXCEPTION 'Each item needs a kind (ingredient, wine or cocktail), an id, a name and a quantity, and may name a venue item' USING ERRCODE = '22023';
+    END IF;
+    IF jsonb_typeof(_e -> 'name') IS DISTINCT FROM 'string' OR btrim(_e ->> 'name') = '' THEN RAISE EXCEPTION 'Each item needs a name' USING ERRCODE = '22023'; END IF;
+    PERFORM public.purchasing_check_text('Item name', _e ->> 'name', 200);
+    PERFORM public.purchasing_check_text('Item detail', _e ->> 'detail', 1000);
+    PERFORM public.purchasing_check_text('Venue item name', _e ->> 'item_name', 200);
+    IF jsonb_typeof(_e -> 'qty') IS DISTINCT FROM 'number' THEN RAISE EXCEPTION 'Quantities must be between 1 and 999.' USING ERRCODE = '22023'; END IF;
+    _qty := (_e ->> 'qty')::numeric;
+    IF _qty < 1 OR _qty > 999 OR _qty <> trunc(_qty) THEN RAISE EXCEPTION 'Quantities must be between 1 and 999.' USING ERRCODE = '22023'; END IF;
+    _kinds := array_append(_kinds, _e ->> 'kind');
+    _names := array_append(_names, _e ->> 'name');
+    _qtys := array_append(_qtys, _qty);
+    _items_for := array_append(_items_for, CASE WHEN _e ->> 'kind' = 'cocktail' THEN NULL ELSE _e ->> 'item_name' END);
+    _copy := _copy || jsonb_build_array(_e - 'item_name');
+  END LOOP;
+
+  -- ON CONFLICT: a retry racing the first send waits for it, then finds its row.
+  INSERT INTO public.venue_requests (venue_id, venue_name, user_id, user_email, notes, items, client_key)
+  VALUES (_venue, _venue_name, auth.uid(), public.inventory_email(), btrim(coalesce(_notes, '')), _copy, _client_key)
+  ON CONFLICT (client_key) DO NOTHING RETURNING id INTO _id;
+  IF _id IS NULL THEN
+    SELECT id INTO _id FROM public.venue_requests WHERE client_key = _client_key AND user_id = auth.uid();
+    IF _id IS NULL THEN RAISE EXCEPTION 'Invalid request.' USING ERRCODE = '22023'; END IF;
+    RETURN _id;
+  END IF;
+
+  FOR _i IN 1 .. array_length(_kinds, 1) LOOP
+    _vi := NULL;
+    IF _items_for[_i] IS NOT NULL THEN
+      SELECT vi.id INTO _vi FROM public.venue_ingredients vi JOIN public.ingredients i ON i.id = vi.ingredient_id
+      WHERE vi.venue_id = _venue AND vi.removed_at IS NULL AND public.inventory_norm_name(i.name) = public.inventory_norm_name(_items_for[_i]);
+    END IF;
+    INSERT INTO public.venue_request_lines (request_id, venue_id, kind, name, venue_ingredient_id, qty_requested)
+    VALUES (_id, _venue, _kinds[_i], btrim(_names[_i]), _vi, _qtys[_i]);
+  END LOOP;
+  RETURN _id;
+END $$;
+
+-- Venue Manager and Supervisor at the request's own venue only: the Super Admin's view of requests is read-only (spec section 3). _approve true approves the line at _quantity
+-- (null = the quantity asked; otherwise a whole number above zero), false rejects it; _reason is optional either way. A line with no item (a cocktail or an unmatched name) can only
+-- be rejected. A line already reviewed, or already on an order, can't be reviewed again. The first review moves the request from submitted to in progress; a reject that leaves every
+-- orderable line received or rejected makes the request fulfilled.
+CREATE OR REPLACE FUNCTION public.review_request_line(_line uuid, _approve boolean, _quantity numeric, _reason text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE _venue uuid; _row public.venue_request_lines; _req public.venue_requests; _qty numeric;
+BEGIN
+  IF auth.uid() IS NULL OR public.has_role(auth.uid(), 'admin') THEN PERFORM public.inventory_deny(); END IF;
+  SELECT venue_id INTO _venue FROM public.venue_request_lines WHERE id = _line;
+  IF _venue IS NULL OR public.my_venue_id() IS DISTINCT FROM _venue OR coalesce(public.my_role() = ANY('{venue_manager,supervisor}'::public.app_role[]), false) IS NOT TRUE THEN
+    PERFORM public.inventory_deny();
+  END IF;
+  SELECT * INTO _row FROM public.venue_request_lines WHERE id = _line FOR UPDATE;
+  SELECT * INTO _req FROM public.venue_requests WHERE id = _row.request_id FOR UPDATE;
+
+  IF _row.order_line_id IS NOT NULL OR _row.status IN ('ordered', 'received') THEN RAISE EXCEPTION 'This line is already on an order, so it can''t be reviewed' USING ERRCODE = '22023'; END IF;
+  IF _row.status <> 'pending' THEN RAISE EXCEPTION 'This line has already been reviewed' USING ERRCODE = '22023'; END IF;
+  IF _req.status = 'cancelled' THEN RAISE EXCEPTION 'This request is cancelled' USING ERRCODE = '22023'; END IF;
+  IF _approve IS NULL THEN RAISE EXCEPTION 'Choose approve or reject' USING ERRCODE = '22023'; END IF;
+  PERFORM public.purchasing_check_text('Reason', _reason, 1000);
+
+  IF _approve THEN
+    IF _row.venue_ingredient_id IS NULL THEN
+      RAISE EXCEPTION '% isn''t on the venue''s list, so it can''t be approved; reject it or leave it as a note', _row.name USING ERRCODE = '22023';
+    END IF;
+    _qty := coalesce(_quantity, _row.qty_requested);
+    IF _qty = 'NaN'::numeric OR _qty <= 0 OR _qty >= 'Infinity'::numeric OR _qty <> trunc(_qty) THEN
+      RAISE EXCEPTION 'Quantities must be whole numbers above zero' USING ERRCODE = '22023';
+    END IF;
+  END IF;
+
+  UPDATE public.venue_request_lines
+  SET status = CASE WHEN _approve THEN 'approved' ELSE 'rejected' END, qty_approved = CASE WHEN _approve THEN _qty END,
+      reason = _reason, reviewed_by = auth.uid(), reviewer_email = public.inventory_email(), reviewed_at = now()
+  WHERE id = _line;
+  IF _req.status = 'submitted' THEN UPDATE public.venue_requests SET status = 'in_progress', updated_at = now() WHERE id = _req.id; END IF;
+  IF NOT _approve THEN PERFORM public.purchasing_fulfil_request_ids(ARRAY[_req.id]); END IF;
+END $$;
+
+-- Requests are now written only by these functions (and the service role). Reads are unchanged.
+DROP POLICY "Venue submits requests" ON public.venue_requests;
+DROP POLICY "Admins update requests" ON public.venue_requests;
+REVOKE INSERT, UPDATE ON public.venue_requests FROM authenticated;
+
+-- Follow 0005: fixed search_path above; helpers not callable by clients; execute revoked from PUBLIC and anon.
+REVOKE EXECUTE ON FUNCTION public.purchasing_fulfil_request_ids(uuid[]), public.purchasing_fulfil_requests(uuid) FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.submit_venue_request(jsonb, text, text), public.review_request_line(uuid, boolean, numeric, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.submit_venue_request(jsonb, text, text), public.review_request_line(uuid, boolean, numeric, text) TO authenticated, service_role;
+
+-- ---- 0022_migrate_purchasing.sql ----
+-- Purchasing (Plan B2, Task 4): the data move, called by scripts/migrate-purchasing.ts. Purely additive apart from submit_venue_request, which now shares its item matching with the move.
+-- migrate_purchasing (service role only) does everything in one transaction: one supplier per distinct non-blank supplier text per organisation (ignoring case and spacing, as the
+-- suppliers' unique name), every item with text linked to it, and request lines for requests saved before 0021. It is re-runnable: a second run finds nothing left to do.
+-- 0026_drop_supplier_text (kept out of the journal, applied by hand last) runs purchasing_check_supplier_text before removing the text column.
+
+-- The venue's active item with this name, ignoring case and spacing, or null. Shared by submit_venue_request and the move, so old and new requests link the same way.
+CREATE OR REPLACE FUNCTION public.purchasing_match_item(_venue uuid, _name text) RETURNS uuid
+LANGUAGE sql STABLE SET search_path = public
+AS $$
+  SELECT vi.id FROM public.venue_ingredients vi JOIN public.ingredients i ON i.id = vi.ingredient_id
+  WHERE _name IS NOT NULL AND vi.venue_id = _venue AND vi.removed_at IS NULL AND public.inventory_norm_name(i.name) = public.inventory_norm_name(_name)
+  LIMIT 1
+$$;
+
+-- As 0021, with the item lookup moved into purchasing_match_item.
+CREATE OR REPLACE FUNCTION public.submit_venue_request(_items jsonb, _notes text, _client_key text) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  _venue uuid; _venue_name text; _e jsonb; _qty numeric;
+  _kinds text[] := '{}'; _names text[] := '{}'; _qtys numeric[] := '{}'; _items_for text[] := '{}'; _copy jsonb := '[]'; _id uuid;
+BEGIN
+  IF auth.uid() IS NULL THEN PERFORM public.inventory_deny(); END IF;
+  IF NOT public.has_role(auth.uid(), 'admin') AND coalesce(public.my_role() = ANY('{venue_manager,supervisor,bartender}'::public.app_role[]), false) IS NOT TRUE THEN PERFORM public.inventory_deny(); END IF;
+  _venue := public.my_venue_id();
+  IF _venue IS NULL THEN RAISE EXCEPTION 'Your account isn''t linked to an active venue. Ask the admin.' USING ERRCODE = '22023'; END IF;
+  SELECT name INTO _venue_name FROM public.venues WHERE id = _venue;
+
+  IF _client_key IS NULL OR btrim(_client_key) = '' OR length(_client_key) > 200 THEN RAISE EXCEPTION 'Invalid request.' USING ERRCODE = '22023'; END IF;
+  PERFORM public.purchasing_check_text('Notes', _notes, 2000);
+  IF _items IS NULL OR jsonb_typeof(_items) <> 'array' OR jsonb_array_length(_items) > 200 THEN RAISE EXCEPTION 'Invalid basket.' USING ERRCODE = '22023'; END IF;
+  IF jsonb_array_length(_items) = 0 THEN RAISE EXCEPTION 'Your basket is empty.' USING ERRCODE = '22023'; END IF;
+  FOR _e IN SELECT t.e FROM jsonb_array_elements(_items) WITH ORDINALITY AS t(e, n) ORDER BY t.n LOOP
+    IF jsonb_typeof(_e) <> 'object' OR EXISTS (SELECT 1 FROM jsonb_object_keys(CASE WHEN jsonb_typeof(_e) = 'object' THEN _e ELSE '{}' END) k WHERE k <> ALL(ARRAY['kind', 'id', 'name', 'qty', 'detail', 'item_name']))
+      OR coalesce(_e ->> 'kind', '') NOT IN ('ingredient', 'wine', 'cocktail')
+      OR jsonb_typeof(_e -> 'id') IS DISTINCT FROM 'string' OR length(_e ->> 'id') > 200
+      OR coalesce(jsonb_typeof(_e -> 'detail'), 'null') NOT IN ('string', 'null')
+      OR coalesce(jsonb_typeof(_e -> 'item_name'), 'null') NOT IN ('string', 'null') THEN
+      RAISE EXCEPTION 'Each item needs a kind (ingredient, wine or cocktail), an id, a name and a quantity, and may name a venue item' USING ERRCODE = '22023';
+    END IF;
+    IF jsonb_typeof(_e -> 'name') IS DISTINCT FROM 'string' OR btrim(_e ->> 'name') = '' THEN RAISE EXCEPTION 'Each item needs a name' USING ERRCODE = '22023'; END IF;
+    PERFORM public.purchasing_check_text('Item name', _e ->> 'name', 200);
+    PERFORM public.purchasing_check_text('Item detail', _e ->> 'detail', 1000);
+    PERFORM public.purchasing_check_text('Venue item name', _e ->> 'item_name', 200);
+    IF jsonb_typeof(_e -> 'qty') IS DISTINCT FROM 'number' THEN RAISE EXCEPTION 'Quantities must be between 1 and 999.' USING ERRCODE = '22023'; END IF;
+    _qty := (_e ->> 'qty')::numeric;
+    IF _qty < 1 OR _qty > 999 OR _qty <> trunc(_qty) THEN RAISE EXCEPTION 'Quantities must be between 1 and 999.' USING ERRCODE = '22023'; END IF;
+    _kinds := array_append(_kinds, _e ->> 'kind');
+    _names := array_append(_names, _e ->> 'name');
+    _qtys := array_append(_qtys, _qty);
+    _items_for := array_append(_items_for, CASE WHEN _e ->> 'kind' = 'cocktail' THEN NULL ELSE _e ->> 'item_name' END);
+    _copy := _copy || jsonb_build_array(_e - 'item_name');
+  END LOOP;
+
+  -- ON CONFLICT: a retry racing the first send waits for it, then finds its row.
+  INSERT INTO public.venue_requests (venue_id, venue_name, user_id, user_email, notes, items, client_key)
+  VALUES (_venue, _venue_name, auth.uid(), public.inventory_email(), btrim(coalesce(_notes, '')), _copy, _client_key)
+  ON CONFLICT (client_key) DO NOTHING RETURNING id INTO _id;
+  IF _id IS NULL THEN
+    SELECT id INTO _id FROM public.venue_requests WHERE client_key = _client_key AND user_id = auth.uid();
+    IF _id IS NULL THEN RAISE EXCEPTION 'Invalid request.' USING ERRCODE = '22023'; END IF;
+    RETURN _id;
+  END IF;
+
+  FOR _i IN 1 .. array_length(_kinds, 1) LOOP
+    INSERT INTO public.venue_request_lines (request_id, venue_id, kind, name, venue_ingredient_id, qty_requested)
+    VALUES (_id, _venue, _kinds[_i], btrim(_names[_i]), public.purchasing_match_item(_venue, _items_for[_i]), _qtys[_i]);
+  END LOOP;
+  RETURN _id;
+END $$;
+
+-- _apply false is a dry run: the same work is done inside a block that is then rolled back, so the plan and the real run report exactly the same figures and nothing is written.
+-- Returns { apply, suppliers_added, items_linked, requests_lined, request_lines_added } for this run, then what the tables hold afterwards (for a dry run, would hold):
+-- suppliers (organisation, supplier, items linked to it), items_with_text, items_unlinked_with_text, requests_without_lines, request_lines, and mismatches (plain sentences).
+-- Suppliers: one per organisation and distinct supplier text, named with the text's most common spelling (spacing tidied); an existing supplier of that name (archived or not) is reused.
+-- Only unlinked items are touched; an item already linked keeps its link whatever its text says. Blank text stays unlinked. Removed items are linked too (0026 needs every texted item linked).
+-- Request lines: only for requests with items and no lines yet. Each item becomes one line as submit_venue_request makes it: kind, trimmed name, quantity, and the venue's active item
+-- matched by name (an ingredient by its own name, a wine by its bar_state stockItem, found by wine id; cocktails never link). Lines of submitted and in-progress requests are pending;
+-- lines of fulfilled and cancelled requests are rejected, "Closed before purchasing", so they never reach a queue or an order. Requests themselves are never changed. A request with any
+-- item that can't make a valid line is left without lines and reported, never half moved.
+CREATE OR REPLACE FUNCTION public.migrate_purchasing(_apply boolean) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  r record; _e jsonb; _wines jsonb; _bad text; _status text; _n int; _res jsonb;
+  _suppliers int := 0; _linked int := 0; _requests int := 0; _lines int := 0; _mismatches text[] := '{}';
+BEGIN
+  IF _apply IS NULL THEN RAISE EXCEPTION 'Say whether to apply (true) or only plan (false)' USING ERRCODE = '22023'; END IF;
+  -- One run at a time.
+  PERFORM pg_advisory_xact_lock(hashtext('migrate_purchasing'));
+  BEGIN
+    -- 1. Suppliers for supplier text that has no supplier of that name yet in the item's organisation.
+    FOR r IN
+      SELECT DISTINCT ON (x.org, x.norm) x.org, x.norm, x.spelled, o.name AS org_name
+      FROM (
+        SELECT v.organisation_id AS org, public.inventory_norm_name(c.supplier) AS norm, btrim(regexp_replace(c.supplier, '\s+', ' ', 'g')) AS spelled, count(*) AS n
+        FROM public.venue_ingredient_costs c JOIN public.venue_ingredients vi ON vi.id = c.venue_ingredient_id JOIN public.venues v ON v.id = vi.venue_id
+        WHERE c.supplier_id IS NULL AND public.inventory_norm_name(coalesce(c.supplier, '')) <> ''
+        GROUP BY 1, 2, 3
+      ) x JOIN public.organisations o ON o.id = x.org
+      WHERE NOT EXISTS (SELECT 1 FROM public.suppliers s WHERE s.organisation_id = x.org AND public.inventory_norm_name(s.name) = x.norm)
+      ORDER BY x.org, x.norm, x.n DESC, x.spelled
+    LOOP
+      IF length(r.spelled) > 200 THEN
+        _mismatches := array_append(_mismatches, format('%s: supplier text "%s..." is longer than 200 characters, so no supplier was made for it', r.org_name, left(r.spelled, 60)));
+      ELSE
+        INSERT INTO public.suppliers (organisation_id, name) VALUES (r.org, r.spelled);
+        _suppliers := _suppliers + 1;
+      END IF;
+    END LOOP;
+
+    -- 2. Link each unlinked item with text to its organisation's supplier of that name (the organisation trigger checks every row again).
+    UPDATE public.venue_ingredient_costs c SET supplier_id = s.id
+    FROM public.venue_ingredients vi, public.venues v, public.suppliers s
+    WHERE vi.id = c.venue_ingredient_id AND v.id = vi.venue_id AND s.organisation_id = v.organisation_id
+      AND c.supplier_id IS NULL AND public.inventory_norm_name(coalesce(c.supplier, '')) <> ''
+      AND public.inventory_norm_name(s.name) = public.inventory_norm_name(c.supplier);
+    GET DIAGNOSTICS _linked = ROW_COUNT;
+
+    -- 3. Request lines.
+    SELECT CASE WHEN jsonb_typeof(data -> 'wines') = 'array' THEN data -> 'wines' ELSE '[]'::jsonb END INTO _wines FROM public.bar_state WHERE id = 1;
+    _wines := coalesce(_wines, '[]'::jsonb);
+    FOR r IN
+      SELECT q.id, q.venue_id, q.venue_name, q.status, q.items, q.created_at FROM public.venue_requests q
+      WHERE jsonb_typeof(q.items) = 'array' AND jsonb_array_length(q.items) > 0 AND NOT EXISTS (SELECT 1 FROM public.venue_request_lines l WHERE l.request_id = q.id)
+      ORDER BY q.id FOR UPDATE
+    LOOP
+      _bad := NULL; _n := 0;
+      FOR _e IN SELECT t.e FROM jsonb_array_elements(r.items) WITH ORDINALITY AS t(e, n) ORDER BY t.n LOOP
+        _n := _n + 1;
+        -- Nested so each test only runs once the one before it holds (a cast never meets a non-number).
+        IF jsonb_typeof(_e) <> 'object' THEN _bad := 'is not an item';
+        ELSIF coalesce(_e ->> 'kind', '') NOT IN ('ingredient', 'wine', 'cocktail') THEN _bad := 'has no kind (ingredient, wine or cocktail)';
+        ELSIF jsonb_typeof(_e -> 'name') IS DISTINCT FROM 'string' OR btrim(_e ->> 'name') = '' THEN _bad := 'has no name';
+        ELSIF length(btrim(_e ->> 'name')) > 200 THEN _bad := 'has a name over 200 characters';
+        ELSIF jsonb_typeof(_e -> 'qty') IS DISTINCT FROM 'number' THEN _bad := 'has no quantity';
+        ELSIF (_e ->> 'qty')::numeric <= 0 THEN _bad := 'has a quantity of zero or less';
+        END IF;
+        IF _bad IS NOT NULL THEN EXIT; END IF;
+      END LOOP;
+      IF _bad IS NOT NULL THEN
+        _mismatches := array_append(_mismatches, format('Request %s at %s: item %s %s, so the request was left without lines', r.id, r.venue_name, _n, _bad));
+        CONTINUE;
+      END IF;
+
+      _status := CASE WHEN r.status IN ('submitted', 'in_progress') THEN 'pending' ELSE 'rejected' END;
+      FOR _e IN SELECT t.e FROM jsonb_array_elements(r.items) WITH ORDINALITY AS t(e, n) ORDER BY t.n LOOP
+        INSERT INTO public.venue_request_lines (request_id, venue_id, kind, name, venue_ingredient_id, qty_requested, status, reason, reviewer_email, reviewed_at, created_at)
+        VALUES (r.id, r.venue_id, _e ->> 'kind', btrim(_e ->> 'name'),
+          public.purchasing_match_item(r.venue_id, CASE _e ->> 'kind'
+            WHEN 'ingredient' THEN _e ->> 'name'
+            WHEN 'wine' THEN (SELECT w ->> 'stockItem' FROM jsonb_array_elements(_wines) w WHERE jsonb_typeof(w) = 'object' AND w ->> 'id' = _e ->> 'id' LIMIT 1)
+          END),
+          (_e ->> 'qty')::numeric, _status,
+          CASE WHEN _status = 'rejected' THEN 'Closed before purchasing' END,
+          CASE WHEN _status = 'rejected' THEN 'system' END,
+          CASE WHEN _status = 'rejected' THEN now() END,
+          r.created_at);
+        _lines := _lines + 1;
+      END LOOP;
+      _requests := _requests + 1;
+    END LOOP;
+
+    -- 4. What the tables hold now, and anything still not moved.
+    SELECT _mismatches || coalesce(array_agg(format('%s: %s item(s) with supplier text "%s" have no supplier', g.org_name, g.n, g.spelled) ORDER BY g.org_name, g.spelled), '{}')
+    INTO _mismatches
+    FROM (
+      SELECT o.name AS org_name, btrim(regexp_replace(c.supplier, '\s+', ' ', 'g')) AS spelled, count(*) AS n
+      FROM public.venue_ingredient_costs c JOIN public.venue_ingredients vi ON vi.id = c.venue_ingredient_id JOIN public.venues v ON v.id = vi.venue_id JOIN public.organisations o ON o.id = v.organisation_id
+      WHERE c.supplier_id IS NULL AND public.inventory_norm_name(coalesce(c.supplier, '')) <> ''
+      GROUP BY 1, 2
+    ) g;
+    _res := jsonb_build_object(
+      'apply', _apply, 'suppliers_added', _suppliers, 'items_linked', _linked, 'requests_lined', _requests, 'request_lines_added', _lines,
+      'suppliers', (SELECT coalesce(jsonb_agg(jsonb_build_object('organisation', o.name, 'supplier', s.name, 'items', (SELECT count(*) FROM public.venue_ingredient_costs c WHERE c.supplier_id = s.id)) ORDER BY o.name, s.name), '[]'::jsonb)
+                    FROM public.suppliers s JOIN public.organisations o ON o.id = s.organisation_id),
+      'items_with_text', (SELECT count(*) FROM public.venue_ingredient_costs c WHERE public.inventory_norm_name(coalesce(c.supplier, '')) <> ''),
+      'items_unlinked_with_text', (SELECT count(*) FROM public.venue_ingredient_costs c WHERE c.supplier_id IS NULL AND public.inventory_norm_name(coalesce(c.supplier, '')) <> ''),
+      'requests_without_lines', (SELECT count(*) FROM public.venue_requests q WHERE jsonb_typeof(q.items) = 'array' AND jsonb_array_length(q.items) > 0 AND NOT EXISTS (SELECT 1 FROM public.venue_request_lines l WHERE l.request_id = q.id)),
+      'request_lines', (SELECT count(*) FROM public.venue_request_lines),
+      'mismatches', to_jsonb(_mismatches));
+    IF NOT _apply THEN RAISE EXCEPTION 'dry run' USING ERRCODE = 'BBDRY'; END IF;
+  EXCEPTION WHEN SQLSTATE 'BBDRY' THEN
+    NULL; -- the dry run's writes are rolled back; _res keeps the figures
+  END;
+  RETURN _res;
+END $$;
+
+-- Refuses (22023) while any venue item has supplier text but no supplier, naming up to five; 0026 calls it before dropping the text column.
+CREATE OR REPLACE FUNCTION public.purchasing_check_supplier_text() RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE _n int; _examples text;
+BEGIN
+  SELECT count(*) INTO _n FROM public.venue_ingredient_costs c WHERE c.supplier_id IS NULL AND public.inventory_norm_name(coalesce(c.supplier, '')) <> '';
+  IF _n > 0 THEN
+    SELECT string_agg(format('%s at %s ("%s")', x.ingredient, x.venue, x.supplier), '; ') INTO _examples FROM (
+      SELECT i.name AS ingredient, v.name AS venue, c.supplier FROM public.venue_ingredient_costs c
+      JOIN public.venue_ingredients vi ON vi.id = c.venue_ingredient_id JOIN public.ingredients i ON i.id = vi.ingredient_id JOIN public.venues v ON v.id = vi.venue_id
+      WHERE c.supplier_id IS NULL AND public.inventory_norm_name(coalesce(c.supplier, '')) <> '' ORDER BY v.name, i.name LIMIT 5) x;
+    RAISE EXCEPTION 'Not applied: % venue item(s) have supplier text but no supplier, e.g. %. Run scripts/migrate-purchasing.ts --apply, then retry.', _n, _examples USING ERRCODE = '22023';
+  END IF;
+END $$;
+
+-- Follow 0005: fixed search_path above. The move and its check are service role only; the matching helper isn't callable by clients. CREATE OR REPLACE keeps submit_venue_request's grants.
+REVOKE EXECUTE ON FUNCTION public.purchasing_match_item(uuid, text) FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.migrate_purchasing(boolean), public.purchasing_check_supplier_text() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.migrate_purchasing(boolean), public.purchasing_check_supplier_text() TO service_role;
+
+-- ---- 0023_purchasing_fixes.sql ----
+-- Purchasing fixes (Plan B2, Task 5 fix round 1). Journaled; follows 0019 to 0022. The supplier-text removal is now 0026_drop_supplier_text (renamed again in Task 8) (not in the journal, applied by hand last).
+-- 1. Ruling 23: several approved request lines for one item all go on that item's order line. venue_request_lines.order_line_id is the one link (many request lines to one order line);
+--    purchase_order_lines.request_line_id is dropped, so the two can never disagree. set_order_lines takes request_lines (a list) per line, and still the single request_line.
+--    send, receive and close already work per request line through order_line_id; cancel is redefined only to stop touching the dropped column.
+-- 2. Ruling 25: each order line keeps a copy of the item's unit, taken when the line is added, so a later unit change never re-values an order, its deliveries or what is on order.
+-- 3. Ruling 21: request lines keep the basket's item order in position (1, 2, ...), set by submit_venue_request and migrate_purchasing; existing lines are numbered in id order per request.
+-- 4. Ruling 16: a request with no orderable lines (all notes) is not Fulfilled while any of its lines is still pending.
+-- 5. review_request_line: an amended quantity above 999 (the basket's limit) is refused; a line whose item has been removed can't be approved; a blank reason is stored as null.
+
+-- ---- 1. Request lines to order lines: one link ----
+
+-- Every link the order line held is also held by its request line (Task 2 set both); make sure before dropping the order line's copy.
+UPDATE public.venue_request_lines rl SET order_line_id = l.id
+FROM public.purchase_order_lines l
+WHERE l.request_line_id = rl.id AND rl.order_line_id IS NULL;
+-- Dropping the column drops its foreign key and its unique index.
+ALTER TABLE public.purchase_order_lines DROP COLUMN request_line_id;
+
+-- ---- 2. The order line's unit ----
+
+ALTER TABLE public.purchase_order_lines ADD COLUMN unit text;
+UPDATE public.purchase_order_lines l SET unit = vi.unit FROM public.venue_ingredients vi WHERE vi.id = l.venue_ingredient_id;
+
+-- As 0020, plus: each line may name several request lines (request_lines, a list of ids, and/or the single request_line), all approved, of this venue, for the same item and on no other order;
+-- each is linked to the line through its order_line_id. The item's unit is copied with its price, product and item code. Items are locked only when they are this venue's. Returns the new version.
+CREATE OR REPLACE FUNCTION public.set_order_lines(_order uuid, _lines jsonb, _version int) RETURNS int
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  _row public.purchase_orders; _e jsonb; _r jsonb; _vi uuid; _rl uuid; _n int := 0;
+  _vis uuid[] := '{}'; _qtys numeric[] := '{}'; _rls uuid[] := '{}'; _rl_of int[] := '{}';
+  _item record; _req public.venue_request_lines; _line uuid; _new int;
+BEGIN
+  _row := public.purchasing_lock_order(_order);
+  PERFORM public.purchasing_check_version(_row, _version);
+  IF _row.status <> 'draft' THEN RAISE EXCEPTION 'Only a draft order''s lines can be changed (this order is %)', public.purchasing_status_text(_row.status) USING ERRCODE = '22023'; END IF;
+  IF _lines IS NULL OR jsonb_typeof(_lines) <> 'array' THEN RAISE EXCEPTION 'Lines must be a list' USING ERRCODE = '22023'; END IF;
+  FOR _e IN SELECT t.e FROM jsonb_array_elements(_lines) WITH ORDINALITY AS t(e, n) ORDER BY t.n LOOP
+    IF jsonb_typeof(_e) <> 'object' OR EXISTS (SELECT 1 FROM jsonb_object_keys(CASE WHEN jsonb_typeof(_e) = 'object' THEN _e ELSE '{}' END) k WHERE k <> ALL(ARRAY['vi', 'qty', 'request_line', 'request_lines']))
+      OR coalesce(jsonb_typeof(_e -> 'request_lines'), 'null') NOT IN ('array', 'null') THEN
+      RAISE EXCEPTION 'Each line needs an item and a quantity, and may name request lines' USING ERRCODE = '22023';
+    END IF;
+    _n := _n + 1;
+    _vi := public.purchasing_uuid(_e -> 'vi', 'Each line needs an item');
+    IF _vi = ANY(_vis) THEN RAISE EXCEPTION 'Each item can only be on an order once' USING ERRCODE = '22023'; END IF;
+    _vis := array_append(_vis, _vi);
+    _qtys := array_append(_qtys, public.purchasing_whole(_e -> 'qty', 1, 'Quantities must be whole numbers above zero'));
+    FOR _r IN SELECT t.x FROM jsonb_array_elements(
+        CASE WHEN coalesce(jsonb_typeof(_e -> 'request_line'), 'null') = 'null' THEN '[]'::jsonb ELSE jsonb_build_array(_e -> 'request_line') END
+        || CASE WHEN jsonb_typeof(_e -> 'request_lines') = 'array' THEN _e -> 'request_lines' ELSE '[]'::jsonb END) WITH ORDINALITY AS t(x, n) ORDER BY t.n LOOP
+      _rl := public.purchasing_uuid(_r, 'That request line can''t be found');
+      IF _rl = ANY(_rls) THEN RAISE EXCEPTION 'A request line can only go on one order line' USING ERRCODE = '22023'; END IF;
+      _rls := array_append(_rls, _rl);
+      _rl_of := array_append(_rl_of, _n);
+    END LOOP;
+  END LOOP;
+
+  -- FOR SHARE: an item's supplier can't change (update_venue_ingredient locks the item) and it can't be removed until this commits. Only this venue's items; others are refused below.
+  PERFORM 1 FROM public.venue_ingredients WHERE id = ANY(_vis) AND venue_id = _row.venue_id ORDER BY id FOR SHARE;
+  -- The request lines this order links now and those it is about to link, in id order.
+  PERFORM 1 FROM public.venue_request_lines
+  WHERE id = ANY(_rls) OR order_line_id IN (SELECT id FROM public.purchase_order_lines WHERE order_id = _order) ORDER BY id FOR UPDATE;
+
+  -- Unlink the old lines' request lines first (their link to the order line is RESTRICT), then drop the old lines.
+  UPDATE public.venue_request_lines SET order_line_id = NULL WHERE order_line_id IN (SELECT id FROM public.purchase_order_lines WHERE order_id = _order);
+  DELETE FROM public.purchase_order_lines WHERE order_id = _order;
+
+  FOR _i IN 1 .. coalesce(array_length(_vis, 1), 0) LOOP
+    SELECT vi.venue_id, vi.removed_at, vi.product, vi.unit, i.name, c.price, c.item_code, c.supplier_id INTO _item
+    FROM public.venue_ingredients vi JOIN public.ingredients i ON i.id = vi.ingredient_id LEFT JOIN public.venue_ingredient_costs c ON c.venue_ingredient_id = vi.id
+    WHERE vi.id = _vis[_i];
+    IF NOT FOUND OR _item.venue_id <> _row.venue_id THEN RAISE EXCEPTION 'One of these items isn''t on this venue''s list' USING ERRCODE = '22023'; END IF;
+    IF _item.removed_at IS NOT NULL THEN RAISE EXCEPTION '% is removed from this venue''s list; restore it first', _item.name USING ERRCODE = '22023'; END IF;
+    IF _item.supplier_id IS DISTINCT FROM _row.supplier_id THEN
+      RAISE EXCEPTION '% isn''t supplied by %', _item.name, (SELECT s.name FROM public.suppliers s WHERE s.id = _row.supplier_id) USING ERRCODE = '22023';
+    END IF;
+    INSERT INTO public.purchase_order_lines (order_id, venue_id, venue_ingredient_id, qty_ordered, expected_price, product, item_code, unit)
+    VALUES (_order, _row.venue_id, _vis[_i], _qtys[_i], _item.price, _item.product, _item.item_code, _item.unit) RETURNING id INTO _line;
+    FOR _j IN 1 .. coalesce(array_length(_rls, 1), 0) LOOP
+      CONTINUE WHEN _rl_of[_j] <> _i;
+      SELECT * INTO _req FROM public.venue_request_lines WHERE id = _rls[_j];
+      IF NOT FOUND OR _req.venue_id <> _row.venue_id THEN RAISE EXCEPTION 'That request line can''t be found' USING ERRCODE = '22023'; END IF;
+      IF _req.status <> 'approved' THEN RAISE EXCEPTION 'Only an approved request line can go on an order' USING ERRCODE = '22023'; END IF;
+      -- This order's links were cleared above, so any link left is to another order.
+      IF _req.order_line_id IS NOT NULL THEN RAISE EXCEPTION 'This request line is already on another order' USING ERRCODE = '22023'; END IF;
+      IF _req.venue_ingredient_id IS DISTINCT FROM _vis[_i] THEN RAISE EXCEPTION 'A request line can only go on a line for the same item' USING ERRCODE = '22023'; END IF;
+      UPDATE public.venue_request_lines SET order_line_id = _line WHERE id = _rls[_j];
+    END LOOP;
+  END LOOP;
+
+  UPDATE public.purchase_orders SET version = version + 1, updated_at = now() WHERE id = _order RETURNING version INTO _new;
+  RETURN _new;
+END $$;
+
+-- As 0020, without the dropped purchase_order_lines.request_line_id: linked request lines go back to approved and are unlinked, so they can go on another order. Returns the new version.
+CREATE OR REPLACE FUNCTION public.cancel_purchase_order(_order uuid, _version int) RETURNS int
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE _row public.purchase_orders; _new int;
+BEGIN
+  _row := public.purchasing_lock_order(_order);
+  PERFORM public.purchasing_check_version(_row, _version);
+  IF _row.status IN ('part_received', 'received') OR EXISTS (SELECT 1 FROM public.goods_receipts WHERE order_id = _order) THEN
+    RAISE EXCEPTION 'Something has already been received on this order, so it can''t be cancelled' USING ERRCODE = '22023';
+  END IF;
+  IF _row.status = 'cancelled' THEN RAISE EXCEPTION 'This order is already cancelled' USING ERRCODE = '22023'; END IF;
+  PERFORM 1 FROM public.venue_request_lines WHERE order_line_id IN (SELECT id FROM public.purchase_order_lines WHERE order_id = _order) ORDER BY id FOR UPDATE;
+  UPDATE public.venue_request_lines SET status = 'approved', order_line_id = NULL WHERE order_line_id IN (SELECT id FROM public.purchase_order_lines WHERE order_id = _order);
+  UPDATE public.purchase_orders SET status = 'cancelled', closed_by = auth.uid(), closed_by_email = public.inventory_email(), closed_at = now(), version = version + 1, updated_at = now()
+  WHERE id = _order RETURNING version INTO _new;
+  RETURN _new;
+END $$;
+
+-- ---- 3. Request line order ----
+
+ALTER TABLE public.venue_request_lines ADD COLUMN position int NOT NULL DEFAULT 0 CHECK (position >= 0);
+UPDATE public.venue_request_lines rl SET position = x.n
+FROM (SELECT id, row_number() OVER (PARTITION BY request_id ORDER BY id) AS n FROM public.venue_request_lines) x
+WHERE x.id = rl.id;
+CREATE INDEX venue_request_lines_request_position_idx ON public.venue_request_lines (request_id, position, id);
+
+-- As 0022, plus each line's position (1, 2, ... in basket order).
+CREATE OR REPLACE FUNCTION public.submit_venue_request(_items jsonb, _notes text, _client_key text) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  _venue uuid; _venue_name text; _e jsonb; _qty numeric;
+  _kinds text[] := '{}'; _names text[] := '{}'; _qtys numeric[] := '{}'; _items_for text[] := '{}'; _copy jsonb := '[]'; _id uuid;
+BEGIN
+  IF auth.uid() IS NULL THEN PERFORM public.inventory_deny(); END IF;
+  IF NOT public.has_role(auth.uid(), 'admin') AND coalesce(public.my_role() = ANY('{venue_manager,supervisor,bartender}'::public.app_role[]), false) IS NOT TRUE THEN PERFORM public.inventory_deny(); END IF;
+  _venue := public.my_venue_id();
+  IF _venue IS NULL THEN RAISE EXCEPTION 'Your account isn''t linked to an active venue. Ask the admin.' USING ERRCODE = '22023'; END IF;
+  SELECT name INTO _venue_name FROM public.venues WHERE id = _venue;
+
+  IF _client_key IS NULL OR btrim(_client_key) = '' OR length(_client_key) > 200 THEN RAISE EXCEPTION 'Invalid request.' USING ERRCODE = '22023'; END IF;
+  PERFORM public.purchasing_check_text('Notes', _notes, 2000);
+  IF _items IS NULL OR jsonb_typeof(_items) <> 'array' OR jsonb_array_length(_items) > 200 THEN RAISE EXCEPTION 'Invalid basket.' USING ERRCODE = '22023'; END IF;
+  IF jsonb_array_length(_items) = 0 THEN RAISE EXCEPTION 'Your basket is empty.' USING ERRCODE = '22023'; END IF;
+  FOR _e IN SELECT t.e FROM jsonb_array_elements(_items) WITH ORDINALITY AS t(e, n) ORDER BY t.n LOOP
+    IF jsonb_typeof(_e) <> 'object' OR EXISTS (SELECT 1 FROM jsonb_object_keys(CASE WHEN jsonb_typeof(_e) = 'object' THEN _e ELSE '{}' END) k WHERE k <> ALL(ARRAY['kind', 'id', 'name', 'qty', 'detail', 'item_name']))
+      OR coalesce(_e ->> 'kind', '') NOT IN ('ingredient', 'wine', 'cocktail')
+      OR jsonb_typeof(_e -> 'id') IS DISTINCT FROM 'string' OR length(_e ->> 'id') > 200
+      OR coalesce(jsonb_typeof(_e -> 'detail'), 'null') NOT IN ('string', 'null')
+      OR coalesce(jsonb_typeof(_e -> 'item_name'), 'null') NOT IN ('string', 'null') THEN
+      RAISE EXCEPTION 'Each item needs a kind (ingredient, wine or cocktail), an id, a name and a quantity, and may name a venue item' USING ERRCODE = '22023';
+    END IF;
+    IF jsonb_typeof(_e -> 'name') IS DISTINCT FROM 'string' OR btrim(_e ->> 'name') = '' THEN RAISE EXCEPTION 'Each item needs a name' USING ERRCODE = '22023'; END IF;
+    PERFORM public.purchasing_check_text('Item name', _e ->> 'name', 200);
+    PERFORM public.purchasing_check_text('Item detail', _e ->> 'detail', 1000);
+    PERFORM public.purchasing_check_text('Venue item name', _e ->> 'item_name', 200);
+    IF jsonb_typeof(_e -> 'qty') IS DISTINCT FROM 'number' THEN RAISE EXCEPTION 'Quantities must be between 1 and 999.' USING ERRCODE = '22023'; END IF;
+    _qty := (_e ->> 'qty')::numeric;
+    IF _qty < 1 OR _qty > 999 OR _qty <> trunc(_qty) THEN RAISE EXCEPTION 'Quantities must be between 1 and 999.' USING ERRCODE = '22023'; END IF;
+    _kinds := array_append(_kinds, _e ->> 'kind');
+    _names := array_append(_names, _e ->> 'name');
+    _qtys := array_append(_qtys, _qty);
+    _items_for := array_append(_items_for, CASE WHEN _e ->> 'kind' = 'cocktail' THEN NULL ELSE _e ->> 'item_name' END);
+    _copy := _copy || jsonb_build_array(_e - 'item_name');
+  END LOOP;
+
+  -- ON CONFLICT: a retry racing the first send waits for it, then finds its row.
+  INSERT INTO public.venue_requests (venue_id, venue_name, user_id, user_email, notes, items, client_key)
+  VALUES (_venue, _venue_name, auth.uid(), public.inventory_email(), btrim(coalesce(_notes, '')), _copy, _client_key)
+  ON CONFLICT (client_key) DO NOTHING RETURNING id INTO _id;
+  IF _id IS NULL THEN
+    SELECT id INTO _id FROM public.venue_requests WHERE client_key = _client_key AND user_id = auth.uid();
+    IF _id IS NULL THEN RAISE EXCEPTION 'Invalid request.' USING ERRCODE = '22023'; END IF;
+    RETURN _id;
+  END IF;
+
+  FOR _i IN 1 .. array_length(_kinds, 1) LOOP
+    INSERT INTO public.venue_request_lines (request_id, venue_id, kind, name, venue_ingredient_id, qty_requested, position)
+    VALUES (_id, _venue, _kinds[_i], btrim(_names[_i]), public.purchasing_match_item(_venue, _items_for[_i]), _qtys[_i], _i);
+  END LOOP;
+  RETURN _id;
+END $$;
+
+-- As 0022 (same output shape), plus each new line's position in item order.
+CREATE OR REPLACE FUNCTION public.migrate_purchasing(_apply boolean) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  r record; _e jsonb; _pos bigint; _wines jsonb; _bad text; _status text; _n int; _res jsonb;
+  _suppliers int := 0; _linked int := 0; _requests int := 0; _lines int := 0; _mismatches text[] := '{}';
+BEGIN
+  IF _apply IS NULL THEN RAISE EXCEPTION 'Say whether to apply (true) or only plan (false)' USING ERRCODE = '22023'; END IF;
+  -- One run at a time.
+  PERFORM pg_advisory_xact_lock(hashtext('migrate_purchasing'));
+  BEGIN
+    -- 1. Suppliers for supplier text that has no supplier of that name yet in the item's organisation.
+    FOR r IN
+      SELECT DISTINCT ON (x.org, x.norm) x.org, x.norm, x.spelled, o.name AS org_name
+      FROM (
+        SELECT v.organisation_id AS org, public.inventory_norm_name(c.supplier) AS norm, btrim(regexp_replace(c.supplier, '\s+', ' ', 'g')) AS spelled, count(*) AS n
+        FROM public.venue_ingredient_costs c JOIN public.venue_ingredients vi ON vi.id = c.venue_ingredient_id JOIN public.venues v ON v.id = vi.venue_id
+        WHERE c.supplier_id IS NULL AND public.inventory_norm_name(coalesce(c.supplier, '')) <> ''
+        GROUP BY 1, 2, 3
+      ) x JOIN public.organisations o ON o.id = x.org
+      WHERE NOT EXISTS (SELECT 1 FROM public.suppliers s WHERE s.organisation_id = x.org AND public.inventory_norm_name(s.name) = x.norm)
+      ORDER BY x.org, x.norm, x.n DESC, x.spelled
+    LOOP
+      IF length(r.spelled) > 200 THEN
+        _mismatches := array_append(_mismatches, format('%s: supplier text "%s..." is longer than 200 characters, so no supplier was made for it', r.org_name, left(r.spelled, 60)));
+      ELSE
+        INSERT INTO public.suppliers (organisation_id, name) VALUES (r.org, r.spelled);
+        _suppliers := _suppliers + 1;
+      END IF;
+    END LOOP;
+
+    -- 2. Link each unlinked item with text to its organisation's supplier of that name (the organisation trigger checks every row again).
+    UPDATE public.venue_ingredient_costs c SET supplier_id = s.id
+    FROM public.venue_ingredients vi, public.venues v, public.suppliers s
+    WHERE vi.id = c.venue_ingredient_id AND v.id = vi.venue_id AND s.organisation_id = v.organisation_id
+      AND c.supplier_id IS NULL AND public.inventory_norm_name(coalesce(c.supplier, '')) <> ''
+      AND public.inventory_norm_name(s.name) = public.inventory_norm_name(c.supplier);
+    GET DIAGNOSTICS _linked = ROW_COUNT;
+
+    -- 3. Request lines.
+    SELECT CASE WHEN jsonb_typeof(data -> 'wines') = 'array' THEN data -> 'wines' ELSE '[]'::jsonb END INTO _wines FROM public.bar_state WHERE id = 1;
+    _wines := coalesce(_wines, '[]'::jsonb);
+    FOR r IN
+      SELECT q.id, q.venue_id, q.venue_name, q.status, q.items, q.created_at FROM public.venue_requests q
+      WHERE jsonb_typeof(q.items) = 'array' AND jsonb_array_length(q.items) > 0 AND NOT EXISTS (SELECT 1 FROM public.venue_request_lines l WHERE l.request_id = q.id)
+      ORDER BY q.id FOR UPDATE
+    LOOP
+      _bad := NULL; _n := 0;
+      FOR _e IN SELECT t.e FROM jsonb_array_elements(r.items) WITH ORDINALITY AS t(e, n) ORDER BY t.n LOOP
+        _n := _n + 1;
+        -- Nested so each test only runs once the one before it holds (a cast never meets a non-number).
+        IF jsonb_typeof(_e) <> 'object' THEN _bad := 'is not an item';
+        ELSIF coalesce(_e ->> 'kind', '') NOT IN ('ingredient', 'wine', 'cocktail') THEN _bad := 'has no kind (ingredient, wine or cocktail)';
+        ELSIF jsonb_typeof(_e -> 'name') IS DISTINCT FROM 'string' OR btrim(_e ->> 'name') = '' THEN _bad := 'has no name';
+        ELSIF length(btrim(_e ->> 'name')) > 200 THEN _bad := 'has a name over 200 characters';
+        ELSIF jsonb_typeof(_e -> 'qty') IS DISTINCT FROM 'number' THEN _bad := 'has no quantity';
+        ELSIF (_e ->> 'qty')::numeric <= 0 THEN _bad := 'has a quantity of zero or less';
+        END IF;
+        IF _bad IS NOT NULL THEN EXIT; END IF;
+      END LOOP;
+      IF _bad IS NOT NULL THEN
+        _mismatches := array_append(_mismatches, format('Request %s at %s: item %s %s, so the request was left without lines', r.id, r.venue_name, _n, _bad));
+        CONTINUE;
+      END IF;
+
+      _status := CASE WHEN r.status IN ('submitted', 'in_progress') THEN 'pending' ELSE 'rejected' END;
+      FOR _e, _pos IN SELECT t.e, t.n FROM jsonb_array_elements(r.items) WITH ORDINALITY AS t(e, n) ORDER BY t.n LOOP
+        INSERT INTO public.venue_request_lines (request_id, venue_id, kind, name, venue_ingredient_id, qty_requested, status, reason, reviewer_email, reviewed_at, created_at, position)
+        VALUES (r.id, r.venue_id, _e ->> 'kind', btrim(_e ->> 'name'),
+          public.purchasing_match_item(r.venue_id, CASE _e ->> 'kind'
+            WHEN 'ingredient' THEN _e ->> 'name'
+            WHEN 'wine' THEN (SELECT w ->> 'stockItem' FROM jsonb_array_elements(_wines) w WHERE jsonb_typeof(w) = 'object' AND w ->> 'id' = _e ->> 'id' LIMIT 1)
+          END),
+          (_e ->> 'qty')::numeric, _status,
+          CASE WHEN _status = 'rejected' THEN 'Closed before purchasing' END,
+          CASE WHEN _status = 'rejected' THEN 'system' END,
+          CASE WHEN _status = 'rejected' THEN now() END,
+          r.created_at, _pos);
+        _lines := _lines + 1;
+      END LOOP;
+      _requests := _requests + 1;
+    END LOOP;
+
+    -- 4. What the tables hold now, and anything still not moved.
+    SELECT _mismatches || coalesce(array_agg(format('%s: %s item(s) with supplier text "%s" have no supplier', g.org_name, g.n, g.spelled) ORDER BY g.org_name, g.spelled), '{}')
+    INTO _mismatches
+    FROM (
+      SELECT o.name AS org_name, btrim(regexp_replace(c.supplier, '\s+', ' ', 'g')) AS spelled, count(*) AS n
+      FROM public.venue_ingredient_costs c JOIN public.venue_ingredients vi ON vi.id = c.venue_ingredient_id JOIN public.venues v ON v.id = vi.venue_id JOIN public.organisations o ON o.id = v.organisation_id
+      WHERE c.supplier_id IS NULL AND public.inventory_norm_name(coalesce(c.supplier, '')) <> ''
+      GROUP BY 1, 2
+    ) g;
+    _res := jsonb_build_object(
+      'apply', _apply, 'suppliers_added', _suppliers, 'items_linked', _linked, 'requests_lined', _requests, 'request_lines_added', _lines,
+      'suppliers', (SELECT coalesce(jsonb_agg(jsonb_build_object('organisation', o.name, 'supplier', s.name, 'items', (SELECT count(*) FROM public.venue_ingredient_costs c WHERE c.supplier_id = s.id)) ORDER BY o.name, s.name), '[]'::jsonb)
+                    FROM public.suppliers s JOIN public.organisations o ON o.id = s.organisation_id),
+      'items_with_text', (SELECT count(*) FROM public.venue_ingredient_costs c WHERE public.inventory_norm_name(coalesce(c.supplier, '')) <> ''),
+      'items_unlinked_with_text', (SELECT count(*) FROM public.venue_ingredient_costs c WHERE c.supplier_id IS NULL AND public.inventory_norm_name(coalesce(c.supplier, '')) <> ''),
+      'requests_without_lines', (SELECT count(*) FROM public.venue_requests q WHERE jsonb_typeof(q.items) = 'array' AND jsonb_array_length(q.items) > 0 AND NOT EXISTS (SELECT 1 FROM public.venue_request_lines l WHERE l.request_id = q.id)),
+      'request_lines', (SELECT count(*) FROM public.venue_request_lines),
+      'mismatches', to_jsonb(_mismatches));
+    IF NOT _apply THEN RAISE EXCEPTION 'dry run' USING ERRCODE = 'BBDRY'; END IF;
+  EXCEPTION WHEN SQLSTATE 'BBDRY' THEN
+    NULL; -- the dry run's writes are rolled back; _res keeps the figures
+  END;
+  RETURN _res;
+END $$;
+
+-- ---- 4. Fulfilled ----
+
+-- As 0021, plus: a request with no orderable lines (every line a note) is fulfilled only once none of its lines is pending.
+CREATE OR REPLACE FUNCTION public.purchasing_fulfil_request_ids(_ids uuid[]) RETURNS void
+LANGUAGE plpgsql SET search_path = public
+AS $$
+BEGIN
+  IF _ids IS NULL OR cardinality(_ids) = 0 THEN RETURN; END IF;
+  PERFORM 1 FROM public.venue_requests WHERE id = ANY(_ids) ORDER BY id FOR UPDATE;
+  UPDATE public.venue_requests r SET status = 'fulfilled', updated_at = now()
+  WHERE r.id = ANY(_ids) AND r.status IN ('submitted', 'in_progress')
+    AND NOT EXISTS (SELECT 1 FROM public.venue_request_lines x WHERE x.request_id = r.id AND x.venue_ingredient_id IS NOT NULL AND x.status NOT IN ('received', 'rejected'))
+    AND (EXISTS (SELECT 1 FROM public.venue_request_lines x WHERE x.request_id = r.id AND x.venue_ingredient_id IS NOT NULL)
+         OR NOT EXISTS (SELECT 1 FROM public.venue_request_lines x WHERE x.request_id = r.id AND x.status = 'pending'));
+END $$;
+
+-- ---- 5. Reviewing a request line ----
+
+-- As 0021, plus: an approved quantity must be from 1 to 999 (the basket's limit); a line whose item has since been removed can't be approved; a blank reason is stored as null.
+CREATE OR REPLACE FUNCTION public.review_request_line(_line uuid, _approve boolean, _quantity numeric, _reason text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE _venue uuid; _row public.venue_request_lines; _req public.venue_requests; _qty numeric; _item record;
+BEGIN
+  IF auth.uid() IS NULL OR public.has_role(auth.uid(), 'admin') THEN PERFORM public.inventory_deny(); END IF;
+  SELECT venue_id INTO _venue FROM public.venue_request_lines WHERE id = _line;
+  IF _venue IS NULL OR public.my_venue_id() IS DISTINCT FROM _venue OR coalesce(public.my_role() = ANY('{venue_manager,supervisor}'::public.app_role[]), false) IS NOT TRUE THEN
+    PERFORM public.inventory_deny();
+  END IF;
+  SELECT * INTO _row FROM public.venue_request_lines WHERE id = _line FOR UPDATE;
+  SELECT * INTO _req FROM public.venue_requests WHERE id = _row.request_id FOR UPDATE;
+
+  IF _row.order_line_id IS NOT NULL OR _row.status IN ('ordered', 'received') THEN RAISE EXCEPTION 'This line is already on an order, so it can''t be reviewed' USING ERRCODE = '22023'; END IF;
+  IF _row.status <> 'pending' THEN RAISE EXCEPTION 'This line has already been reviewed' USING ERRCODE = '22023'; END IF;
+  IF _req.status = 'cancelled' THEN RAISE EXCEPTION 'This request is cancelled' USING ERRCODE = '22023'; END IF;
+  IF _approve IS NULL THEN RAISE EXCEPTION 'Choose approve or reject' USING ERRCODE = '22023'; END IF;
+  PERFORM public.purchasing_check_text('Reason', _reason, 1000);
+
+  IF _approve THEN
+    IF _row.venue_ingredient_id IS NULL THEN
+      RAISE EXCEPTION '% isn''t on the venue''s list, so it can''t be approved; reject it or leave it as a note', _row.name USING ERRCODE = '22023';
+    END IF;
+    SELECT vi.removed_at, i.name INTO _item FROM public.venue_ingredients vi JOIN public.ingredients i ON i.id = vi.ingredient_id WHERE vi.id = _row.venue_ingredient_id;
+    IF _item.removed_at IS NOT NULL THEN
+      RAISE EXCEPTION '% has been removed from this venue''s list; restore it first to approve this line', _item.name USING ERRCODE = '22023';
+    END IF;
+    _qty := coalesce(_quantity, _row.qty_requested);
+    IF _qty = 'NaN'::numeric OR _qty <= 0 OR _qty >= 'Infinity'::numeric OR _qty <> trunc(_qty) THEN
+      RAISE EXCEPTION 'Quantities must be whole numbers above zero' USING ERRCODE = '22023';
+    END IF;
+    IF _qty > 999 THEN RAISE EXCEPTION 'Quantities must be between 1 and 999' USING ERRCODE = '22023'; END IF;
+  END IF;
+
+  UPDATE public.venue_request_lines
+  SET status = CASE WHEN _approve THEN 'approved' ELSE 'rejected' END, qty_approved = CASE WHEN _approve THEN _qty END,
+      reason = CASE WHEN btrim(_reason) = '' THEN NULL ELSE _reason END, reviewed_by = auth.uid(), reviewer_email = public.inventory_email(), reviewed_at = now()
+  WHERE id = _line;
+  IF _req.status = 'submitted' THEN UPDATE public.venue_requests SET status = 'in_progress', updated_at = now() WHERE id = _req.id; END IF;
+  IF NOT _approve THEN PERFORM public.purchasing_fulfil_request_ids(ARRAY[_req.id]); END IF;
+END $$;
+
+-- CREATE OR REPLACE keeps every function's grants (0020, 0021, 0022): set_order_lines, cancel_purchase_order, submit_venue_request and review_request_line for authenticated and
+-- service_role; migrate_purchasing for service_role only; purchasing_fulfil_request_ids for none.
+
+-- ---- 0024_purchasing_move_checks.sql ----
+-- Purchasing move checks (Plan B2, Task 8; Rulings 22 and 30). Journaled; follows 0019 to 0023. The supplier-text removal is 0026_drop_supplier_text (not in the journal, applied by hand last).
+-- 1. update_venue_ingredient: setting an item's supplier (supplier_id, linked or cleared) also clears its old free-text supplier. The text only fed the move, so once someone has chosen a
+--    supplier it is out of date: left in place it would read as a disagreement at the drop, and a later migrate_purchasing --apply would re-link an item a manager had just unlinked.
+-- 2. migrate_purchasing (same output shape, two keys added): an old request item whose quantity isn't a whole number from 1 to 999 (the basket's limit) can't make a line, so its request
+--    is left without lines and reported, like any other unmovable request; items whose supplier text (ignoring case and spacing) differs from their linked supplier's name are reported as
+--    mismatches and counted in items_text_differs (text edited by the old code after the move would otherwise be lost silently at the drop); items linked to an archived supplier are
+--    listed in notes, which are information, not mismatches.
+-- 3. purchasing_check_supplier_text (run by 0026 before the drop) also refuses while any item's text differs from its linked supplier.
+
+-- ---- 1. Choosing a supplier clears the old text ----
+
+-- As 0019, plus: whenever supplier_id is written, the free-text supplier becomes null (an old client sending only 'supplier' still writes the text, as before).
+CREATE OR REPLACE FUNCTION public.update_venue_ingredient(_vi uuid, _fields jsonb) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE _row public.venue_ingredients; _supplier uuid;
+BEGIN
+  IF auth.uid() IS NULL THEN PERFORM public.inventory_deny(); END IF;
+  _row := public.inventory_lock_row(_vi, ARRAY['venue_manager']::public.app_role[]);
+  PERFORM public.inventory_check_fields(_fields, ARRAY['bottle_ml', 'price'], ARRAY['product', 'unit', 'supplier', 'item_code', 'supplier_id']);
+  IF _row.removed_at IS NOT NULL THEN RAISE EXCEPTION 'Restore this item before editing it' USING ERRCODE = '22023'; END IF;
+  IF _fields ->> 'supplier_id' IS NOT NULL THEN
+    BEGIN
+      _supplier := (_fields ->> 'supplier_id')::uuid;
+    EXCEPTION WHEN invalid_text_representation THEN
+      RAISE EXCEPTION 'Supplier must be an active supplier of this venue''s organisation' USING ERRCODE = '22023';
+    END;
+    -- FOR SHARE keeps the supplier from being archived until this link commits.
+    PERFORM 1 FROM public.suppliers s JOIN public.venues v ON v.organisation_id = s.organisation_id
+    WHERE s.id = _supplier AND v.id = _row.venue_id AND s.archived_at IS NULL FOR SHARE OF s;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Supplier must be an active supplier of this venue''s organisation' USING ERRCODE = '22023'; END IF;
+  END IF;
+  UPDATE public.venue_ingredients SET
+    product = CASE WHEN _fields ? 'product' THEN _fields ->> 'product' ELSE product END,
+    unit = CASE WHEN _fields ? 'unit' THEN _fields ->> 'unit' ELSE unit END,
+    bottle_ml = CASE WHEN _fields ? 'bottle_ml' THEN (_fields ->> 'bottle_ml')::numeric ELSE bottle_ml END,
+    updated_at = now()
+  WHERE id = _vi;
+  IF _fields ?| ARRAY['price', 'supplier', 'item_code', 'supplier_id'] THEN
+    INSERT INTO public.venue_ingredient_costs (venue_ingredient_id) VALUES (_vi) ON CONFLICT DO NOTHING;
+    UPDATE public.venue_ingredient_costs SET
+      price = CASE WHEN _fields ? 'price' THEN (_fields ->> 'price')::numeric ELSE price END,
+      supplier = CASE WHEN _fields ? 'supplier_id' THEN NULL WHEN _fields ? 'supplier' THEN _fields ->> 'supplier' ELSE supplier END,
+      item_code = CASE WHEN _fields ? 'item_code' THEN _fields ->> 'item_code' ELSE item_code END,
+      supplier_id = CASE WHEN _fields ? 'supplier_id' THEN _supplier ELSE supplier_id END
+    WHERE venue_ingredient_id = _vi;
+  END IF;
+END $$;
+
+-- ---- 2. The move ----
+
+-- As 0023 (same keys, plus items_text_differs and notes): old quantities must be whole numbers from 1 to 999; text that differs from the linked supplier is a mismatch; archived links are notes.
+CREATE OR REPLACE FUNCTION public.migrate_purchasing(_apply boolean) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  r record; _e jsonb; _pos bigint; _wines jsonb; _bad text; _status text; _n int; _res jsonb;
+  _suppliers int := 0; _linked int := 0; _requests int := 0; _lines int := 0; _mismatches text[] := '{}'; _notes text[];
+BEGIN
+  IF _apply IS NULL THEN RAISE EXCEPTION 'Say whether to apply (true) or only plan (false)' USING ERRCODE = '22023'; END IF;
+  -- One run at a time.
+  PERFORM pg_advisory_xact_lock(hashtext('migrate_purchasing'));
+  BEGIN
+    -- 1. Suppliers for supplier text that has no supplier of that name yet in the item's organisation.
+    FOR r IN
+      SELECT DISTINCT ON (x.org, x.norm) x.org, x.norm, x.spelled, o.name AS org_name
+      FROM (
+        SELECT v.organisation_id AS org, public.inventory_norm_name(c.supplier) AS norm, btrim(regexp_replace(c.supplier, '\s+', ' ', 'g')) AS spelled, count(*) AS n
+        FROM public.venue_ingredient_costs c JOIN public.venue_ingredients vi ON vi.id = c.venue_ingredient_id JOIN public.venues v ON v.id = vi.venue_id
+        WHERE c.supplier_id IS NULL AND public.inventory_norm_name(coalesce(c.supplier, '')) <> ''
+        GROUP BY 1, 2, 3
+      ) x JOIN public.organisations o ON o.id = x.org
+      WHERE NOT EXISTS (SELECT 1 FROM public.suppliers s WHERE s.organisation_id = x.org AND public.inventory_norm_name(s.name) = x.norm)
+      ORDER BY x.org, x.norm, x.n DESC, x.spelled
+    LOOP
+      IF length(r.spelled) > 200 THEN
+        _mismatches := array_append(_mismatches, format('%s: supplier text "%s..." is longer than 200 characters, so no supplier was made for it', r.org_name, left(r.spelled, 60)));
+      ELSE
+        INSERT INTO public.suppliers (organisation_id, name) VALUES (r.org, r.spelled);
+        _suppliers := _suppliers + 1;
+      END IF;
+    END LOOP;
+
+    -- 2. Link each unlinked item with text to its organisation's supplier of that name (the organisation trigger checks every row again).
+    UPDATE public.venue_ingredient_costs c SET supplier_id = s.id
+    FROM public.venue_ingredients vi, public.venues v, public.suppliers s
+    WHERE vi.id = c.venue_ingredient_id AND v.id = vi.venue_id AND s.organisation_id = v.organisation_id
+      AND c.supplier_id IS NULL AND public.inventory_norm_name(coalesce(c.supplier, '')) <> ''
+      AND public.inventory_norm_name(s.name) = public.inventory_norm_name(c.supplier);
+    GET DIAGNOSTICS _linked = ROW_COUNT;
+
+    -- 3. Request lines.
+    SELECT CASE WHEN jsonb_typeof(data -> 'wines') = 'array' THEN data -> 'wines' ELSE '[]'::jsonb END INTO _wines FROM public.bar_state WHERE id = 1;
+    _wines := coalesce(_wines, '[]'::jsonb);
+    FOR r IN
+      SELECT q.id, q.venue_id, q.venue_name, q.status, q.items, q.created_at FROM public.venue_requests q
+      WHERE jsonb_typeof(q.items) = 'array' AND jsonb_array_length(q.items) > 0 AND NOT EXISTS (SELECT 1 FROM public.venue_request_lines l WHERE l.request_id = q.id)
+      ORDER BY q.id FOR UPDATE
+    LOOP
+      _bad := NULL; _n := 0;
+      FOR _e IN SELECT t.e FROM jsonb_array_elements(r.items) WITH ORDINALITY AS t(e, n) ORDER BY t.n LOOP
+        _n := _n + 1;
+        -- Nested so each test only runs once the one before it holds (a cast never meets a non-number).
+        IF jsonb_typeof(_e) <> 'object' THEN _bad := 'is not an item';
+        ELSIF coalesce(_e ->> 'kind', '') NOT IN ('ingredient', 'wine', 'cocktail') THEN _bad := 'has no kind (ingredient, wine or cocktail)';
+        ELSIF jsonb_typeof(_e -> 'name') IS DISTINCT FROM 'string' OR btrim(_e ->> 'name') = '' THEN _bad := 'has no name';
+        ELSIF length(btrim(_e ->> 'name')) > 200 THEN _bad := 'has a name over 200 characters';
+        ELSIF jsonb_typeof(_e -> 'qty') IS DISTINCT FROM 'number' THEN _bad := 'has no quantity';
+        ELSIF (_e ->> 'qty')::numeric <= 0 THEN _bad := 'has a quantity of zero or less';
+        ELSIF (_e ->> 'qty')::numeric > 999 OR (_e ->> 'qty')::numeric <> trunc((_e ->> 'qty')::numeric) THEN _bad := format('has a quantity of %s, not a whole number from 1 to 999', _e ->> 'qty');
+        END IF;
+        IF _bad IS NOT NULL THEN EXIT; END IF;
+      END LOOP;
+      IF _bad IS NOT NULL THEN
+        _mismatches := array_append(_mismatches, format('Request %s at %s: item %s %s, so the request was left without lines', r.id, r.venue_name, _n, _bad));
+        CONTINUE;
+      END IF;
+
+      _status := CASE WHEN r.status IN ('submitted', 'in_progress') THEN 'pending' ELSE 'rejected' END;
+      FOR _e, _pos IN SELECT t.e, t.n FROM jsonb_array_elements(r.items) WITH ORDINALITY AS t(e, n) ORDER BY t.n LOOP
+        INSERT INTO public.venue_request_lines (request_id, venue_id, kind, name, venue_ingredient_id, qty_requested, status, reason, reviewer_email, reviewed_at, created_at, position)
+        VALUES (r.id, r.venue_id, _e ->> 'kind', btrim(_e ->> 'name'),
+          public.purchasing_match_item(r.venue_id, CASE _e ->> 'kind'
+            WHEN 'ingredient' THEN _e ->> 'name'
+            WHEN 'wine' THEN (SELECT w ->> 'stockItem' FROM jsonb_array_elements(_wines) w WHERE jsonb_typeof(w) = 'object' AND w ->> 'id' = _e ->> 'id' LIMIT 1)
+          END),
+          (_e ->> 'qty')::numeric, _status,
+          CASE WHEN _status = 'rejected' THEN 'Closed before purchasing' END,
+          CASE WHEN _status = 'rejected' THEN 'system' END,
+          CASE WHEN _status = 'rejected' THEN now() END,
+          r.created_at, _pos);
+        _lines := _lines + 1;
+      END LOOP;
+      _requests := _requests + 1;
+    END LOOP;
+
+    -- 4. What the tables hold now, and anything still not moved.
+    SELECT _mismatches || coalesce(array_agg(format('%s: %s item(s) with supplier text "%s" have no supplier', g.org_name, g.n, g.spelled) ORDER BY g.org_name, g.spelled), '{}')
+    INTO _mismatches
+    FROM (
+      SELECT o.name AS org_name, btrim(regexp_replace(c.supplier, '\s+', ' ', 'g')) AS spelled, count(*) AS n
+      FROM public.venue_ingredient_costs c JOIN public.venue_ingredients vi ON vi.id = c.venue_ingredient_id JOIN public.venues v ON v.id = vi.venue_id JOIN public.organisations o ON o.id = v.organisation_id
+      WHERE c.supplier_id IS NULL AND public.inventory_norm_name(coalesce(c.supplier, '')) <> ''
+      GROUP BY 1, 2
+    ) g;
+    -- Linked items whose text names another supplier: the text changed after the link was made (the old code), so someone must decide which is right before the text goes.
+    SELECT _mismatches || coalesce(array_agg(format('%s: %s item(s) linked to %s have supplier text "%s"; choose each one''s supplier again on the Ingredients page (choosing a supplier clears the old text)', g.org_name, g.n, g.supplier, g.spelled) ORDER BY g.org_name, g.supplier, g.spelled), '{}')
+    INTO _mismatches
+    FROM (
+      SELECT o.name AS org_name, s.name AS supplier, btrim(regexp_replace(c.supplier, '\s+', ' ', 'g')) AS spelled, count(*) AS n
+      FROM public.venue_ingredient_costs c JOIN public.suppliers s ON s.id = c.supplier_id JOIN public.organisations o ON o.id = s.organisation_id
+      WHERE public.inventory_norm_name(coalesce(c.supplier, '')) <> '' AND public.inventory_norm_name(c.supplier) <> public.inventory_norm_name(s.name)
+      GROUP BY 1, 2, 3
+    ) g;
+    SELECT coalesce(array_agg(format('%s: %s item(s) are linked to %s, which is archived', g.org_name, g.n, g.supplier) ORDER BY g.org_name, g.supplier), '{}')
+    INTO _notes
+    FROM (
+      SELECT o.name AS org_name, s.name AS supplier, count(*) AS n
+      FROM public.venue_ingredient_costs c JOIN public.suppliers s ON s.id = c.supplier_id JOIN public.organisations o ON o.id = s.organisation_id
+      WHERE s.archived_at IS NOT NULL
+      GROUP BY 1, 2
+    ) g;
+    _res := jsonb_build_object(
+      'apply', _apply, 'suppliers_added', _suppliers, 'items_linked', _linked, 'requests_lined', _requests, 'request_lines_added', _lines,
+      'suppliers', (SELECT coalesce(jsonb_agg(jsonb_build_object('organisation', o.name, 'supplier', s.name, 'items', (SELECT count(*) FROM public.venue_ingredient_costs c WHERE c.supplier_id = s.id)) ORDER BY o.name, s.name), '[]'::jsonb)
+                    FROM public.suppliers s JOIN public.organisations o ON o.id = s.organisation_id),
+      'items_with_text', (SELECT count(*) FROM public.venue_ingredient_costs c WHERE public.inventory_norm_name(coalesce(c.supplier, '')) <> ''),
+      'items_unlinked_with_text', (SELECT count(*) FROM public.venue_ingredient_costs c WHERE c.supplier_id IS NULL AND public.inventory_norm_name(coalesce(c.supplier, '')) <> ''),
+      'items_text_differs', (SELECT count(*) FROM public.venue_ingredient_costs c JOIN public.suppliers s ON s.id = c.supplier_id
+                             WHERE public.inventory_norm_name(coalesce(c.supplier, '')) <> '' AND public.inventory_norm_name(c.supplier) <> public.inventory_norm_name(s.name)),
+      'requests_without_lines', (SELECT count(*) FROM public.venue_requests q WHERE jsonb_typeof(q.items) = 'array' AND jsonb_array_length(q.items) > 0 AND NOT EXISTS (SELECT 1 FROM public.venue_request_lines l WHERE l.request_id = q.id)),
+      'request_lines', (SELECT count(*) FROM public.venue_request_lines),
+      'mismatches', to_jsonb(_mismatches),
+      'notes', to_jsonb(_notes));
+    IF NOT _apply THEN RAISE EXCEPTION 'dry run' USING ERRCODE = 'BBDRY'; END IF;
+  EXCEPTION WHEN SQLSTATE 'BBDRY' THEN
+    NULL; -- the dry run's writes are rolled back; _res keeps the figures
+  END;
+  RETURN _res;
+END $$;
+
+-- ---- 3. The check before the drop ----
+
+-- As 0022, plus: refuses (22023) while any linked item's supplier text, ignoring case and spacing, differs from its supplier's name, naming up to five.
+CREATE OR REPLACE FUNCTION public.purchasing_check_supplier_text() RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE _n int; _examples text;
+BEGIN
+  SELECT count(*) INTO _n FROM public.venue_ingredient_costs c WHERE c.supplier_id IS NULL AND public.inventory_norm_name(coalesce(c.supplier, '')) <> '';
+  IF _n > 0 THEN
+    SELECT string_agg(format('%s at %s ("%s")', x.ingredient, x.venue, x.supplier), '; ') INTO _examples FROM (
+      SELECT i.name AS ingredient, v.name AS venue, c.supplier FROM public.venue_ingredient_costs c
+      JOIN public.venue_ingredients vi ON vi.id = c.venue_ingredient_id JOIN public.ingredients i ON i.id = vi.ingredient_id JOIN public.venues v ON v.id = vi.venue_id
+      WHERE c.supplier_id IS NULL AND public.inventory_norm_name(coalesce(c.supplier, '')) <> '' ORDER BY v.name, i.name LIMIT 5) x;
+    RAISE EXCEPTION 'Not applied: % venue item(s) have supplier text but no supplier, e.g. %. Run scripts/migrate-purchasing.ts --apply, then retry.', _n, _examples USING ERRCODE = '22023';
+  END IF;
+  SELECT count(*) INTO _n FROM public.venue_ingredient_costs c JOIN public.suppliers s ON s.id = c.supplier_id
+  WHERE public.inventory_norm_name(coalesce(c.supplier, '')) <> '' AND public.inventory_norm_name(c.supplier) <> public.inventory_norm_name(s.name);
+  IF _n > 0 THEN
+    SELECT string_agg(format('%s at %s (linked to %s, text "%s")', x.ingredient, x.venue, x.linked, x.supplier), '; ') INTO _examples FROM (
+      SELECT i.name AS ingredient, v.name AS venue, s.name AS linked, c.supplier FROM public.venue_ingredient_costs c JOIN public.suppliers s ON s.id = c.supplier_id
+      JOIN public.venue_ingredients vi ON vi.id = c.venue_ingredient_id JOIN public.ingredients i ON i.id = vi.ingredient_id JOIN public.venues v ON v.id = vi.venue_id
+      WHERE public.inventory_norm_name(coalesce(c.supplier, '')) <> '' AND public.inventory_norm_name(c.supplier) <> public.inventory_norm_name(s.name) ORDER BY v.name, i.name LIMIT 5) x;
+    RAISE EXCEPTION 'Not applied: % venue item(s) have supplier text that differs from their linked supplier, e.g. %. Choose each one''s supplier again on the Ingredients page (that clears the old text), then retry.', _n, _examples USING ERRCODE = '22023';
+  END IF;
+END $$;
+
+-- CREATE OR REPLACE keeps every function's grants: update_venue_ingredient for authenticated and service_role (0012); migrate_purchasing and purchasing_check_supplier_text for service_role only (0022).
+
+-- ---- 0026_drop_supplier_text.sql: NOT included here; applied by hand, last, after the data move and its final --check. ----
+-- It removes the free-text venue_ingredient_costs.supplier (replaced by supplier_id), in one transaction that first refuses while any item with text has no supplier or a supplier
+-- of another name, and drops the move's functions and the dead migrate_inventory. Read its header first and run it from drizzle/migrations/0026_drop_supplier_text.sql.
