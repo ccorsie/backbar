@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
 import { Check, ChevronsUpDown } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -44,4 +46,21 @@ export function VenuePicker({ value, onChange, orgs, venues, loading }: { value:
       </PopoverContent>
     </Popover>
   );
+}
+
+/** The Super Admin's venues and brands for the picker (same query and cache key as the Stock page). Only runs when enabled. */
+export function usePickerData(enabled: boolean) {
+  const q = useQuery({
+    queryKey: ["picker", "venues"], enabled,
+    queryFn: async () => {
+      const [v, o] = await Promise.all([
+        supabase.from("venues").select("id, name, organisation_id").is("deleted_at", null).order("name"),
+        (supabase as any).from("organisations").select("id, name").order("name"),
+      ]);
+      if (v.error) throw v.error;
+      if (o.error) throw o.error;
+      return { venues: v.data.map((x): PickerVenue => ({ id: x.id, name: x.name, organisationId: x.organisation_id })), orgs: o.data as PickerOrg[] };
+    },
+  });
+  return { q, orgs: q.data?.orgs ?? [], venues: q.data?.venues ?? [] };
 }

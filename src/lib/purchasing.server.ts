@@ -66,6 +66,8 @@ export async function getOrdersAs(ctx: AuthContext, requested: VenueScope): Prom
 
 export type OrderLine = {
   id: string; venueIngredientId: string; name: string; product: string | null; itemCode: string | null; unit: string | null;
+  /** The item's unit now, which may differ from the unit copied onto the line (Ruling 25): the Receive delivery dialog shows both so nobody adds cases as bottles. */
+  itemUnit: string | null;
   qtyOrdered: number; expectedPrice: number | null; qtyReceived: number; outstanding: number;
   /** The approved request lines this line fills (Ruling 23), and their requesters' emails, each once. */
   requestLineIds: string[]; requestedBy: string[];
@@ -91,7 +93,7 @@ export async function getOrderAs(ctx: AuthContext, orderId: string): Promise<Ord
   if (!o) return null;
   const [lines, receipts, vs] = await Promise.all([
     fetchAll<any>((from, to) => ctx.supabase.from("purchase_order_lines")
-      .select("id, venue_ingredient_id, qty_ordered, expected_price, product, item_code, unit, venue_ingredients(ingredients(name)), goods_receipt_lines(qty_received), venue_request_lines(id, position, venue_requests(user_email))")
+      .select("id, venue_ingredient_id, qty_ordered, expected_price, product, item_code, unit, venue_ingredients(unit, ingredients(name)), goods_receipt_lines(qty_received), venue_request_lines(id, position, venue_requests(user_email))")
       .eq("order_id", orderId).order("id").range(from, to)),
     fetchAll<any>((from, to) => ctx.supabase.from("goods_receipts").select("id, received_at, received_by_email, note, goods_receipt_lines(order_line_id, qty_received, invoice_price)").eq("order_id", orderId).order("received_at").order("id").range(from, to)),
     ctx.supabase.from("venue_suppliers").select(VENUE_SUPPLIER_SELECT).eq("venue_id", o.venue_id).eq("supplier_id", o.supplier_id).maybeSingle(),
@@ -106,7 +108,7 @@ export async function getOrderAs(ctx: AuthContext, orderId: string): Promise<Ord
         const qtyReceived = ((l.goods_receipt_lines ?? []) as any[]).reduce((n, g) => n + Number(g.qty_received), 0);
         const reqs = ((l.venue_request_lines ?? []) as any[]).sort((a, b) => a.id.localeCompare(b.id));
         return {
-          id: l.id, venueIngredientId: l.venue_ingredient_id, name: one<any>(item?.ingredients)?.name ?? "", product: l.product, itemCode: l.item_code, unit: l.unit ?? null,
+          id: l.id, venueIngredientId: l.venue_ingredient_id, name: one<any>(item?.ingredients)?.name ?? "", product: l.product, itemCode: l.item_code, unit: l.unit ?? null, itemUnit: item?.unit ?? null,
           qtyOrdered, expectedPrice: num(l.expected_price), qtyReceived, outstanding: outstanding({ qtyOrdered, qtyReceived }),
           requestLineIds: reqs.map((r) => r.id as string), requestedBy: [...new Set(reqs.map((r) => one<any>(r.venue_requests)?.user_email as string | undefined).filter((e): e is string => !!e))],
         };

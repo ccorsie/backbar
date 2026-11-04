@@ -149,7 +149,7 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing server layer on th
       const detail = (await getOrderAs(s, orderId))!;
       const pack = detail.lines.find((l) => l.venueIngredientId === item.pack)!;
       const noPar = detail.lines.find((l) => l.venueIngredientId === item.noPar)!;
-      expect(pack).toMatchObject({ qtyOrdered: 3, qtyReceived: 0, outstanding: 3, expectedPrice: 0.85, itemCode: `PSRV-${run}`, unit: "24x330ml" });
+      expect(pack).toMatchObject({ qtyOrdered: 3, qtyReceived: 0, outstanding: 3, expectedPrice: 0.85, itemCode: `PSRV-${run}`, unit: "24x330ml", itemUnit: "24x330ml" });
       expect(detail.venueSupplier).toMatchObject({ accountNumber: SEED_VENUE_SUPPLIERS[0]!.account_number, supplierName: "Pur Supplier A" });
       const key = `psrv-${run}-1`;
       const receipt = await receivePurchaseOrderAs(s, { orderId, version, clientKey: key, lines: [{ orderLineId: pack.id, qty: 1, price: 0.9 }, { orderLineId: noPar.id, qty: 0, price: null }] });

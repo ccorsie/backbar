@@ -157,3 +157,24 @@ function textFields(v: unknown, caps: Record<string, number>): Record<string, st
 }
 export const validateSupplierFields = (v: unknown) => textFields(v, { name: 200, phone: 200, email: 200, website: 200, notes: 1000 });
 export const validateVenueSupplierFields = (v: unknown) => textFields(v, { account_number: 200, contact: 200, order_cutoff: 200, delivery_days: 200, notes: 1000 });
+
+// ---- Display ----
+
+/** Blank optional text (null, or "" as save_supplier stores it) shows as "—". */
+export const dash = (v: string | null | undefined): string => (v && v.trim() ? v : "—");
+const known = (v: string | null | undefined): string | null => (v && v.trim() ? v.trim() : null);
+
+/** One order as plain text for pasting into a supplier's portal or a message: a header (supplier, the venue's account number and the venue, when known),
+ *  a blank line, then one line per item: item code (or "—"), product (or the ingredient name) and quantity with the line's unit. */
+export type OrderText = {
+  supplierName: string; accountNumber?: string | null | undefined; venueName?: string | null | undefined;
+  lines: readonly { itemCode: string | null; product: string | null; name: string; qtyOrdered: number; unit: string | null }[];
+};
+export function orderAsText(o: OrderText): string {
+  const head = [`Order for ${o.supplierName}`];
+  const account = known(o.accountNumber), venue = known(o.venueName);
+  if (account) head.push(`Account number: ${account}`);
+  if (venue) head.push(`From: ${venue}`);
+  const body = o.lines.map((l) => `${dash(l.itemCode)} · ${known(l.product) ?? l.name} · ${l.qtyOrdered}${known(l.unit) ? ` × ${known(l.unit)}` : ""}`);
+  return [...head, "", ...body].join("\n");
+}

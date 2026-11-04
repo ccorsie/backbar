@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { CONFLICT_MESSAGE, DENIED_MESSAGE, mapInventoryError } from "@/lib/inventory";
 import {
-  isOrderConflict, lineValue, ORDER_CONFLICT_MESSAGE, ORDER_STATUSES, orderStatusLabel, orderTotals, outstanding, spendBy, suggestLines, validateOrderLines, validateReceiveLines, validateSupplierFields, validateVenueSupplierFields,
+  dash, isOrderConflict, lineValue, orderAsText, ORDER_CONFLICT_MESSAGE, ORDER_STATUSES, orderStatusLabel, orderTotals, outstanding, spendBy, suggestLines, validateOrderLines, validateReceiveLines, validateSupplierFields, validateVenueSupplierFields,
   type ApprovedRequestLine, type SpendLine, type SuggestItem,
 } from "@/lib/purchasing";
 import { stockValue } from "@/lib/stock";
@@ -168,5 +168,36 @@ describe("input validation", () => {
     expect(() => validateSupplierFields({ notes: "x".repeat(1001) })).toThrow();
     expect(validateVenueSupplierFields({ account_number: "1", delivery_days: "Wed" })).toEqual({ account_number: "1", delivery_days: "Wed" });
     expect(() => validateVenueSupplierFields({ name: "A" })).toThrow();
+  });
+});
+
+describe("orderAsText", () => {
+  const line = (o: Partial<{ itemCode: string | null; product: string | null; name: string; qtyOrdered: number; unit: string | null }> = {}) => ({ itemCode: null, product: null, name: "Gin", qtyOrdered: 1, unit: null, ...o });
+  it("heads with the supplier and the venue's account number, then one line per item: code, product, quantity and unit", () => {
+    expect(orderAsText({ supplierName: "Tan&Ns", accountNumber: "AC-42", venueName: "Test One", lines: [
+      line({ itemCode: "HG70", product: "Hendrick's 70cl", name: "Gin", qtyOrdered: 6, unit: "700ml" }),
+      line({ itemCode: "CB24", product: "Coke 24 pack", name: "Coca-Cola", qtyOrdered: 2, unit: "24x330ml" }),
+    ] })).toBe([
+      "Order for Tan&Ns",
+      "Account number: AC-42",
+      "From: Test One",
+      "",
+      "HG70 · Hendrick's 70cl · 6 × 700ml",
+      "CB24 · Coke 24 pack · 2 × 24x330ml",
+    ].join("\n"));
+  });
+  it("shows — for a missing item code, the ingredient name when there is no product, and no unit when there is none", () => {
+    expect(orderAsText({ supplierName: "Tan&Ns", lines: [line({ name: "Lime juice", qtyOrdered: 3 }), line({ itemCode: "  ", product: "", name: "Mint", qtyOrdered: 1, unit: "" })] }))
+      .toBe(["Order for Tan&Ns", "", "— · Lime juice · 3", "— · Mint · 1"].join("\n"));
+  });
+  it("leaves out an account number or venue that isn't known (null or blank)", () => {
+    expect(orderAsText({ supplierName: "S", accountNumber: "", venueName: "  ", lines: [] })).toBe("Order for S\n");
+    expect(orderAsText({ supplierName: "S", accountNumber: null, lines: [line()] })).toBe("Order for S\n\n— · Gin · 1");
+  });
+});
+
+describe("dash", () => {
+  it("shows — for null, undefined and blank text, else the text", () => {
+    expect([dash(null), dash(undefined), dash(""), dash("  "), dash("Wed")]).toEqual(["—", "—", "—", "—", "Wed"]);
   });
 });
