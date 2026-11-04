@@ -106,12 +106,14 @@ it. Build it away from the live `.env`, in a throwaway worktree outside the repo
   It fails the check on anything not moved, on old request quantities that aren't
   whole numbers from 1 to 999, and on items whose supplier text names a different
   supplier from the one they are linked to; items linked to an archived supplier
-  are listed as notes. Publishing order: apply the migrations, run the move on live
-  (dry run, `--apply`, `--check`), deploy the new code straight away with no
-  supplier edits in between, check the app signed in and hard-refresh every open
-  tab, take a backup and run `--check` once more, then apply
-  `0026_drop_supplier_text.sql` by hand. It refuses to run while any check would
-  fail, and afterwards the script can't run.
+  are listed as notes. Publishing order: at a quiet time, apply 0019 to 0025 and
+  deploy the new code straight after (from 0021 until the deploy, the old app's
+  basket submits and Requests status buttons are refused); run the move on live
+  (dry run, read its mismatches and decide any by hand, `--apply`, `--check`);
+  check the app signed in and hard-refresh every open tab; take a backup and run
+  `--check` once more; then apply `0026_drop_supplier_text.sql` by hand. 0026
+  refuses while any item's supplier text is unlinked or differs from its linked
+  supplier (it doesn't check requests), and afterwards the script can't run.
 - Inventory: organisations, shared ingredient definitions, each venue's own
   catalogue and stock (`venue_ingredients`), costs in two separate tables, an
   append-only `stock_movements` history and `stock_item_requests`. Signed-in users

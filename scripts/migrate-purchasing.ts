@@ -115,7 +115,7 @@ async function checkRequests(): Promise<{ mismatches: string[]; notes: string[] 
       out.push(`${what}: ${items.length} item(s) but ${ls.length} line(s)`);
       continue;
     }
-    // Lines carry no position, so compare as sorted lists of kind, name and quantity.
+    // Compare as sorted lists of kind, name and quantity, so the check doesn't depend on line position.
     const key = (k: unknown, n: unknown, q: unknown) => `${k}|${String(n ?? "").trim()}|${Number(q)}`;
     const want = items.map((i) => key(i["kind"], i["name"], i["qty"])).sort();
     const got = ls.map((l) => key(l["kind"], l["name"], l["qty_requested"])).sort();
