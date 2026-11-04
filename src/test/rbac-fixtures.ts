@@ -70,7 +70,7 @@ export const orgNames = { a: "Test Org A", b: "Test Org B" } as const;
 export type TestOrg = keyof typeof orgNames;
 export const venueOrg: Record<TestVenue, TestOrg> = { one: "a", two: "b", three: "a" };
 export type SeedIngredient = { org: TestOrg; name: string; category: string; abv: number; refPrice: number };
-export type SeedHolding = { venue: TestVenue; ingredient: string; qty: number | null; min: number | null; unit: string; price: number; supplier: string; itemCode: string };
+export type SeedHolding = { venue: TestVenue; ingredient: string; qty: number | null; min: number | null; unit: string; price: number; itemCode: string };
 export const SEED_INGREDIENTS: SeedIngredient[] = [
   { org: "a", name: "Inv Gin", category: "Spirit", abv: 40, refPrice: 5.55 },
   { org: "a", name: "Inv Rum", category: "Spirit", abv: 37.5, refPrice: 4.44 },
@@ -78,11 +78,11 @@ export const SEED_INGREDIENTS: SeedIngredient[] = [
   { org: "b", name: "Inv Tequila", category: "Spirit", abv: 38, refPrice: 6.66 },
 ];
 export const SEED_HOLDINGS: SeedHolding[] = [
-  { venue: "one", ingredient: "Inv Gin", qty: 5, min: 2, unit: "700ml", price: 7.77, supplier: "Inv Supplier", itemCode: "INV-001" },
-  { venue: "one", ingredient: "Inv Rum", qty: null, min: null, unit: "700ml", price: 1.23, supplier: "Inv Supplier", itemCode: "INV-004" },
-  { venue: "one", ingredient: "Inv Counter", qty: 0, min: null, unit: "700ml", price: 2.34, supplier: "Inv Supplier", itemCode: "INV-005" },
-  { venue: "three", ingredient: "Inv Gin", qty: 9, min: null, unit: "700ml", price: 8.88, supplier: "Inv Supplier C", itemCode: "INV-003" },
-  { venue: "two", ingredient: "Inv Tequila", qty: 4, min: null, unit: "700ml", price: 9.19, supplier: "Inv Supplier B", itemCode: "INV-002" },
+  { venue: "one", ingredient: "Inv Gin", qty: 5, min: 2, unit: "700ml", price: 7.77, itemCode: "INV-001" },
+  { venue: "one", ingredient: "Inv Rum", qty: null, min: null, unit: "700ml", price: 1.23, itemCode: "INV-004" },
+  { venue: "one", ingredient: "Inv Counter", qty: 0, min: null, unit: "700ml", price: 2.34, itemCode: "INV-005" },
+  { venue: "three", ingredient: "Inv Gin", qty: 9, min: null, unit: "700ml", price: 8.88, itemCode: "INV-003" },
+  { venue: "two", ingredient: "Inv Tequila", qty: 4, min: null, unit: "700ml", price: 9.19, itemCode: "INV-002" },
 ];
 /** The app reads ingredients and stock from the inventory records, so the bar's made-up items are held there too, with the same figures as the old bar_state copy. TEST_ONE_ITEM has no price at Test One, so cost roles there get its reference price. */
 export type AppHolding = { venue: TestVenue; item: typeof TEST_INGREDIENT; qty: number; min: number | null; unit: string; price: number | null };
@@ -94,8 +94,9 @@ export const APP_HOLDINGS: AppHolding[] = [
   { venue: "three", item: TEST_ONE_ITEM, qty: 7, min: null, unit: "700ml", price: TEST_ONE_ITEM.price },
 ];
 export const APP_ITEM_NAMES: string[] = [TEST_INGREDIENT.name, TEST_ONE_ITEM.name, TEST_TWO_ITEM.name];
-/** Text markers for inventory suppliers and item codes (prices are checked by column name, since numbers can appear inside timestamps). None may reach Bartender or Viewer. */
-export const INVENTORY_COST_MARKERS = ["Inv Supplier", "INV-00"];
+/** Text markers for the suppliers seeded items are linked to, and their item codes (prices are checked by column name, since numbers can appear inside timestamps). None may reach Bartender or Viewer.
+ *  Seeded items have no free-text supplier: their supplier_id link is their only supplier, as after the purchasing move. */
+export const INVENTORY_COST_MARKERS = ["Pur Supplier", "INV-00"];
 
 // Purchasing (Plan B2): made-up suppliers per organisation, Test One's account details with one of them, and which supplier each seeded item comes from.
 export type SeedSupplier = { key: string; org: TestOrg; name: string; phone: string; email: string };

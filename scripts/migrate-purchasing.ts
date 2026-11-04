@@ -3,13 +3,13 @@
  *
  *   bun scripts/migrate-purchasing.ts --target test            dry run: prints the plan, writes nothing
  *   bun scripts/migrate-purchasing.ts --target test --apply    writes, in one transaction (the migrate_purchasing function), then checks
- *   bun scripts/migrate-purchasing.ts --target test --check    read-only: passes only when nothing is left to move and every request has one line per item
+ *   bun scripts/migrate-purchasing.ts --target test --check    writes nothing (it plans in a rolled-back block, taking locks briefly): passes only when nothing is left to move, every linked item's text names its supplier, and every request has one line per item
  *   bun scripts/migrate-purchasing.ts --target live --confirm-live [--apply|--check]
  *
  * --target is required. Test reads RBAC_TEST_URL and RBAC_TEST_SECRET_KEY and refuses anything but the back-bar-test project. Live reads SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY from the
  * environment (Bun loads .env; values are never printed), refuses any other project, and needs the literal flag --confirm-live. Safe to re-run: a second apply adds nothing.
  * Prints suppliers by brand (with the items linked to each), items linked, items with text still unlinked, and request lines. Run the last --check before applying
- * 0024_drop_supplier_text by hand: after it the supplier text is gone and this script can't run.
+ * 0026_drop_supplier_text by hand: after it the supplier text is gone and this script can't run.
  */
 import { createClient } from "@supabase/supabase-js";
 
@@ -55,9 +55,13 @@ type Move = {
   suppliers: { organisation: string; supplier: string; items: number }[];
   items_with_text: number;
   items_unlinked_with_text: number;
+  /** Linked items whose supplier text names another supplier (Ruling 22): each is also a mismatch. */
+  items_text_differs: number;
   requests_without_lines: number;
   request_lines: number;
   mismatches: string[];
+  /** Information, not mismatches: items linked to an archived supplier. */
+  notes: string[];
 };
 type Rec = Record<string, any>;
 async function all(table: string, select: string): Promise<Rec[]> {
@@ -87,7 +91,7 @@ const printFigures = (m: Move, label: string) => {
   for (const s of m.suppliers) byBrand.set(s.organisation, [...(byBrand.get(s.organisation) ?? []), `${s.supplier} ${s.items}`]);
   if (!byBrand.size) console.log("  Suppliers: none.");
   for (const [brand, list] of byBrand) console.log(`  ${brand}: ${list.join(", ")}.`);
-  console.log(`  Items with supplier text: ${m.items_with_text}, of which unlinked: ${m.items_unlinked_with_text}.`);
+  console.log(`  Items with supplier text: ${m.items_with_text}, of which unlinked: ${m.items_unlinked_with_text}, linked to a supplier of another name: ${m.items_text_differs}.`);
   console.log(`  Request lines: ${m.request_lines}. Requests with items but no lines: ${m.requests_without_lines}.`);
 };
 
@@ -121,7 +125,8 @@ async function checkRequests(): Promise<{ mismatches: string[]; notes: string[] 
   return { mismatches: out, notes };
 }
 /** Prints the notes and returns the mismatches. */
-async function requestMismatches(): Promise<string[]> {
+async function requestMismatches(m: Move): Promise<string[]> {
+  print(`Notes (not counted as mismatches): items linked to an archived supplier (${m.notes.length})`, m.notes, 10);
   const { mismatches, notes } = await checkRequests();
   print(`Notes (not counted as mismatches): closed requests with a line still pending or approved (${notes.length})`, notes, 10);
   return mismatches;
@@ -141,7 +146,7 @@ if (checkOnly) {
   const problems = [
     ...(left ? [`Not fully moved: ${plan.suppliers_added} supplier(s), ${plan.items_linked} item link(s) and ${plan.request_lines_added} request line(s) still to make (run --apply)`] : []),
     ...plan.mismatches,
-    ...(await requestMismatches()),
+    ...(await requestMismatches(plan)),
   ];
   process.exit(showCheck(problems) ? 1 : 0);
 }
@@ -150,10 +155,11 @@ console.log(`Plan: ${plan.suppliers_added} supplier(s) to create, ${plan.items_l
 if (!apply) {
   printFigures(plan, "After applying, the tables would hold");
   print("Mismatches", plan.mismatches);
+  print("Notes (not mismatches)", plan.notes);
   console.log("Dry run: nothing was written. Add --apply to write.");
   process.exit(0);
 }
 const done = await run(true);
 console.log(`Written: ${done.suppliers_added} supplier(s), ${done.items_linked} item link(s), ${done.request_lines_added} request line(s) on ${done.requests_lined} request(s).`);
 printFigures(done, "The tables now hold");
-process.exit(showCheck([...done.mismatches, ...(await requestMismatches())]) ? 1 : 0);
+process.exit(showCheck([...done.mismatches, ...(await requestMismatches(done))]) ? 1 : 0);

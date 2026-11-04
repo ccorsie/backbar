@@ -1,7 +1,7 @@
 -- Purchasing (Plan B2, Task 4): the data move, called by scripts/migrate-purchasing.ts. Purely additive apart from submit_venue_request, which now shares its item matching with the move.
 -- migrate_purchasing (service role only) does everything in one transaction: one supplier per distinct non-blank supplier text per organisation (ignoring case and spacing, as the
 -- suppliers' unique name), every item with text linked to it, and request lines for requests saved before 0021. It is re-runnable: a second run finds nothing left to do.
--- 0024_drop_supplier_text (kept out of the journal, applied by hand last) runs purchasing_check_supplier_text before removing the text column.
+-- 0026_drop_supplier_text (kept out of the journal, applied by hand last) runs purchasing_check_supplier_text before removing the text column.
 
 -- The venue's active item with this name, ignoring case and spacing, or null. Shared by submit_venue_request and the move, so old and new requests link the same way.
 CREATE OR REPLACE FUNCTION public.purchasing_match_item(_venue uuid, _name text) RETURNS uuid
@@ -73,7 +73,7 @@ END $$;
 -- Returns { apply, suppliers_added, items_linked, requests_lined, request_lines_added } for this run, then what the tables hold afterwards (for a dry run, would hold):
 -- suppliers (organisation, supplier, items linked to it), items_with_text, items_unlinked_with_text, requests_without_lines, request_lines, and mismatches (plain sentences).
 -- Suppliers: one per organisation and distinct supplier text, named with the text's most common spelling (spacing tidied); an existing supplier of that name (archived or not) is reused.
--- Only unlinked items are touched; an item already linked keeps its link whatever its text says. Blank text stays unlinked. Removed items are linked too (0024 needs every texted item linked).
+-- Only unlinked items are touched; an item already linked keeps its link whatever its text says. Blank text stays unlinked. Removed items are linked too (0026 needs every texted item linked).
 -- Request lines: only for requests with items and no lines yet. Each item becomes one line as submit_venue_request makes it: kind, trimmed name, quantity, and the venue's active item
 -- matched by name (an ingredient by its own name, a wine by its bar_state stockItem, found by wine id; cocktails never link). Lines of submitted and in-progress requests are pending;
 -- lines of fulfilled and cancelled requests are rejected, "Closed before purchasing", so they never reach a queue or an order. Requests themselves are never changed. A request with any
@@ -186,7 +186,7 @@ BEGIN
   RETURN _res;
 END $$;
 
--- Refuses (22023) while any venue item has supplier text but no supplier, naming up to five; 0024 calls it before dropping the text column.
+-- Refuses (22023) while any venue item has supplier text but no supplier, naming up to five; 0026 calls it before dropping the text column.
 CREATE OR REPLACE FUNCTION public.purchasing_check_supplier_text() RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
 AS $$

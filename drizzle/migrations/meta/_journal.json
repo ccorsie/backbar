@@ -162,6 +162,13 @@
       "when": 1793700015000,
       "tag": "0023_purchasing_fixes",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1793700016000,
+      "tag": "0024_purchasing_move_checks",
+      "breakpoints": true
     }
   ]
 }

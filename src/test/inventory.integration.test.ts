@@ -135,9 +135,9 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
     it.each(["manager1", "supervisor1"])("%s reads their own venue's and organisation's costs only", async (k) => {
       const seeded = new Set(SEED_HOLDINGS.map((h) => viOf(h.venue, h.ingredient)));
       // Items approved by the request tests have, at most, a price a manager added later; only the seeded rows are compared.
-      const mine = (await db(k).from("venue_ingredient_costs").select("venue_ingredient_id, price, supplier, item_code")).data!.filter((r) => seeded.has(r.venue_ingredient_id));
+      const mine = (await db(k).from("venue_ingredient_costs").select("venue_ingredient_id, price, item_code")).data!.filter((r) => seeded.has(r.venue_ingredient_id));
       expect(mine.map((r) => r.venue_ingredient_id).sort()).toEqual(SEED_HOLDINGS.filter((h) => h.venue === "one").map((h) => viOf("one", h.ingredient)).sort());
-      expect(mine.find((r) => r.venue_ingredient_id === viOf("one", "Inv Gin"))).toMatchObject({ price: holding("one", "Inv Gin").price, supplier: "Inv Supplier", item_code: "INV-001" });
+      expect(mine.find((r) => r.venue_ingredient_id === viOf("one", "Inv Gin"))).toMatchObject({ price: holding("one", "Inv Gin").price, item_code: "INV-001" });
       const refs = (await db(k).from("ingredient_costs").select("ingredient_id, reference_price")).data!;
       expect(refs.map((r) => r.ingredient_id).sort()).toEqual(["Inv Counter", "Inv Gin", "Inv Rum", ...appNames("a")].map((n) => ingId.get(`a:${n}`)!).sort());
       noRows(await db(k).from("venue_ingredient_costs").select("price").eq("venue_ingredient_id", viOf("three", "Inv Gin")));
@@ -371,7 +371,7 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
   describe("update_venue_ingredient, remove and restore", () => {
     const id = () => viOf("one", "Inv Rum");
     it("a Venue Manager edits venue fields and costs; the costs table follows", async () => {
-      ok(await db("manager1").rpc("update_venue_ingredient", { _vi: id(), _fields: { product: "Rum Co", bottle_ml: 700, price: 4.5, supplier: "Inv Supplier", item_code: "INV-004" } }));
+      ok(await db("manager1").rpc("update_venue_ingredient", { _vi: id(), _fields: { product: "Rum Co", bottle_ml: 700, price: 4.5, item_code: "INV-004" } }));
       expect((await service().from("venue_ingredients").select("product, bottle_ml").eq("id", id()).single()).data).toMatchObject({ product: "Rum Co", bottle_ml: 700 });
       expect((await db("manager1").from("venue_ingredient_costs").select("price").eq("venue_ingredient_id", id()).single()).data).toEqual({ price: 4.5 });
       ok(await db("manager1").rpc("update_venue_ingredient", { _vi: id(), _fields: { price: holding("one", "Inv Rum").price } }));

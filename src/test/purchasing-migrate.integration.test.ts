@@ -27,9 +27,11 @@ type Move = {
   suppliers: { organisation: string; supplier: string; items: number }[];
   items_with_text: number;
   items_unlinked_with_text: number;
+  items_text_differs: number;
   requests_without_lines: number;
   request_lines: number;
   mismatches: string[];
+  notes: string[];
 };
 const runId = Date.now().toString(36);
 const supText = `Mig Sup ${runId}`;
@@ -118,11 +120,14 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing data move on the t
     ], created);
     // Can't become lines (blank name): left alone and reported, never half moved.
     await addRequest("bad", "one", "submitted", [{ kind: "ingredient", id: "x1", name: gin, qty: 1 }, { kind: "ingredient", id: "x9", name: "  ", qty: 1 }], created);
+    // Nor can quantities the basket would refuse: a fraction, or over 999.
+    await addRequest("fraction", "one", "submitted", [{ kind: "ingredient", id: "x1", name: gin, qty: 1.5 }], created);
+    await addRequest("over", "one", "in_progress", [{ kind: "ingredient", id: "x1", name: gin, qty: 1000 }], created);
   });
 
-  // The unmovable request would be reported by every later run, so it goes; so does the throwaway organisation with its supplier, definition and item (no history).
+  // The unmovable requests would be reported by every later run, so it goes; so does the throwaway organisation with its supplier, definition and item (no history).
   afterAll(async () => {
-    if (req["bad"]) await svc.from("venue_requests").delete().eq("id", req["bad"]);
+    for (const l of ["bad", "fraction", "over"]) if (req[l]) await svc.from("venue_requests").delete().eq("id", req[l]);
     if (!orgOf.mig) return;
     if (item["ginB"]) {
       await svc.from("venue_ingredient_costs").delete().eq("venue_ingredient_id", item["ginB"]);
@@ -155,6 +160,8 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing data move on the t
     expect(dry.request_lines_added).toBeGreaterThanOrEqual(10);
     expect(dry.items_unlinked_with_text).toBe(0);
     expect(dry.mismatches.some((m) => m.includes(req["bad"]!))).toBe(true);
+    expect(dry.mismatches.find((m) => m.includes(req["fraction"]!))).toMatch(/quantity of 1.5, not a whole number from 1 to 999/);
+    expect(dry.mismatches.find((m) => m.includes(req["over"]!))).toMatch(/quantity of 1000, not a whole number from 1 to 999/);
     expect(dry.suppliers.filter((s) => s.supplier === supText).map((s) => s.items).sort()).toEqual([1, 4]);
     for (const l of ["gin", "tonic", "rum", "pur", "ginC", "ginB"]) expect((await cost(l)).supplier_id, l).toBeNull();
     expect(await suppliersNamed(supText)).toEqual([]);
@@ -230,7 +237,7 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing data move on the t
       const after = must(await svc.from("venue_requests").select("*").eq("id", req[label]!).single(), label);
       expect(after, label).toEqual(before);
     }
-    expect(await lines("bad")).toEqual([]);
+    for (const l of ["bad", "fraction", "over"]) expect(await lines(l), l).toEqual([]);
   });
 
   it("a second apply changes nothing", async () => {
@@ -243,7 +250,7 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing data move on the t
     expect(await suppliersNamed(supText)).toHaveLength(2);
   });
 
-  it("the check 0024 runs refuses while an item has supplier text and no supplier, and passes once all are linked", async () => {
+  it("the check 0026 runs refuses while an item has supplier text and no supplier, and passes once all are linked", async () => {
     await addItem("late", "one", `Mig Late ${runId}`, `Mig Late Sup ${runId}`);
     const refused = await svc.rpc("purchasing_check_supplier_text");
     code(refused, "22023");
@@ -251,5 +258,34 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing data move on the t
     expect(refused.error?.message).toContain(`Mig Late Sup ${runId}`);
     expect((await move(true)).items_linked).toBe(1);
     ok(await svc.rpc("purchasing_check_supplier_text"));
+  });
+
+  // Ruling 22: text edited (by the old code) after the item was linked would be lost silently at the drop, so the move reports it and the check refuses until it is resolved.
+  it("text that differs from the linked supplier is a mismatch, and the check 0026 runs refuses it", async () => {
+    const other = `Mig Other ${runId}`;
+    must(await svc.from("venue_ingredient_costs").update({ supplier: other }).eq("venue_ingredient_id", item["gin"]!).select("venue_ingredient_id"), "edit gin's text");
+    try {
+      const dryRun = await move(false);
+      expect(dryRun.items_text_differs).toBeGreaterThanOrEqual(1);
+      expect(dryRun.mismatches.some((m) => m.includes(`linked to ${supText} have supplier text "${other}"`))).toBe(true);
+      const refused = await svc.rpc("purchasing_check_supplier_text");
+      code(refused, "22023");
+      expect(refused.error?.message).toMatch(/differs from their linked supplier/);
+      expect(refused.error?.message).toContain(gin);
+      // The same name in other case and spacing is not a difference.
+      must(await svc.from("venue_ingredient_costs").update({ supplier: ` ${supText.toUpperCase()}  ` }).eq("venue_ingredient_id", item["gin"]!).select("venue_ingredient_id"), "respell gin's text");
+      ok(await svc.rpc("purchasing_check_supplier_text"));
+    } finally {
+      await svc.from("venue_ingredient_costs").update({ supplier: supText }).eq("venue_ingredient_id", item["gin"]!);
+    }
+    ok(await svc.rpc("purchasing_check_supplier_text"));
+  });
+
+  it("items linked to an archived supplier are listed as notes, not mismatches", async () => {
+    const b = (await suppliersNamed(supText)).find((s) => s.organisation_id === orgOf.mig)!.id;
+    must(await svc.from("suppliers").update({ archived_at: new Date().toISOString() }).eq("id", b).select("id"), "archive the throwaway supplier");
+    const dryRun = await move(false);
+    expect(dryRun.notes).toContain(`Mig Org ${runId}: 1 item(s) are linked to ${supText}, which is archived`);
+    expect(dryRun.mismatches.some((m) => m.includes(`Mig Org ${runId}`))).toBe(false);
   });
 });

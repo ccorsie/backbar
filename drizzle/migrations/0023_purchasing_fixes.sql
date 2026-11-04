@@ -1,4 +1,4 @@
--- Purchasing fixes (Plan B2, Task 5 fix round 1). Journaled; follows 0019 to 0022. The supplier-text removal is now 0024_drop_supplier_text (not in the journal, applied by hand last).
+-- Purchasing fixes (Plan B2, Task 5 fix round 1). Journaled; follows 0019 to 0022. The supplier-text removal is now 0026_drop_supplier_text (renamed again in Task 8) (not in the journal, applied by hand last).
 -- 1. Ruling 23: several approved request lines for one item all go on that item's order line. venue_request_lines.order_line_id is the one link (many request lines to one order line);
 --    purchase_order_lines.request_line_id is dropped, so the two can never disagree. set_order_lines takes request_lines (a list) per line, and still the single request_line.
 --    send, receive and close already work per request line through order_line_id; cancel is redefined only to stop touching the dropped column.

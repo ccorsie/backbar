@@ -1,7 +1,7 @@
 /**
  * Seed the disposable back-bar-test project with made-up data for the role tests: venues Test One, Test Two and an inactive Test Three,
  * one account per role at each venue plus a single Super Admin, one request per venue, and a bar_state row with a menu and a stock list per venue.
- * Purchasing: suppliers per organisation, Test One's account details with one of them, and every seeded item linked to its supplier.
+ * Purchasing: suppliers per organisation, Test One's account details with one of them, and every seeded item linked to its supplier (by supplier_id only; the seed never writes the free-text supplier that 0026 removes).
  *
  *   RBAC_TEST_URL=... RBAC_TEST_SECRET_KEY=... RBAC_TEST_PASSWORD_SEED=... bun scripts/seed-rbac-test.ts
  *
@@ -108,7 +108,7 @@ for (const h of SEED_HOLDINGS) {
     id = must(await db.from("venue_ingredients").insert(row).select("id").single(), `create holding ${h.ingredient}`).id as string;
     must(await db.from("stock_movements").insert({ venue_id: row.venue_id, venue_ingredient_id: id, qty_before: null, qty_after: h.qty, reason: "migrated", actor_email: "seed" }), `movement ${h.ingredient}`);
   }
-  must(await db.from("venue_ingredient_costs").upsert({ venue_ingredient_id: id, price: h.price, supplier: h.supplier, item_code: h.itemCode, supplier_id: supplierIds.get(seedSupplierKey(h.venue, h.ingredient))! }), `costs ${h.ingredient}`);
+  must(await db.from("venue_ingredient_costs").upsert({ venue_ingredient_id: id, price: h.price, item_code: h.itemCode, supplier_id: supplierIds.get(seedSupplierKey(h.venue, h.ingredient))! }), `costs ${h.ingredient}`);
 }
 
 // The bar's own made-up items, held as inventory (the app reads ingredients and stock from these tables). Reference price = the item's price.
@@ -128,7 +128,7 @@ for (const h of APP_HOLDINGS) {
     id = must(await db.from("venue_ingredients").insert(row).select("id").single(), `create holding ${i.name}`).id as string;
     must(await db.from("stock_movements").insert({ venue_id: row.venue_id, venue_ingredient_id: id, qty_before: null, qty_after: h.qty, reason: "migrated", actor_email: "seed" }), `movement ${i.name}`);
   }
-  must(await db.from("venue_ingredient_costs").upsert({ venue_ingredient_id: id, price: h.price, supplier: i.supplier, item_code: i.itemCode, supplier_id: supplierIds.get(seedSupplierKey(h.venue, i.name))! }), `costs ${i.name}`);
+  must(await db.from("venue_ingredient_costs").upsert({ venue_ingredient_id: id, price: h.price, item_code: i.itemCode, supplier_id: supplierIds.get(seedSupplierKey(h.venue, i.name))! }), `costs ${i.name}`);
 }
 
 console.log(`Seeded ${testAccounts.length} accounts, ${Object.keys(orgNames).length} organisations, ${SEED_HOLDINGS.length + APP_HOLDINGS.length} inventory holdings, ${SEED_SUPPLIERS.length} suppliers, ${Object.keys(venueIds).length} venues, ${Object.keys(venueIds).length} requests and bar_state.`);

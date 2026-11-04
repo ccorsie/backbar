@@ -364,11 +364,27 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing tables on the test
     const rum = () => viOf("one", "Inv Rum");
     it("a Venue Manager links an item to another supplier of the organisation, clears it, and links it back; other fields are kept", async () => {
       ok(await db("manager1").rpc("update_venue_ingredient", { _vi: rum(), _fields: { supplier_id: supplierId.get("a2") } }));
-      expect(await costRow(rum())).toEqual({ supplier_id: supplierId.get("a2"), supplier: "Inv Supplier" });
+      expect(await costRow(rum())).toEqual({ supplier_id: supplierId.get("a2"), supplier: null });
       ok(await db("manager1").rpc("update_venue_ingredient", { _vi: rum(), _fields: { supplier_id: null } }));
       expect((await costRow(rum())).supplier_id).toBeNull();
       ok(await db("admin").rpc("update_venue_ingredient", { _vi: rum(), _fields: { supplier_id: supplierId.get("a1") } }));
-      expect(await costRow(rum())).toEqual({ supplier_id: supplierId.get("a1"), supplier: "Inv Supplier" });
+      expect(await costRow(rum())).toEqual({ supplier_id: supplierId.get("a1"), supplier: null });
+    });
+    // 0024 (Ruling 22): the old free-text supplier only fed the move. Choosing a supplier, or clearing it, clears that text, so it can't disagree with the link at the drop
+    // and a later move can't re-link an item a manager unlinked. Old text is written here with the service key, as the old code would have left it.
+    it("choosing or clearing a supplier clears the item's old supplier text", async () => {
+      must(await service().from("venue_ingredient_costs").update({ supplier: "Old Text Co" }).eq("venue_ingredient_id", rum()).select("venue_ingredient_id"), "old text");
+      ok(await db("manager1").rpc("update_venue_ingredient", { _vi: rum(), _fields: { supplier_id: supplierId.get("a2") } }));
+      expect(await costRow(rum())).toEqual({ supplier_id: supplierId.get("a2"), supplier: null });
+      must(await service().from("venue_ingredient_costs").update({ supplier: "Old Text Co" }).eq("venue_ingredient_id", rum()).select("venue_ingredient_id"), "old text");
+      ok(await db("manager1").rpc("update_venue_ingredient", { _vi: rum(), _fields: { supplier_id: null } }));
+      expect(await costRow(rum())).toEqual({ supplier_id: null, supplier: null });
+      // Other cost edits leave the text alone.
+      must(await service().from("venue_ingredient_costs").update({ supplier: "Old Text Co" }).eq("venue_ingredient_id", rum()).select("venue_ingredient_id"), "old text");
+      ok(await db("manager1").rpc("update_venue_ingredient", { _vi: rum(), _fields: { item_code: "INV-004" } }));
+      expect((await costRow(rum())).supplier).toBe("Old Text Co");
+      ok(await db("admin").rpc("update_venue_ingredient", { _vi: rum(), _fields: { supplier_id: supplierId.get("a1") } }));
+      expect(await costRow(rum())).toEqual({ supplier_id: supplierId.get("a1"), supplier: null });
     });
     it("refuses another organisation's supplier, a missing one and a malformed id", async () => {
       for (const s of [supplierId.get("b1"), crypto.randomUUID(), "not-a-uuid", 5]) code(await db("manager1").rpc("update_venue_ingredient", { _vi: rum(), _fields: { supplier_id: s } }), "22023");
