@@ -7,7 +7,7 @@ import { fromCrossJSON, toJSONAsync } from "seroval";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { DENIED_MESSAGE, ORDER_CONFLICT_MESSAGE } from "@/lib/inventory";
-import { INVENTORY_COST_MARKERS, isTestProjectUrl, PURCHASING_MARKERS, TEST_COST_MARKERS, TEST_COCKTAIL, accountByKey, testAccounts, testPassword, venueNames } from "./rbac-fixtures";
+import { INVENTORY_COST_MARKERS, isTestProjectUrl, PURCHASING_MARKERS, TEST_COST_MARKERS, TEST_COCKTAIL, TEST_INGREDIENT, accountByKey, testAccounts, testPassword, venueNames } from "./rbac-fixtures";
 
 // Opt-in: the real served path of a production build, over HTTP: middleware, validators and the lazy *.server imports. scripts/smoke-served.ts starts the server and runs this.
 const base = process.env["SMOKE_BASE_URL"];
@@ -20,7 +20,7 @@ if (base && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(base)) throw new Err
 
 type FnName = "listUsers" | "getVenueBar" | "submitRequest" | "setStaffRole" | "getPublicMenu" | "getCatalogue" | "getOverview" | "getHistory" | "getPendingRequests" | "requestStockItem" | "reviewStockItem" | "adjustStock" | "setStockMinimum"
   | "addVenueIngredientDirect" | "updateVenueIngredient" | "setStockPar" | "setItemSupplier" | "getSuppliers" | "getVenueSuppliers" | "getSuggestions" | "getOrders" | "getOrder" | "getOnOrder" | "getSpend" | "getRequestLines"
-  | "createPurchaseOrder" | "setOrderLines" | "sendPurchaseOrder" | "cancelPurchaseOrder" | "receivePurchaseOrder" | "reviewRequestLine";
+  | "createPurchaseOrder" | "setOrderLines" | "sendPurchaseOrder" | "cancelPurchaseOrder" | "closePurchaseOrder" | "receivePurchaseOrder" | "reviewRequestLine";
 
 describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server, on the test project", () => {
   const fnIds = new Map<string, string>();
@@ -52,6 +52,10 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
   };
   const result = <T,>(r: { status: number; text: string }): T => {
     expect(r.status, r.text.slice(0, 300)).toBe(200);
+    // An error can't be deserialised here (the build's error plugin isn't loaded), so a refusal is reported by its message.
+    const { k, v } = (JSON.parse(r.text) as { p: { k?: string[]; v?: { s?: { message?: { s: string } } }[] } }).p;
+    const message = k && v ? v[k.indexOf("error")]?.s?.message?.s : undefined;
+    if (message !== undefined) throw new Error(`Refused: ${message}`);
     return (fromCrossJSON(JSON.parse(r.text), { refs: new Map() }) as { result: T }).result;
   };
   const token = (k: string) => tokens.get(k)!;
@@ -223,6 +227,8 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
     const items = new Map<string, { id: string; name: string }>();
     const orders = new Map<string, string>(); // role -> order id
     const placers = ["admin", "manager1", "supervisor1"] as const;
+    // The delivered price as a number on the wire (a bare "4.5" also turns up inside timestamps).
+    const DELIVERED = `"s":4.5}`;
     type RequestLine = { id: string; requestId: string; venueIngredientId: string | null; status: string; qtyApproved: number | null };
     type Suggested = { venueIngredientId: string; qty: number; suggested: number; requested: number; requestLines: { id: string }[] };
     type OrderDetail = { order: { id: string; status: string; version: number; venueId: string; value: number | null }; lines: { id: string; venueIngredientId: string; qtyOrdered: number; qtyReceived: number; expectedPrice: number | null; unit: string | null }[]; venueSupplier: { accountNumber: string | null } | null };
@@ -256,52 +262,69 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
       }
     });
 
-    it.each(placers)("%s: a request is reviewed, then an order is created, filled, sent and received with a new price", async (k) => {
+    // The basket only offers ingredients of the venue's menus, so the Bartender asks for the menu's Test Gin. Its line rides on the same order with nothing delivered,
+    // and the order is then closed, so Test Gin's stock and price never move.
+    it.each(placers)("%s: a request is reviewed; an order is created, filled, sent, part received with a new price and closed", async (k) => {
       const item = items.get(k)!;
       const me = accountByKey(k).email;
+      const catalogue = async () => result<(Row & { supplierId?: string | null })[]>(await call("getCatalogue", { token: token("manager1"), data: { venueId: venue.one } }));
+      const gin = (await catalogue()).find((r) => r.name === TEST_INGREDIENT.name)!;
+      expect(gin.supplierId).toBe(supplierA);
       // A Bartender asks for 2; the request line matches the venue's item.
-      const sent = result<{ id: string; duplicate: boolean }>(await call("submitRequest", { token: token("bartender1"), data: { lines: [{ kind: "ingredient", id: item.name, qty: 2 }], notes: "", clientKey: `smoke-pur-${k}-${run}` } }));
-      const readLines = async () => result<RequestLine[]>(await call("getRequestLines", { token: token(k), data: { scope: `venue:${venue.one}` } })).filter((l) => l.requestId === sent.id);
-      const [line] = await readLines();
-      expect(line).toMatchObject({ venueIngredientId: item.id, status: "pending" });
+      const sent = result<{ id: string; duplicate: boolean }>(await call("submitRequest", { token: token("bartender1"), data: { lines: [{ kind: "ingredient", id: TEST_INGREDIENT.name, qty: 2 }], notes: "", clientKey: `smoke-pur-${k}-${run}` } }));
+      const readLine = async () => result<RequestLine[]>(await call("getRequestLines", { token: token(k), data: { scope: `venue:${venue.one}` } })).find((l) => l.requestId === sent.id)!;
+      const line = await readLine();
+      expect(line).toMatchObject({ venueIngredientId: gin.id, status: "pending" });
       // The Super Admin reads every venue's requests but can't review them (spec 3); the Venue Manager reviews in their place.
-      if (k === "admin") await refused(await call("reviewRequestLine", { token: token("admin"), data: { lineId: line!.id, approve: true } }), DENIED_MESSAGE);
-      result<unknown>(await call("reviewRequestLine", { token: token(k === "admin" ? "manager1" : k), data: { lineId: line!.id, approve: true, quantity: 3 } }));
-      expect((await readLines())[0]).toMatchObject({ status: "approved", qtyApproved: 3 });
+      if (k === "admin") await refused(await call("reviewRequestLine", { token: token("admin"), data: { lineId: line.id, approve: true } }), DENIED_MESSAGE);
+      result<unknown>(await call("reviewRequestLine", { token: token(k === "admin" ? "manager1" : k), data: { lineId: line.id, approve: true, quantity: 3 } }));
+      expect(await readLine()).toMatchObject({ status: "approved", qtyApproved: 3 });
 
-      // Suggestions: par 6 − 1 in stock = 5, plus the 3 approved.
-      const sug = result<{ lines: Suggested[] }>(await call("getSuggestions", { token: token(k), data: { venueId: venue.one, supplierId: supplierA } })).lines.find((l) => l.venueIngredientId === item.id)!;
-      expect([sug.suggested, sug.requested, sug.qty, sug.requestLines.map((r) => r.id)]).toEqual([5, 3, 8, [line!.id]]);
+      // Suggestions: the new item's par 6 − 1 in stock = 5; Test Gin for the approved request (with any other approved line for it).
+      const sug = result<{ lines: Suggested[] }>(await call("getSuggestions", { token: token(k), data: { venueId: venue.one, supplierId: supplierA } })).lines;
+      const mine = sug.find((l) => l.venueIngredientId === item.id)!;
+      expect([mine.suggested, mine.requested, mine.qty]).toEqual([5, 0, 5]);
+      const asked = sug.find((l) => l.venueIngredientId === gin.id)!;
+      expect(asked.requestLines.map((r) => r.id)).toContain(line.id);
 
       const orderId = result<string>(await call("createPurchaseOrder", { token: token(k), data: { venueId: venue.one, supplierId: supplierA } }));
       orders.set(k, orderId);
-      expect(result<number>(await call("setOrderLines", { token: token(k), data: { orderId, version: 1, lines: [{ venueIngredientId: item.id, qty: sug.qty, requestLineIds: [line!.id] }] } }))).toBe(2);
+      const lines = [{ venueIngredientId: item.id, qty: mine.qty }, { venueIngredientId: gin.id, qty: asked.qty, requestLineIds: asked.requestLines.map((r) => r.id) }];
+      expect(result<number>(await call("setOrderLines", { token: token(k), data: { orderId, version: 1, lines } }))).toBe(2);
       let o = (await order(k, orderId))!;
-      expect(o.order).toMatchObject({ status: "draft", version: 2, venueId: venue.one, value: 32 });
-      expect(o.lines.map((l) => [l.venueIngredientId, l.qtyOrdered, l.expectedPrice, l.unit])).toEqual([[item.id, 8, 4, "700ml"]]);
+      expect(o.order).toMatchObject({ status: "draft", version: 2, venueId: venue.one });
+      const mineLine = o.lines.find((l) => l.venueIngredientId === item.id)!;
+      const ginLine = o.lines.find((l) => l.venueIngredientId === gin.id)!;
+      expect([mineLine.qtyOrdered, mineLine.expectedPrice, mineLine.unit]).toEqual([5, 4, "700ml"]);
+      expect(ginLine.expectedPrice).toBe(gin.price);
+      expect(o.order.value).toBeCloseTo(5 * 4 + asked.qty * gin.price!, 6);
       expect(o.venueSupplier?.accountNumber).toBe("PUR-ACC-001");
       expect(result<number>(await call("sendPurchaseOrder", { token: token(k), data: { orderId, version: 2 } }))).toBe(3);
-      expect(result<Record<string, number>>(await call("getOnOrder", { token: token(k), data: { venueId: venue.one } }))[item.id]).toBe(8);
-      expect((await readLines())[0]?.status).toBe("ordered");
+      expect(result<Record<string, number>>(await call("getOnOrder", { token: token(k), data: { venueId: venue.one } }))[item.id]).toBe(5);
+      expect((await readLine()).status).toBe("ordered");
 
-      // A stale version is refused; the delivery arrives in full at 4.50, and a retry with the same client key returns the same receipt.
-      const orderLine = o.lines[0]!.id;
-      const receive = (version: number) => call("receivePurchaseOrder", { token: token(k), data: { orderId, version, clientKey: `smoke-pur-rcv-${k}-${run}`, lines: [{ orderLineId: orderLine, qty: 8, price: 4.5 }] } });
+      // A stale version is refused. The new item arrives in full at 4.50, Test Gin doesn't come; a retry with the same client key returns the same receipt.
+      const receive = (version: number) => call("receivePurchaseOrder", { token: token(k), data: { orderId, version, clientKey: `smoke-pur-rcv-${k}-${run}`, lines: [{ orderLineId: mineLine.id, qty: 5, price: 4.5 }, { orderLineId: ginLine.id, qty: 0 }] } });
       await refused(await receive(2), ORDER_CONFLICT_MESSAGE);
       const receipt = result<string>(await receive(3));
       expect(result<string>(await receive(3))).toBe(receipt);
       o = (await order(k, orderId))!;
-      expect(o.order.status).toBe("received");
-      expect(o.lines[0]).toMatchObject({ qtyReceived: 8 });
-      expect((await readLines())[0]?.status).toBe("received");
+      expect(o.order).toMatchObject({ status: "part_received", version: 4 });
+      expect(o.lines.find((l) => l.id === mineLine.id)).toMatchObject({ qtyReceived: 5 });
+      expect((await readLine()).status).toBe("ordered");
+      // "The rest isn't coming": closing receives the order and the request line.
+      expect(result<number>(await call("closePurchaseOrder", { token: token(k), data: { orderId, version: 4 } }))).toBe(5);
+      expect((await order(k, orderId))!.order.status).toBe("received");
+      expect((await readLine()).status).toBe("received");
 
-      // Stock 1 + 8, price 4.50, history naming whoever received it; spend counts the delivery.
-      const row = result<Row[]>(await call("getCatalogue", { token: token("manager1"), data: { venueId: venue.one } })).find((r) => r.id === item.id)!;
-      expect([row.qty, row.price]).toEqual([9, 4.5]);
+      // Stock 1 + 5 and price 4.50 on the new item, history naming whoever received it; Test Gin unchanged; spend counts the delivery.
+      const after = await catalogue();
+      expect(after.filter((r) => r.id === item.id).map((r) => [r.qty, r.price])).toEqual([[6, 4.5]]);
+      expect(after.filter((r) => r.id === gin.id).map((r) => [r.qty, r.price])).toEqual([[gin.qty, gin.price]]);
       const h = result<{ reason: string; actorEmail: string }[]>(await call("getHistory", { token: token("manager1"), data: { venueIngredientId: item.id } }));
       expect(h.filter((m) => m.reason === "delivery" || m.reason === "price").map((m) => [m.reason, m.actorEmail]).sort()).toEqual([["delivery", me], ["price", me]]);
       const spend = result<{ venueId: string; qty: number; price: number | null }[]>(await call("getSpend", { token: token(k), data: { scope: `venue:${venue.one}` } }));
-      expect(spend.some((l) => l.venueId === venue.one && l.qty === 8 && l.price === 4.5)).toBe(true);
+      expect(spend.some((l) => l.venueId === venue.one && l.qty === 5 && l.price === 4.5)).toBe(true);
       expect(result<{ id: string }[]>(await call("getOrders", { token: token(k), data: { scope: `venue:${venue.one}` } })).some((x) => x.id === orderId)).toBe(true);
     });
 
@@ -314,24 +337,31 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
       for (const [fn, data] of reads) {
         const r = await call(fn, { token: token(k), data });
         expect(errorOf(r), fn).toBe(DENIED_MESSAGE);
-        for (const m of [...PURCHASING_MARKERS, "4.5"]) expect(r.text, fn).not.toContain(m);
+        for (const m of [...PURCHASING_MARKERS, DELIVERED]) expect(r.text, fn).not.toContain(m);
       }
       await refused(await call("createPurchaseOrder", { token: token(k), data: { venueId: venue.one, supplierId: supplierA } }), DENIED_MESSAGE);
       await refused(await call("sendPurchaseOrder", { token: token(k), data: { orderId, version: 1 } }), DENIED_MESSAGE);
       await refused(await call("receivePurchaseOrder", { token: token(k), data: { orderId, version: 4, clientKey: `smoke-pur-no-${k}-${run}`, lines: [{ orderLineId: crypto.randomUUID(), qty: 1 }] } }), DENIED_MESSAGE);
       await refused(await call("setStockPar", { token: token(k), data: { venueIngredientId: items.get("manager1")!.id, par: 9 } }), DENIED_MESSAGE);
-      // Their own catalogue, stock and bar after the deliveries: no price, supplier or account detail anywhere.
-      for (const r of [
-        await call("getCatalogue", { token: token(k), data: { venueId: venue.one } }),
-        await call("getOverview", { token: token(k), data: { scope: "all" } }),
-        await call("getVenueBar", { token: token(k) }),
-        await call("getHistory", { token: token(k), data: { venueIngredientId: items.get("manager1")!.id } }),
-      ]) {
+      // Their own catalogue, stock and bar after the deliveries: no cost field, and no price, supplier or account detail anywhere. (The bar keeps its key names,
+      // e.g. a recipe line's supplier, which every role sees, so it is checked by value: the delivered price and the markers.)
+      const bar = await call("getVenueBar", { token: token(k) });
+      for (const m of [...PURCHASING_MARKERS, ...INVENTORY_COST_MARKERS, DELIVERED]) expect(bar.text).not.toContain(m);
+      for (const r of [await call("getCatalogue", { token: token(k), data: { venueId: venue.one } }), await call("getOverview", { token: token(k), data: { scope: "all" } })]) {
         expect(r.status).toBe(200);
         expect(r.text).not.toMatch(/"(price|supplier|supplierId|itemCode|referencePrice|expectedPrice|invoicePrice|accountNumber)"/);
-        for (const m of [...PURCHASING_MARKERS, ...INVENTORY_COST_MARKERS]) expect(r.text).not.toContain(m);
+        for (const m of [...PURCHASING_MARKERS, ...INVENTORY_COST_MARKERS, DELIVERED]) expect(r.text).not.toContain(m);
       }
-      expect(result<Row[]>(await call("getCatalogue", { token: token(k), data: { venueId: venue.one } })).find((x) => x.id === items.get("manager1")!.id)?.qty).toBe(9);
+      expect(result<Row[]>(await call("getCatalogue", { token: token(k), data: { venueId: venue.one } })).find((x) => x.id === items.get("manager1")!.id)?.qty).toBe(6);
+    });
+
+    // Spec 3: prices and supplier details never reach Bartenders or Viewers from the server. The delivered item's history holds a delivery and a price change.
+    it.each(["bartender1", "viewer1"])("%s's stock history of a delivered item carries no price and no supplier", async (k) => {
+      const h = await call("getHistory", { token: token(k), data: { venueIngredientId: items.get("manager1")!.id } });
+      const rows = result<{ reason: string; note: string | null }[]>(h);
+      expect(rows.some((m) => m.reason === "delivery")).toBe(true);
+      for (const m of rows) expect(m.note ?? "", m.reason).not.toMatch(/price \d|Pur Supplier|4\.5/);
+      for (const m of [...PURCHASING_MARKERS, ...INVENTORY_COST_MARKERS]) expect(h.text).not.toContain(m);
     });
 
     it.each(["manager2", "supervisor2"])("%s, at another venue and brand, can't see or touch Test One's orders, requests or suppliers", async (k) => {
