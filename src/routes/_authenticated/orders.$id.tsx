@@ -58,22 +58,32 @@ function OrderView({ detail }: { detail: OrderDetail }) {
   const [receiving, setReceiving] = useState(false);
   const reload = () => qc.invalidateQueries({ queryKey: ["purchasing"] });
 
-  /** Runs one order write. A conflict says so and reloads the order (the page then starts again from what is stored); any other error keeps what was typed. */
-  const run = async (what: string, done: string, f: () => Promise<unknown>) => {
+  /** Runs a sequence of order writes. A conflict says so and reloads the order (the page then starts again from what is stored). Any other error keeps what was typed,
+   *  unless an earlier write in the sequence already succeeded (Mark as sent saves the lines first): the stored version has moved on, so the order is reloaded at it,
+   *  with the server's error still shown, and the next write uses the new version instead of failing as a false conflict. */
+  const run = async (what: string, done: string, f: (wrote: () => void) => Promise<unknown>) => {
     setBusy(what);
+    let written = false;
     try {
-      await f();
+      await f(() => { written = true; });
       toast.success(done);
       setConfirming("");
       await reload();
     } catch (e) {
       if (isOrderConflict(e)) { toast.error("This order changed", { description: (e as Error).message }); await reload(); }
-      else toast.error(`${what} failed`, { description: (e as Error).message });
+      else {
+        toast.error(`${what} failed`, { description: `${(e as Error).message}${written ? " The lines were saved; the order has been reloaded." : ""}` });
+        if (written) await reload();
+      }
     } finally { setBusy(""); }
   };
   const saveLines = () => linesFn({ data: { orderId: order.id, version: order.version, lines: draftInput(lines) } });
   const save = () => run("Save", "Draft saved", saveLines);
-  const send = () => run("Send", "Order marked as sent", async () => sendFn({ data: { orderId: order.id, version: await saveLines() } }));
+  const send = () => run("Send", "Order marked as sent", async (wrote) => {
+    const version = await saveLines();
+    wrote();
+    await sendFn({ data: { orderId: order.id, version } });
+  });
   const cancel = () => run("Cancel", "Order cancelled", () => cancelFn({ data: { orderId: order.id, version: order.version } }));
   const close = () => run("Close", "Order closed: the rest isn't coming", () => closeFn({ data: { orderId: order.id, version: order.version } }));
 

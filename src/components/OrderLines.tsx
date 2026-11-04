@@ -29,6 +29,7 @@ export const draftReady = (lines: readonly DraftLine[]) => lines.every((l) => !q
 export const draftInput = (lines: readonly DraftLine[]): OrderLineInput[] => lines.map((l) => ({ venueIngredientId: l.venueIngredientId, qty: Number(l.qty), requestLineIds: l.requestLineIds }));
 export const draftText = (lines: readonly DraftLine[]) => lines.map((l) => ({ itemCode: l.itemCode, product: l.product, name: l.name, qtyOrdered: Number(l.qty) || 0, unit: l.unit }));
 
+export const NO_ITEMS = "This supplier has no items on this venue's list. Link them on the Ingredients page.";
 const unitOf = (u: string | null) => (u ? ` × ${u}` : "");
 const stockLine = (i: SuggestItem | undefined, onOrder: number | undefined) => {
   if (!i) return null;
@@ -62,6 +63,8 @@ export function OrderLines({ venueId, supplierId, lines, onChange, showCosts, di
     return free.length ? [{ sg, free }] : [];
   });
   const matches = find.trim() ? (q.data?.items ?? []).filter((i) => !onIt.has(i.venueIngredientId) && [i.name, i.product ?? "", i.itemCode ?? ""].some((x) => x.toLowerCase().includes(find.trim().toLowerCase()))).slice(0, 20) : [];
+  // The supplier supplies none of this venue's active items: there is nothing to add until items are linked to it.
+  const noItems = !!q.data && q.data.items.length === 0;
   const totals = orderTotals(current.map((l) => ({ qty: Number(l.qty) || 0, unit: l.unit, price: l.price })));
 
   const set = (vi: string, f: (l: DraftLine) => DraftLine) => onChange(current.map((l) => (l.venueIngredientId === vi ? f(l) : l)));
@@ -79,7 +82,7 @@ export function OrderLines({ venueId, supplierId, lines, onChange, showCosts, di
       <section className="panel overflow-x-auto">
         <h2 className="label mb-2">On this order</h2>
         {current.length === 0
-          ? <p className="text-sm text-muted-foreground">No lines yet. Nothing from this supplier is below its minimum or requested; add items below.</p>
+          ? <p className="text-sm text-muted-foreground">{noItems ? NO_ITEMS : "No lines yet. Nothing from this supplier is below its minimum or requested; add items below."}</p>
           : (
             <table className="w-full text-sm">
               <thead><tr className="text-left text-xs text-muted-foreground"><th className="py-1 font-normal">Item</th><th className="font-normal">Quantity</th>{showCosts && <th className="text-right font-normal">Expected</th>}<th /></tr></thead>
@@ -131,6 +134,7 @@ export function OrderLines({ venueId, supplierId, lines, onChange, showCosts, di
         </section>
       )}
 
+      {!noItems && (
       <section className="panel">
         <h2 className="label mb-2">Add another item from this supplier</h2>
         <input className="field w-full" placeholder="Find by name, product or code…" aria-label="Find an item to add" disabled={disabled} value={find} onChange={(e) => setFind(e.target.value)} />
@@ -146,6 +150,7 @@ export function OrderLines({ venueId, supplierId, lines, onChange, showCosts, di
           </ul>
         )}
       </section>
+      )}
     </div>
   );
 }

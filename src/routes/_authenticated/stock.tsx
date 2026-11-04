@@ -4,15 +4,14 @@ import { useServerFn } from "@tanstack/react-start";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { PageTitle } from "@/components/AppNav";
-import { VenuePicker } from "@/components/VenuePicker";
+import { usePickerData, VenuePicker } from "@/components/VenuePicker";
 import { StockHistory } from "@/components/StockHistory";
 import { PendingRequests } from "@/components/PendingRequests";
 import { RequestItemDialog, type RequestTarget } from "@/components/RequestItemDialog";
 import { meta } from "@/lib/meta";
-import { supabase } from "@/integrations/supabase/client";
 import { adjustStock, getCatalogue, getOverview, setStockMinimum } from "@/lib/inventory.functions";
 import { byIngredient, isConflict, parseScope, scopeParam, summarise, type CatalogueRow, type OverviewRow, type OverviewTotals, type VenueScope } from "@/lib/inventory";
-import { scopeLabel, venueRowsOf, type PickerOrg, type PickerVenue } from "@/lib/venue-picker";
+import { scopeLabel, venueRowsOf } from "@/lib/venue-picker";
 import { money, useStore, useVenue } from "@/lib/store";
 import { can } from "@/lib/permissions";
 import { STOCK_STATUSES, stockStatus, stockStatusLabel, stockValue, type StockStatus } from "@/lib/stock";
@@ -40,19 +39,7 @@ function Stock() {
   const scope: VenueScope | null = isAdmin ? requested : myVenue ? { kind: "venue", id: myVenue.id } : null;
   const choose = (s: VenueScope) => void navigate({ search: { venue: scopeParam(s) } });
 
-  const pickerQ = useQuery({
-    queryKey: ["picker", "venues"], enabled: isAdmin,
-    queryFn: async () => {
-      const [v, o] = await Promise.all([
-        supabase.from("venues").select("id, name, organisation_id").is("deleted_at", null).order("name"),
-        (supabase as any).from("organisations").select("id, name").order("name"),
-      ]);
-      if (v.error) throw v.error;
-      if (o.error) throw o.error;
-      return { venues: v.data.map((x): PickerVenue => ({ id: x.id, name: x.name, organisationId: x.organisation_id })), orgs: o.data as PickerOrg[] };
-    },
-  });
-  const orgs = pickerQ.data?.orgs ?? [], venues = pickerQ.data?.venues ?? [];
+  const { q: pickerQ, orgs, venues } = usePickerData(isAdmin);
 
   if (!scope) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Your account isn't linked to a venue yet. Ask the admin to add you.</p></main>;
   const label = isAdmin ? scopeLabel(scope, orgs, venues) : myVenue?.name ?? "Your venue";

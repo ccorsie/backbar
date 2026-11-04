@@ -8,6 +8,7 @@ import { NoVenue, PurchasingGate } from "@/components/PurchasingGate";
 import { CopyPrint, draftInput, draftReady, draftText, OrderLines, OrderPrint, SupplierDetails, type DraftLine } from "@/components/OrderLines";
 import { usePickerData, VenuePicker } from "@/components/VenuePicker";
 import { meta } from "@/lib/meta";
+import { isOrderConflict } from "@/lib/purchasing";
 import { parseScope, scopeParam, type VenueScope } from "@/lib/inventory";
 import { createPurchaseOrder, getSuppliers, getVenueSuppliers, sendPurchaseOrder, setOrderLines } from "@/lib/purchasing.functions";
 import { useVenue } from "@/lib/store";
@@ -88,7 +89,7 @@ function NewOrderPage() {
   );
 }
 
-/** The new order's lines. Nothing is stored until Save draft or Mark as sent, so leaving the page leaves no empty draft behind. */
+/** The new order's lines. Nothing is stored until Save draft or Mark as sent, so leaving the page leaves no empty draft behind (unless saving its lines failed after the draft was made). */
 function Draft({ venueId, venueName, supplier, account, showCosts }: { venueId: string; venueName: string; supplier: { id: string; name: string; phone: string | null; email: string | null; website: string | null }; account: Parameters<typeof SupplierDetails>[0]["account"]; showCosts: boolean }) {
   const qc = useQueryClient();
   const navigate = Route.useNavigate();
@@ -97,22 +98,33 @@ function Draft({ venueId, venueName, supplier, account, showCosts }: { venueId: 
   const [busy, setBusy] = useState<"" | "save" | "send">("");
   const text = { supplierName: supplier.name, accountNumber: account?.accountNumber, venueName, lines: draftText(lines ?? []) };
 
+  // The draft made by an earlier attempt whose lines weren't saved (still version 1): a retry saves the lines onto it rather than making a second draft.
+  const [created, setCreated] = useState<string | null>(null);
+
   const save = async (send: boolean) => {
     if (!lines) return;
     setBusy(send ? "send" : "save");
-    let orderId: string | null = null;
+    let orderId = created, linesSaved = false;
     try {
-      orderId = await createFn({ data: { venueId, supplierId: supplier.id } });
+      if (!orderId) { orderId = await createFn({ data: { venueId, supplierId: supplier.id } }); setCreated(orderId); }
       let version = 1;
       if (lines.length) version = await linesFn({ data: { orderId, version, lines: draftInput(lines) } });
+      linesSaved = true;
       if (send) await sendFn({ data: { orderId, version } });
       toast.success(send ? "Order marked as sent" : "Draft saved", { description: send ? "Send it to the supplier the usual way: Copy order or Print." : undefined });
       void qc.invalidateQueries({ queryKey: ["purchasing"] });
       void navigate({ to: "/orders/$id", params: { id: orderId } });
     } catch (e) {
-      // If the draft was made but a later step failed, open it so nothing is lost and the step can be retried there.
-      toast.error(send ? "Not sent" : "Not saved", { description: `${(e as Error).message}${orderId ? " The draft was kept; check its lines and try again." : ""}` });
-      if (orderId) { void qc.invalidateQueries({ queryKey: ["purchasing"] }); void navigate({ to: "/orders/$id", params: { id: orderId } }); }
+      const message = (e as Error).message;
+      if (orderId && (linesSaved || isOrderConflict(e))) {
+        // The lines are stored (only sending failed), or the draft changed elsewhere: open the draft, where the step can be retried from what is stored.
+        toast.error(send ? "Not sent" : "Not saved", { description: `${message} The draft was saved; it is open now.` });
+        void qc.invalidateQueries({ queryKey: ["purchasing"] });
+        void navigate({ to: "/orders/$id", params: { id: orderId } });
+      } else {
+        // Nothing, or only an empty draft, was stored: keep the typed lines here so pressing again saves them (onto that draft).
+        toast.error(send ? "Not sent" : "Not saved", { description: `${message}${orderId ? " The draft was made but its lines weren't saved. Your lines are kept here: press the button again." : ""}` });
+      }
     } finally { setBusy(""); }
   };
 
