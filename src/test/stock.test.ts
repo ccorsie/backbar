@@ -152,6 +152,12 @@ describe("venue stock access", () => {
     expect(snapshotBasket(view(aberdeen, []), [line])[0]?.name).toBe("House Red");
     expect(() => snapshotBasket(view(leeds, []), [line])).toThrow();
   });
+  it("staff can request any item on their own stock list, even one no recipe uses", () => {
+    const line = { kind: "ingredient" as const, id: "Aperol", qty: 2 };
+    expect(view(aberdeen, []).ingredients.map((i) => i.name)).not.toContain("Aperol");
+    expect(snapshotBasket(view(aberdeen, []), [line])).toEqual([{ kind: "ingredient", id: "Aperol", name: "Aperol", qty: 2, detail: "Other · 1x70cl" }]);
+    expect(() => snapshotBasket(view(leeds, []), [line])).toThrow();
+  });
   it("keeps prices, suppliers and item codes for roles that see costs, in the ingredients only", () => {
     const stocked = { ...bar, ingredients: bar.ingredients.map((i) => ({ ...i, supplier: "Tan&Ns", itemCode: "X-1" })) };
     const v = venueView(stocked, ["Classics", "AMM"], aberdeen, { costs: true, stock: venueStock(catalogue.aberdeen, { costs: true }) });

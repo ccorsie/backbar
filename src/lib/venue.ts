@@ -73,8 +73,11 @@ export function snapshotBasket(view: State, lines: BasketLine[]): RequestItem[] 
       return { kind: "wine", id: w.id, name: wineLabel(w), qty, detail: `${w.section} · ${wineOrigin(w)}` };
     }
     const i = view.ingredients.find((x) => x.name === l.id);
-    if (!i) throw new Error("An item in your basket is no longer available to your venue.");
-    return { kind: "ingredient", id: i.name, name: i.name, qty, detail: i.bottleMl ? `${i.category} · ${i.bottleMl}ml` : i.category };
+    if (i) return { kind: "ingredient", id: i.name, name: i.name, qty, detail: i.bottleMl ? `${i.category} · ${i.bottleMl}ml` : i.category };
+    // Anything else active on the venue's own stock list (added from the Stock page), even if no recipe uses it.
+    const r = view.venueStock?.rows.find((x) => x.name === l.id);
+    if (!r) throw new Error("An item in your basket is no longer available to your venue.");
+    return { kind: "ingredient", id: r.name, name: r.name, qty, detail: r.unit ? `${r.category} · ${r.unit}` : r.category };
   });
 }
 

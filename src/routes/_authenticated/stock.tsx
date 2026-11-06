@@ -15,6 +15,7 @@ import { byIngredient, isConflict, parseScope, scopeParam, summarise, type Catal
 import { scopeLabel, venueRowsOf } from "@/lib/venue-picker";
 import { money, useStore, useVenue } from "@/lib/store";
 import { can } from "@/lib/permissions";
+import { addToSavedBasket } from "@/lib/basket";
 import { STOCK_STATUSES, stockStatus, stockStatusLabel, stockValue, type StockStatus } from "@/lib/stock";
 
 export const Route = createFileRoute("/_authenticated/stock")({
@@ -141,10 +142,17 @@ function Overview({ scope, onPick }: { scope: VenueScope; onPick: (s: VenueScope
 
 // ---- One venue ----
 function VenueStockTable({ venueId, venueName }: { venueId: string; venueName: string }) {
-  const { role } = Route.useRouteContext();
+  const { role, user, isAdmin } = Route.useRouteContext();
   const s = useStore();
   const qc = useQueryClient();
   const showCosts = can(role, "seeCosts"), editor = can(role, "editStock"), approver = can(role, "reviewRequests"), buyer = can(role, "placeOrders");
+  // The basket sends a request from the person's own venue, so it's for venue staff only (not the Super Admin, who has none).
+  const basket = !isAdmin && can(role, "submitRequests");
+  const navigate = Route.useNavigate();
+  const toBasket = (r: CatalogueRowV) => {
+    const n = addToSavedBasket(user.id, "ingredient", r.name);
+    toast.success(`${r.name} added to basket`, { description: n > 1 ? `${n} in your basket.` : undefined, action: { label: "View basket", onClick: () => void navigate({ to: "/basket" }) } });
+  };
   const catalogueFn = useServerFn(getCatalogue), adjustFn = useServerFn(adjustStock), minimumFn = useServerFn(setStockMinimum), parFn = useServerFn(setStockPar), onOrderFn = useServerFn(getOnOrder);
   const key = ["inventory", "catalogue", venueId];
   const catalogue = useQuery({ queryKey: key, queryFn: () => catalogueFn({ data: { venueId } }) });
@@ -279,6 +287,7 @@ function VenueStockTable({ venueId, venueName }: { venueId: string; venueName: s
                       {buyer && <td className="whitespace-nowrap py-2 pr-3">{onOrder.isError ? <span className="text-xs text-destructive" title={(onOrder.error as Error).message}>Couldn't load</span> : due(r)}</td>}
                       {showCosts && <td className="py-2 text-right">{money(rowValue(r), s)}</td>}
                       <td className="whitespace-nowrap py-2 pl-3 text-right">
+                        {basket && <button className="btn-ghost mr-1 py-1" aria-label={`Add ${r.name} to basket`} onClick={() => toBasket(r)}>+ Basket</button>}
                         {!editor && <button className="btn-ghost mr-1 py-1" onClick={() => setDialog({ existing: { id: r.id, name: r.name, product: r.product, unit: r.unit } })}>Request change</button>}
                         <button className="btn-ghost py-1" onClick={() => setHistory({ id: r.id, name: r.name })}>History</button>
                       </td>

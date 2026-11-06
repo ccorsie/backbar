@@ -7,6 +7,7 @@ import { meta } from "@/lib/meta";
 import { useStore, useVenue } from "@/lib/store";
 import { submitRequest } from "@/lib/venues.functions";
 import type { BasketLine } from "@/lib/venue";
+import { addLine, basketKey } from "@/lib/basket";
 import { announceBarChange } from "@/lib/live";
 import { can } from "@/lib/permissions";
 import { wineLabel } from "@/lib/wines";
@@ -23,7 +24,7 @@ function Basket() {
   const s = useStore();
   const venue = useVenue();
   const send = useServerFn(submitRequest);
-  const storeKey = `backbar-basket-${user.id}`;
+  const storeKey = basketKey(user.id);
   const [lines, setLines] = useState<BasketLine[]>([]);
   const [notes, setNotes] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -41,7 +42,7 @@ function Basket() {
   if (!venue) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Your account isn't linked to a venue yet. Ask the admin to add you.</p></main>;
   if (!can(role, "submitRequests")) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Your role can view menus but can't submit requests.</p></main>;
 
-  const add = (kind: BasketLine["kind"], id: string) => { setDone(null); setLines((ls) => ls.some((l) => l.kind === kind && l.id === id) ? ls.map((l) => l.kind === kind && l.id === id ? { ...l, qty: l.qty + 1 } : l) : [...ls, { kind, id, qty: 1 }]); };
+  const add = (kind: BasketLine["kind"], id: string) => { setDone(null); setLines((ls) => addLine(ls, kind, id)); };
   const setQty = (l: BasketLine, qty: number) => setLines((ls) => ls.map((x) => x === l ? { ...x, qty: Math.max(1, Math.min(999, qty || 1)) } : x));
   const nameOf = (l: BasketLine) => {
     if (l.kind === "cocktail") return s.cocktails.find((c) => c.id === l.id)?.name ?? "No longer on menu";
