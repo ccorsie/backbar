@@ -4,8 +4,9 @@ Private cocktail and bar-management web app for a group of UK venues: one admin
 manages recipes, ingredients, menus and venues; venue staff see their own menus,
 keep their own venue's ingredients and stock (what each role may do is in
 `src/lib/permissions.ts`), request new items and send supply requests; Supervisors
-and above order stock from suppliers and receive deliveries; customers see a no-login
-QR menu.
+and above order stock from suppliers and receive deliveries; every venue keeps its
+compliance checks (fridge temperatures, cleaning and the like) on a daily sheet;
+customers see a no-login QR menu.
 
 Back Bar 2.0 continues the original Lovable-built Back Bar independently. Nothing
 is synced to Lovable. Project documentation and work logs live in Notion
@@ -58,6 +59,12 @@ Purchasing adds three more, run the same way: `purchasing.integration.test.ts`
 `purchasing-migrate.integration.test.ts` (the supplier and request data move and
 its checks).
 
+Compliance adds `compliance.integration.test.ts` (every role at its own venue, another
+venue of the brand and another brand: reading, adding, editing, archiving and
+completing checks, templates, photo upload and read, append-only entries, corrections
+and the database's own result), run the same way. Checks it makes are named `cmp …`
+and stay, because entries can't be deleted.
+
 ### Smoke test of a real build
 
 `src/test/served.smoke.test.ts` sends real HTTP requests to a production build
@@ -86,7 +93,7 @@ it. Build it away from the live `.env`, in a throwaway worktree outside the repo
 
 ## Database
 
-- Schema: `drizzle/migrations/0000`–`0017`, `0019`–`0025`, `0027`–`0029` (the User Admin role), applied in order
+- Schema: `drizzle/migrations/0000`–`0017`, `0019`–`0025`, `0027`–`0029` (the User Admin role), `0030`–`0031` (compliance), applied in order
   (`deploy/schema.sql` holds the same for a fresh project). Two files aren't in the
   journal and are applied by hand (read each header first):
   `0018_inventory_switch.sql` was the last step of the inventory switch, applied to
@@ -95,6 +102,14 @@ it. Build it away from the live `.env`, in a throwaway worktree outside the repo
   removes the old ingredients and stock from it, so the inventory migrate script
   can't run after it. `0026_drop_supplier_text.sql` is the last step of purchasing,
   run last of all (see below).
+- Compliance (0030, 0031): checks per venue (tick or reading with a range; daily, weekly,
+  monthly or every N days), an append-only log of entries whose ok/failed result the
+  database works out from the range, brand templates copied onto a brand's venues, and
+  the private `compliance-photos` bucket (images up to 2 MiB under the venue's id).
+  Head office (Super Admin, User Admin) works at every venue; Venue Managers and
+  Supervisors set up their own venue's checks; every role completes them. "Today" is
+  the Europe/London date, and the status rules live in `src/lib/compliance.ts`.
+  Additive: apply 0030 then 0031 and deploy; nothing to move.
 - Purchasing: brand suppliers, each venue's supplier account details, par levels,
   supplier orders with their lines, deliveries (`goods_receipts`) and one line per
   supply-request item (`venue_request_lines`). As with the inventory, every change
