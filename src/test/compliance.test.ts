@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  addDays, checkStatus, dayLabel, dayOfWeek, periodLabel, statusText, doItProblem, groupBySchedule, londonDate, periodOf, previousPeriod, rangeLabel, readingResult, scheduleLabel, summariseStatuses, validateCheckFields,
+  addDays, checkStatus, dayLabel, latestEntry, parseReading, statusWindowStart, dayOfWeek, periodLabel, statusText, doItProblem, groupBySchedule, londonDate, periodOf, previousPeriod, rangeLabel, readingResult, scheduleLabel, summariseStatuses, validateCheckFields,
   type CheckSchedule, type StatusEntry,
 } from "@/lib/compliance";
 
@@ -9,7 +9,9 @@ const weekly = (weekday: number, startDate = "2026-01-01"): CheckSchedule => ({ 
 const monthly = (dayOfMonth: number, startDate = "2026-01-01"): CheckSchedule => ({ schedule: "monthly", weekday: null, dayOfMonth, everyN: null, startDate });
 const everyN = (n: number, startDate: string): CheckSchedule => ({ schedule: "every_n_days", weekday: null, dayOfMonth: null, everyN: n, startDate });
 let seq = 0;
-const e = (periodStart: string, result: "ok" | "failed" = "ok"): StatusEntry => ({ periodStart, result, seq: ++seq });
+const e = (periodStart: string, result: "ok" | "failed" = "ok"): StatusEntry => ({ id: `e${++seq}`, periodStart, result, seq, correctsEntryId: null });
+/** A correction of x: a later entry for x's period. */
+const fix = (x: StatusEntry, result: "ok" | "failed"): StatusEntry => ({ id: `e${++seq}`, periodStart: x.periodStart, result, seq, correctsEntryId: x.id });
 
 describe("London dates", () => {
   it("is the Europe/London calendar date, through both UK clock changes", () => {
@@ -113,13 +115,47 @@ describe("status", () => {
   });
   it("corrections count for the period of the entry they correct", () => {
     // Yesterday's failed entry corrected to ok today: yesterday is fine, today still needs doing.
-    expect(checkStatus(daily(), [e("2026-11-05", "failed"), e("2026-11-05", "ok")], "2026-11-06").status).toBe("due");
+    const y = e("2026-11-05", "failed");
+    expect(checkStatus(daily(), [y, fix(y, "ok")], "2026-11-06").status).toBe("due");
     // Today's ok entry corrected to failed.
-    expect(checkStatus(daily(), [e("2026-11-05"), e("2026-11-06"), e("2026-11-06", "failed")], "2026-11-06").status).toBe("failed");
+    const t = e("2026-11-06");
+    expect(checkStatus(daily(), [e("2026-11-05"), t, fix(t, "failed")], "2026-11-06").status).toBe("failed");
+  });
+  it("a correction replaces the entry it corrects and ranks where that entry was", () => {
+    // failed, then ok, then a correction of the failed one: the ok entry is still the latest, so Done.
+    const failed = e("2026-11-06", "failed"), ok = e("2026-11-06", "ok");
+    expect(checkStatus(daily(), [failed, ok, fix(failed, "failed")], "2026-11-06").status).toBe("done");
+    expect(checkStatus(daily(), [failed, ok, fix(failed, "ok")], "2026-11-06").status).toBe("done");
+    // ok, then a correction of it to failed: failed (the original is ignored).
+    const a = e("2026-11-06");
+    expect(checkStatus(daily(), [a, fix(a, "failed")], "2026-11-06").status).toBe("failed");
+    // A chain follows to the original: ok -> corrected to failed -> corrected back to ok.
+    const b = e("2026-11-06"), b1 = fix(b, "failed"), b2 = fix(b1, "ok");
+    expect(checkStatus(daily(), [b, b1, b2], "2026-11-06").status).toBe("done");
+    // Two corrections of one entry: the later one wins.
+    const c = e("2026-11-06");
+    expect(checkStatus(daily(), [c, fix(c, "ok"), fix(c, "failed")], "2026-11-06").status).toBe("failed");
+  });
+  it("last done uses the same ranking", () => {
+    const first = e("2026-11-05", "failed"), second = e("2026-11-06", "ok"), correction = fix(first, "ok");
+    expect(latestEntry([first, second, correction])).toBe(second);
+    expect(latestEntry([first, correction])).toBe(correction);
+    const only = e("2026-11-06");
+    const f2 = fix(only, "failed");
+    expect(latestEntry([only, f2])).toBe(f2);
+    expect(latestEntry([])).toBeNull();
   });
   it("across the spring clock change a daily check needs each calendar day", () => {
     expect(checkStatus(daily(), [e("2026-03-28")], londonDate(new Date("2026-03-29T23:30:00Z")))).toMatchObject({ status: "overdue", missed: { start: "2026-03-29" } });
     expect(checkStatus(daily(), [e("2026-03-29")], londonDate(new Date("2026-03-29T22:59:00Z"))).status).toBe("done");
+  });
+  it("reads entries only as far back as a status needs", () => {
+    expect(statusWindowStart([daily(), weekly(0)], "2026-11-06")).toBe("2026-10-26");
+    expect(statusWindowStart([monthly(31)], "2026-11-06")).toBe("2026-10-01");
+    expect(statusWindowStart([everyN(30, "2026-01-01")], "2026-11-06")).toBe(periodOf(everyN(30, "2026-01-01"), "2026-10-01").start);
+    expect(statusWindowStart([daily("2026-11-06")], "2026-11-06")).toBe("2026-11-06");
+    expect(statusWindowStart([daily("2026-12-01")], "2026-11-06")).toBeNull();
+    expect(statusWindowStart([], "2026-11-06")).toBeNull();
   });
   it("summarises a venue's sheet", () => {
     const st = [
@@ -174,6 +210,10 @@ describe("page helpers", () => {
     expect(doItProblem(fridge, "9", "Moved stock to the other fridge")).toBeNull();
     expect(doItProblem(fridge, "4", "x".repeat(1001))).toBe("Note must be 1000 characters or fewer.");
     expect(doItProblem({ kind: "tick", min: null, max: null }, "", "")).toBeNull();
+    // Plain decimals only: no hex, exponent, comma or Infinity.
+    for (const bad of ["0x10", "1e3", "4,5", "Infinity", "1.2.3", "--1", "4 5"]) expect(doItProblem(fridge, bad, "")).toBe("Enter the reading as a number.");
+    for (const [t, n] of [["4", 4], [" -2.5 ", -2.5], [".5", 0.5], ["3.", 3], ["+1", 1]] as const) expect(parseReading(t)).toBe(n);
+    expect(parseReading("0x10")).toBeNull();
   });
   it("validates check fields as the database does", () => {
     const base = { name: " Fridge  1 ", kind: "reading", unit: "°C", min: 0, max: 5, schedule: "daily", startDate: "2026-11-06" };

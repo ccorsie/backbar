@@ -111,7 +111,7 @@ function Venues() {
             <AlertDialogTitle>Delete {toDelete?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
               Its staff accounts are unlinked (the accounts themselves stay on the Accounts page) and its QR code stops working straight away.
-              If the venue holds any stock or ingredients, or has sent any requests, it is archived so those records and their history are kept; otherwise it is removed permanently. This can't be undone.
+              If the venue holds any stock or ingredients, has sent any requests or has any compliance checks, it is archived so those records and their history are kept; otherwise it is removed permanently. This can't be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

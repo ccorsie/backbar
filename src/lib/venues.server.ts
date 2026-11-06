@@ -75,7 +75,7 @@ export async function listOrganisationsAs(ctx: AuthContext): Promise<{ id: strin
   return data;
 }
 
-/** Super Admin: removes a venue. One holding inventory or with any request is archived (hidden, QR switched off, history and the database's links kept), and its staff are unlinked only once that has succeeded. An empty venue is deleted, which unlinks its staff with it. */
+/** Super Admin: removes a venue. One holding inventory, any request or any compliance check is archived (hidden, QR switched off, history and the database's links kept), and its staff are unlinked only once that has succeeded. An empty venue is deleted, which unlinks its staff with it. */
 export async function removeVenueAs(ctx: AuthContext, d: { venueId: string }): Promise<"archived" | "deleted"> {
   if ((await myRole(ctx.supabase)) !== "admin") throw new Error("Only the Super Admin can manage venues.");
   const count = async (table: string) => {
@@ -83,8 +83,9 @@ export async function removeVenueAs(ctx: AuthContext, d: { venueId: string }): P
     if (error) throw new Error(`Couldn't check the venue's ${table.replace(/_/g, " ")}: ${error.message}`);
     return n ?? 0;
   };
-  const [requests, stockRequests, inventory] = await Promise.all([count("venue_requests"), count("stock_item_requests"), count("venue_ingredients")]);
-  if (venueRemoval({ requests, stockRequests, inventory }) === "archive") {
+  // Compliance checks (archived ones too) keep their entries' venue, so a venue with any is archived like one holding stock.
+  const [requests, stockRequests, inventory, compliance] = await Promise.all([count("venue_requests"), count("stock_item_requests"), count("venue_ingredients"), count("compliance_checks")]);
+  if (venueRemoval({ requests, stockRequests, inventory, compliance }) === "archive") {
     const { data, error } = await ctx.supabase.from("venues").update({ active: false, deleted_at: new Date().toISOString(), public_token: crypto.randomUUID() }).eq("id", d.venueId).select("id");
     if (error) throw new Error(error.message);
     if (!data?.length) throw new Error("That venue wasn't found.");
@@ -94,7 +95,7 @@ export async function removeVenueAs(ctx: AuthContext, d: { venueId: string }): P
   }
   // The database refuses this if inventory or a stock request arrived since the check (foreign keys), and nothing changes.
   const { data, error } = await ctx.supabase.from("venues").delete().eq("id", d.venueId).select("id");
-  if (error) throw new Error(error.code === "23503" ? "This venue now holds stock or requests. Try again to archive it." : error.message);
+  if (error) throw new Error(error.code === "23503" ? "This venue now holds stock, requests or compliance checks. Try again to archive it." : error.message);
   if (!data?.length) throw new Error("That venue wasn't found.");
   return "deleted";
 }

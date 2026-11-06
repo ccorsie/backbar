@@ -19,7 +19,18 @@ describe("Do it", () => {
     fireEvent.change(screen.getByLabelText("Reading"), { target: { value: "cold" } });
     fireEvent.click(screen.getByRole("button", { name: "Save reading" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Enter the reading as a number.");
+    for (const odd of ["0x10", "1e3"]) {
+      fireEvent.change(screen.getByLabelText("Reading"), { target: { value: odd } });
+      fireEvent.click(screen.getByRole("button", { name: "Save reading" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Enter the reading as a number.");
+    }
     expect(submit).not.toHaveBeenCalled();
+  });
+  it("lets you choose a photo from the gallery or the camera (no capture-only input), JPG, PNG or WebP", () => {
+    show(floor);
+    const input = screen.getByLabelText("Photo");
+    expect(input).not.toHaveAttribute("capture");
+    expect(input).toHaveAttribute("accept", "image/jpeg,image/png,image/webp");
   });
   it("an in-range reading saves with no note", async () => {
     const submit = show(fridge);

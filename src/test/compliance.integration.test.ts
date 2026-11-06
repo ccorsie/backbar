@@ -8,6 +8,7 @@ import {
   saveComplianceCheckAs, saveComplianceTemplateAs,
 } from "@/lib/compliance.server";
 import { DENIED_MESSAGE } from "@/lib/inventory";
+import { addVenueAs, removeVenueAs } from "@/lib/venues.server";
 import type { AuthContext } from "@/lib/users.server";
 import { isTestProjectUrl, orgNames, testAccounts, testPassword, venueNames, venueOrg, type TestVenue } from "./rbac-fixtures";
 
@@ -161,6 +162,13 @@ describe.skipIf(!url || !key || !seed || !secret)("compliance on the test projec
       code(await save("manager1", venueId.two, { name: nm("moved") }, id), "22023", "A check cannot move to another venue");
       ok(await complete("bartender1", id));
       code(await save("manager1", null, { kind: "reading", min: 1 }, id), "22023", "A check with history can't change between tick and reading");
+      // Once it has entries its periods are fixed: schedule and start date can't change, the rest can.
+      const locked = "This check has history, so its schedule and start date can't change. Archive it and add a new one";
+      code(await save("manager1", null, { weekday: 2 }, id), "22023", locked);
+      code(await save("useradmin", null, { schedule: "daily" }, id), "22023", locked);
+      code(await save("supervisor1", null, { start_date: "2026-02-01" }, id), "22023", locked);
+      ok(await save("supervisor1", null, { name: nm("edited again"), how_to: null, weekday: 1, start_date: "2026-01-01" }, id));
+      expect(await checkRow(id)).toMatchObject({ name: nm("edited again"), how_to: null, schedule: "weekly", weekday: 1 });
     });
     it("archives and restores; an archived check can't be edited or done; a restore can't clash with an active name", async () => {
       const id = await make("manager1", venueId.one, tick(nm("archive me")));
@@ -174,7 +182,21 @@ describe.skipIf(!url || !key || !seed || !secret)("compliance on the test projec
       code(await db("manager1").rpc("archive_compliance_check", { _id: id, _archived: false }), "22023", "An active check with this name already exists at this venue");
       ok(await db("manager1").rpc("archive_compliance_check", { _id: again, _archived: true }));
       ok(await db("useradmin").rpc("archive_compliance_check", { _id: id, _archived: false }));
-      expect((await checkRow(id)).archived_at).toBeNull();
+      // A restore starts the check from today, so the days it was archived don't make it overdue.
+      expect(await checkRow(id)).toMatchObject({ archived_at: null, start_date: londonDate() });
+      const restored = (await getComplianceSheetAs(await as("manager1"), venueId.one))!.checks.find((c) => c.id === id)!;
+      expect(restored.status.status).toBe("due");
+    });
+    it("a venue with compliance checks (even archived ones) is archived on removal, never deleted", async () => {
+      const admin = await as("admin");
+      const v = await addVenueAs(admin, { name: nm("removal venue"), organisationId: orgId.a });
+      const c = await make("admin", v, tick(nm("removal check")));
+      ok(await db("admin").rpc("archive_compliance_check", { _id: c, _archived: true }));
+      expect(await removeVenueAs(admin, { venueId: v })).toBe("archived");
+      expect((await service().from("venues").select("deleted_at").eq("id", v).single()).data?.deleted_at).not.toBeNull();
+      expect((await checkRow(c)).venue_id).toBe(v);
+      // A deleted venue takes no new checks, even from head office.
+      denied(await save("admin", v, tick(nm("after removal"))));
     });
   });
 
@@ -270,6 +292,12 @@ describe.skipIf(!url || !key || !seed || !secret)("compliance on the test projec
       const s = await sheet("viewer1");
       expect(s.status.status).toBe("done");
       expect(s.last).toMatchObject({ id: fix, reading: 4, doneByEmail: "supervisor1@backbar-test.invalid" });
+      // failed -> ok -> a correction of the failed one: the ok entry is still the latest, so the check stays Done and "last done" is the ok entry.
+      const later = (await complete("bartender1", id, 3)).data as string;
+      ok(await complete("manager1", id, 30, "Recorded wrongly", null, bad));
+      const s2 = await sheet("bartender1");
+      expect(s2.status.status).toBe("done");
+      expect(s2.last?.id).toBe(later);
       code(await complete("bartender1", ck.oneFridge, 3, null, null, bad), "22023", "That entry isn't one of this check's");
       denied(await complete("bartender2", id, 3, null, null, bad));
       expect((await service().from("compliance_entries").insert({ check_id: ck.oneTick, venue_id: venueId.one, period_start: londonDate(), result: "ok", corrects_entry_id: bad })).error?.code).toBe("23503");
@@ -314,13 +342,12 @@ describe.skipIf(!url || !key || !seed || !secret)("compliance on the test projec
     it("adds to venues of its brand, skipping names already active there, and refuses another brand's venue", async () => {
       denied(await db("manager1").rpc("add_template_to_venues", { _template: template, _venues: [venueId.one] }));
       code(await db("useradmin").rpc("add_template_to_venues", { _template: template, _venues: [venueId.one, venueId.two] }), "22023", "Every venue must be a venue of this template's brand");
+      // Test Three is inactive: skipped, and left out of the result.
       const first = await addTemplateToVenuesAs(await as("useradmin"), { templateId: template, venueIds: [venueId.one, venueId.three, venueId.one] });
-      expect(first).toEqual([
-        { venueId: venueId.one, venueName: venueNames.one, added: 2, skipped: [nm("floor clean")] },
-        { venueId: venueId.three, venueName: venueNames.three, added: 3, skipped: [] },
-      ]);
-      const copied = (await service().from("compliance_checks").select("name, template_check_id, start_date, created_by_email").eq("venue_id", venueId.three).like("name", `cmp ${run} %`).not("template_check_id", "is", null)).data!;
-      expect(copied).toHaveLength(3);
+      expect(first).toEqual([{ venueId: venueId.one, venueName: venueNames.one, added: 2, skipped: [nm("floor clean")] }]);
+      expect((await service().from("compliance_checks").select("id").eq("venue_id", venueId.three).like("name", `cmp ${run} tpl%`)).data).toEqual([]);
+      const copied = (await service().from("compliance_checks").select("name, template_check_id, start_date, created_by_email").eq("venue_id", venueId.one).like("name", `cmp ${run} %`).not("template_check_id", "is", null)).data!;
+      expect(copied).toHaveLength(2);
       for (const c of copied) expect(c).toMatchObject({ start_date: londonDate(), created_by_email: "useradmin@backbar-test.invalid" });
       const again = await addTemplateToVenuesAs(await as("admin"), { templateId: template, venueIds: [venueId.one] });
       expect(again).toEqual([{ venueId: venueId.one, venueName: venueNames.one, added: 0, skipped: [nm("floor clean"), nm("tpl fridge"), nm("tpl weekly")] }]);
@@ -328,7 +355,7 @@ describe.skipIf(!url || !key || !seed || !secret)("compliance on the test projec
     it("deleting a template leaves the venues' copies, unlinked", async () => {
       denied(await db("supervisor1").rpc("delete_compliance_template", { _id: template }));
       ok(await db("admin").rpc("delete_compliance_template", { _id: template }));
-      const copies = (await service().from("compliance_checks").select("template_check_id").eq("venue_id", venueId.three).eq("name", nm("tpl weekly"))).data!;
+      const copies = (await service().from("compliance_checks").select("template_check_id").eq("venue_id", venueId.one).eq("name", nm("tpl weekly"))).data!;
       expect(copies).toEqual([{ template_check_id: null }]);
     });
   });
@@ -348,6 +375,19 @@ describe.skipIf(!url || !key || !seed || !secret)("compliance on the test projec
       expect((await db("bartender1").storage.from(PHOTO_BUCKET).upload(mine, PNG, { contentType: "image/png", upsert: true })).error).not.toBeNull();
       await db("manager1").storage.from(PHOTO_BUCKET).remove([mine]);
       expect((await service().storage.from(PHOTO_BUCKET).list(venueId.one, { search: `cmp-${run}-a` })).data?.map((o) => o.name)).toEqual([`cmp-${run}-a.png`]);
+      // The uploader may delete their own photo while no entry uses it (a refused save); once an entry uses it, nobody can.
+      const listed = async (name: string) => (await service().storage.from(PHOTO_BUCKET).list(venueId.one, { search: name })).data?.map((o) => o.name) ?? [];
+      const spare = `${venueId.one}/cmp-${run}-spare.png`;
+      expect((await upload("bartender1", spare)).error).toBeNull();
+      await db("manager1").storage.from(PHOTO_BUCKET).remove([spare]);
+      expect(await listed(`cmp-${run}-spare`)).toEqual([`cmp-${run}-spare.png`]);
+      await db("bartender1").storage.from(PHOTO_BUCKET).remove([spare]);
+      expect(await listed(`cmp-${run}-spare`)).toEqual([]);
+      const used = `${venueId.one}/cmp-${run}-used.png`;
+      expect((await upload("bartender1", used)).error).toBeNull();
+      ok(await complete("bartender1", ck.oneTick, null, null, used));
+      await db("bartender1").storage.from(PHOTO_BUCKET).remove([used]);
+      expect(await listed(`cmp-${run}-used`)).toEqual([`cmp-${run}-used.png`]);
       // Only images.
       expect((await db("bartender1").storage.from(PHOTO_BUCKET).upload(`${venueId.one}/cmp-${run}-t.png`, new TextEncoder().encode("hi"), { contentType: "text/plain" })).error).not.toBeNull();
     });

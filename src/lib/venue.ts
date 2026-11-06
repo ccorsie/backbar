@@ -42,8 +42,8 @@ export function venueView(s: State, menus: string[], venue?: { id: string; name:
 }
 
 /** A venue that holds inventory or has any request is archived (kept for history and the database's links), never deleted. */
-export const venueRemoval = (held: { requests: number; stockRequests: number; inventory: number }): "archive" | "delete" =>
-  held.requests || held.stockRequests || held.inventory ? "archive" : "delete";
+export const venueRemoval = (held: { requests: number; stockRequests: number; inventory: number; compliance: number }): "archive" | "delete" =>
+  held.requests || held.stockRequests || held.inventory || held.compliance ? "archive" : "delete";
 
 /** The caller's role, read from the verified session. Anything unrecognised is treated as the least powerful role. */
 export async function myRole(supabase: any): Promise<Role> {

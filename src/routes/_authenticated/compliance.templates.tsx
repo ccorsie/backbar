@@ -8,10 +8,10 @@ import { ComplianceCheckForm, type CheckFormInput } from "@/components/Complianc
 import { usePickerData } from "@/components/VenuePicker";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { meta } from "@/lib/meta";
+import { supabase } from "@/integrations/supabase/client";
 import { rangeLabel, scheduleLabel } from "@/lib/compliance";
 import { addTemplateToVenues, deleteComplianceTemplate, deleteTemplateCheck, getComplianceTemplates, saveComplianceTemplate, saveTemplateCheck } from "@/lib/compliance.functions";
 import type { AddResult, Template, TemplateCheck } from "@/lib/compliance.server";
-import { pickerGroups } from "@/lib/venue-picker";
 import { can } from "@/lib/permissions";
 
 export const Route = createFileRoute("/_authenticated/compliance/templates")({
@@ -30,8 +30,16 @@ function TemplatesPage() {
   const listFn = useServerFn(getComplianceTemplates), saveTplFn = useServerFn(saveComplianceTemplate), delTplFn = useServerFn(deleteComplianceTemplate);
   const saveCheckFn = useServerFn(saveTemplateCheck), delCheckFn = useServerFn(deleteTemplateCheck);
   const list = useQuery({ queryKey: ["compliance", "templates"], queryFn: () => listFn() });
-  const { q: pickerQ, orgs, venues } = usePickerData(true);
-  const groups = pickerGroups(orgs, venues);
+  const { q: pickerQ, orgs } = usePickerData(true);
+  // Add to venues offers a brand's active venues only (the database skips inactive ones too: nobody works there to do the checks).
+  const active = useQuery({
+    queryKey: ["compliance", "activeVenues"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("venues").select("id, name, organisation_id").eq("active", true).is("deleted_at", null).order("name");
+      if (error) throw error;
+      return data;
+    },
+  });
   const [org, setOrg] = useState("");
   const [name, setName] = useState("");
   const [editing, setEditing] = useState<{ template: Template; check: TemplateCheck | null } | null>(null);
@@ -107,7 +115,8 @@ function TemplatesPage() {
         ))}
       </div>
       {editing && <ComplianceCheckForm title={editing.check ? `Edit ${editing.check.name}` : `Add check to ${editing.template.name}`} withStart={false} initial={editing.check} onClose={() => setEditing(null)} onSave={saveCheck} />}
-      {adding && <AddToVenues template={adding} venues={groups.find((g) => g.org.id === adding.organisationId)?.venues ?? []} onClose={() => setAdding(null)} onDone={refresh} />}
+      {adding && (active.isError ? <p className="panel text-destructive">Couldn't load venues. {(active.error as Error).message}</p>
+        : active.data && <AddToVenues template={adding} venues={active.data.filter((v) => v.organisation_id === adding.organisationId)} onClose={() => setAdding(null)} onDone={refresh} />)}
     </main>
   );
 }
@@ -128,7 +137,7 @@ function AddToVenues({ template, venues, onClose, onDone }: { template: Template
       <DialogContent className="max-h-[90vh] max-w-md overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="font-display">Add {template.name} to venues</DialogTitle>
-          <DialogDescription>Venues of {template.organisationName}. Checks start today; a name a venue already has is skipped.</DialogDescription>
+          <DialogDescription>Active venues of {template.organisationName}. Checks start today; a name a venue already has is skipped.</DialogDescription>
         </DialogHeader>
         {result ? (
           <ul className="space-y-2 text-sm">
@@ -138,7 +147,7 @@ function AddToVenues({ template, venues, onClose, onDone }: { template: Template
               </li>
             ))}
           </ul>
-        ) : venues.length === 0 ? <p className="text-sm text-muted-foreground">This brand has no venues.</p> : (
+        ) : venues.length === 0 ? <p className="text-sm text-muted-foreground">This brand has no active venues.</p> : (
           <fieldset className="space-y-1">
             <legend className="sr-only">Venues</legend>
             {venues.map((v) => (

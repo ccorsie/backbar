@@ -1,4 +1,4 @@
-import { addDays, checkStatus, londonDate, PHOTO_BUCKET, scheduleOf, summariseStatuses, type CheckFields, type CheckKind, type CheckStatus, type ComplianceCounts, type Schedule } from "./compliance";
+import { addDays, checkStatus, latestEntry, londonDate, PHOTO_BUCKET, scheduleOf, statusWindowStart, summariseStatuses, type CheckFields, type CheckKind, type CheckStatus, type ComplianceCounts, type Schedule } from "./compliance";
 import { DENIED_MESSAGE, mapInventoryError, type VenueScope } from "./inventory";
 import { fetchAll, num } from "./inventory.server";
 import { can, type Role } from "./permissions";
@@ -11,8 +11,8 @@ import { myRole } from "./venue";
 // which take the person and role from the session; the server refuses roles that may not write before asking. Statuses come from src/lib/compliance.ts.
 
 const one = <T,>(x: T | T[] | null | undefined): T | null => (Array.isArray(x) ? (x[0] ?? null) : (x ?? null));
-/** Entries older than this can't change any status (the longest schedule is 365 days, and status looks one period back), so reads stop here. */
-const WINDOW_DAYS = 800;
+/** The sheet's "last done" looks back this far (status needs much less: see statusWindowStart). */
+const LAST_DONE_DAYS = 800;
 const PHOTO_LINK_SECONDS = 60 * 60;
 
 /** The caller's role and the scope they may read: head office the one asked for, everyone else their own active venue (null when they have none). */
@@ -42,9 +42,9 @@ const toEntry = (e: any): EntryView => ({
   id: e.id, seq: Number(e.seq), checkId: e.check_id, venueId: e.venue_id, doneAt: e.done_at, doneByEmail: e.done_by_email, periodStart: e.period_start,
   reading: num(e.reading), result: e.result, note: e.note, photoPath: e.photo_path, correctsEntryId: e.corrects_entry_id,
 });
-function toCheck(c: any, entries: readonly EntryView[], today: string): CheckView {
-  const mine = entries.filter((e) => e.checkId === c.id);
-  const last = mine.reduce<EntryView | null>((a, e) => (!a || e.seq > a.seq ? e : a), null);
+function toCheck(c: any, mine: readonly EntryView[], today: string): CheckView {
+  // "Last done" ranks corrections as the status does: a correction stands where the entry it corrects stood.
+  const last = latestEntry(mine);
   return {
     id: c.id, venueId: c.venue_id, name: c.name, howTo: c.how_to, kind: c.kind, unit: c.unit, min: num(c.min_value), max: num(c.max_value),
     schedule: c.schedule, weekday: c.weekday, dayOfMonth: c.day_of_month, everyN: c.every_n, startDate: c.start_date, archivedAt: c.archived_at, templateCheckId: c.template_check_id,
@@ -53,19 +53,27 @@ function toCheck(c: any, entries: readonly EntryView[], today: string): CheckVie
 }
 const inVenues = <Q extends { in: (col: string, v: string[]) => Q }>(q: Q, ids: string[] | null): Q => (ids === null ? q : q.in("venue_id", ids));
 
-/** Active checks and their recent entries for some venues (null = every venue the caller can read). */
-async function checksFor(ctx: AuthContext, venueIds: string[] | null, today: string, withArchived = false) {
-  const since = addDays(today, -WINDOW_DAYS);
-  const [checks, entries] = await Promise.all([
-    fetchAll<any>((from, to) => {
-      let q = inVenues(ctx.supabase.from("compliance_checks").select(CHECK_SELECT), venueIds);
-      if (!withArchived) q = q.is("archived_at", null);
-      return q.order("id").range(from, to);
-    }),
-    fetchAll<any>((from, to) => inVenues(ctx.supabase.from("compliance_entries").select(ENTRY_SELECT), venueIds).gte("period_start", since).order("seq").range(from, to)),
-  ]);
-  const es = entries.map(toEntry);
-  return checks.map((c) => toCheck(c, es, today));
+/**
+ * Checks for some venues (null = every venue the caller can read), then their entries. For counts (lastDone false) entries are read only from the earliest
+ * period any status still needs (the previous period's start); the sheet also shows "last done", so it reads LAST_DONE_DAYS back. Grouped by check in a Map.
+ */
+async function checksFor(ctx: AuthContext, venueIds: string[] | null, today: string, opts: { withArchived?: boolean; lastDone?: boolean } = {}) {
+  const checks = await fetchAll<any>((from, to) => {
+    let q = inVenues(ctx.supabase.from("compliance_checks").select(CHECK_SELECT), venueIds);
+    if (!opts.withArchived) q = q.is("archived_at", null);
+    return q.order("id").range(from, to);
+  });
+  if (!checks.length) return [];
+  const since = opts.lastDone ? addDays(today, -LAST_DONE_DAYS) : statusWindowStart(checks.filter((c) => !c.archived_at).map(scheduleOf), today);
+  const byCheck = new Map<string, EntryView[]>();
+  if (since) {
+    const entries = await fetchAll<any>((from, to) => inVenues(ctx.supabase.from("compliance_entries").select(ENTRY_SELECT), venueIds).gte("period_start", since).order("seq").range(from, to));
+    for (const e of entries.map(toEntry)) {
+      const list = byCheck.get(e.checkId);
+      if (list) list.push(e); else byCheck.set(e.checkId, [e]);
+    }
+  }
+  return checks.map((c) => toCheck(c, byCheck.get(c.id) ?? [], today));
 }
 
 // ---- Reads ----
@@ -100,7 +108,7 @@ export async function getComplianceSheetAs(ctx: AuthContext, venueId: string): P
   const { data: venue, error } = await ctx.supabase.from("venues").select("id, name").eq("id", scope.id).maybeSingle();
   if (error) throw mapInventoryError(error, "read");
   if (!venue) return null;
-  const all = await checksFor(ctx, [scope.id], today, true);
+  const all = await checksFor(ctx, [scope.id], today, { withArchived: true, lastDone: true });
   const byName = (a: CheckView, b: CheckView) => a.name.localeCompare(b.name);
   return { venueId: venue.id, venueName: venue.name, today, checks: all.filter((c) => !c.archivedAt).sort(byName), archived: all.filter((c) => !!c.archivedAt).sort(byName) };
 }
@@ -109,9 +117,12 @@ export async function getComplianceSheetAs(ctx: AuthContext, venueId: string): P
 export async function getComplianceHistoryAs(ctx: AuthContext, checkId: string): Promise<(EntryView & { photoUrl: string | null })[]> {
   const { scope } = await complianceScope(ctx, { kind: "all" });
   if (!scope) return [];
-  let q = ctx.supabase.from("compliance_entries").select(ENTRY_SELECT).eq("check_id", checkId);
-  if (scope.kind === "venue") q = q.eq("venue_id", scope.id);
-  const rows = (await fetchAll<any>((from, to) => q.order("seq", { ascending: false }).range(from, to))).map(toEntry);
+  // A fresh query for every page (a builder can't be reused once ordered and ranged).
+  const rows = (await fetchAll<any>((from, to) => {
+    let q = ctx.supabase.from("compliance_entries").select(ENTRY_SELECT).eq("check_id", checkId);
+    if (scope.kind === "venue") q = q.eq("venue_id", scope.id);
+    return q.order("seq", { ascending: false }).order("id").range(from, to);
+  })).map(toEntry);
   const paths = [...new Set(rows.map((r) => r.photoPath).filter((p): p is string => !!p))];
   const links = new Map<string, string>();
   if (paths.length) {

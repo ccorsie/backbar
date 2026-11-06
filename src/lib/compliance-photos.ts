@@ -9,7 +9,7 @@ const MAX_SIDE = 1600;
  * Returns the storage path to send with the entry.
  */
 export async function uploadCompliancePhoto(venueId: string, file: File): Promise<string> {
-  if (!/^image\/(jpeg|png|webp|heic|heif)$/.test(file.type)) throw new Error("Choose a JPG, PNG or WebP photo.");
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw new Error("Choose a JPG, PNG or WebP photo.");
   if (file.size > 25 * 1024 * 1024) throw new Error("That photo is too large.");
   const bmp = await createImageBitmap(file).catch(() => { throw new Error("That file isn't a readable image."); });
   let blob: Blob | null = null;
@@ -26,4 +26,10 @@ export async function uploadCompliancePhoto(venueId: string, file: File): Promis
   const { error } = await supabase.storage.from(PHOTO_BUCKET).upload(path, blob, { contentType: "image/jpeg" });
   if (error) throw new Error(`Couldn't upload the photo. ${error.message}`);
   return path;
+}
+
+/** Best effort: removes a photo the uploader's entry was refused for. The bucket only lets the uploader delete a photo no entry uses (0032). */
+export async function discardCompliancePhoto(path: string): Promise<void> {
+  const { error } = await supabase.storage.from(PHOTO_BUCKET).remove([path]);
+  if (error) console.error("[compliance photo]", error.message);
 }

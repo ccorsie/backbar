@@ -12,7 +12,7 @@ import { meta } from "@/lib/meta";
 import { dayLabel, groupBySchedule, rangeLabel, scheduleHeading, scheduleLabel, statusText, summariseStatuses, type ComplianceCounts, type Status } from "@/lib/compliance";
 import { archiveComplianceCheck, completeComplianceCheck, getComplianceHistory, getComplianceOverview, getComplianceSheet, saveComplianceCheck } from "@/lib/compliance.functions";
 import type { CheckView, EntryView } from "@/lib/compliance.server";
-import { uploadCompliancePhoto } from "@/lib/compliance-photos";
+import { discardCompliancePhoto, uploadCompliancePhoto } from "@/lib/compliance-photos";
 import { parseScope, scopeParam, type VenueScope } from "@/lib/inventory";
 import { scopeLabel } from "@/lib/venue-picker";
 import { useVenue } from "@/lib/store";
@@ -130,8 +130,14 @@ function VenueSheet({ venueId }: { venueId: string }) {
 
   const doIt = async (d: DoItInput) => {
     if (!doing) return;
+    // The entry has passed the page's checks (Do it validates before calling this). If the database still refuses it, the photo is removed again.
     const photoPath = d.photo ? await uploadCompliancePhoto(venue, d.photo) : null;
-    await completeFn({ data: { checkId: doing.check.id, reading: d.reading, note: d.note, photoPath, correctsEntryId: doing.corrects?.id ?? null } });
+    try {
+      await completeFn({ data: { checkId: doing.check.id, reading: d.reading, note: d.note, photoPath, correctsEntryId: doing.corrects?.id ?? null } });
+    } catch (e) {
+      if (photoPath) await discardCompliancePhoto(photoPath);
+      throw e;
+    }
     toast.success(doing.corrects ? `${doing.check.name} corrected` : `${doing.check.name} done`);
     setDoing(null);
     refresh();

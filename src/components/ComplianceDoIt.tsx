@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { doItProblem, rangeLabel, readingResult, type CheckKind } from "@/lib/compliance";
+import { doItProblem, parseReading, rangeLabel, readingResult, type CheckKind } from "@/lib/compliance";
 
 export type DoItCheck = { id: string; name: string; howTo: string | null; kind: CheckKind; unit: string | null; min: number | null; max: number | null };
 export type DoItInput = { reading: number | null; note: string | null; photo: File | null };
@@ -17,8 +17,8 @@ export function ComplianceDoIt({ check, correcting, onClose, onSubmit }: { check
   const [busy, setBusy] = useState(false);
   useEffect(() => { setReading(""); setNote(""); setPhoto(null); setProblem(null); setBusy(false); }, [check?.id, correcting]);
   if (!check) return null;
-  const n = Number(reading);
-  const out = check.kind === "reading" && reading.trim() !== "" && Number.isFinite(n) && readingResult(check, n) === "failed";
+  const n = parseReading(reading);
+  const out = check.kind === "reading" && n !== null && readingResult(check, n) === "failed";
   const submit = async () => {
     const p = doItProblem(check, reading, note);
     setProblem(p);
@@ -54,7 +54,7 @@ export function ComplianceDoIt({ check, correcting, onClose, onSubmit }: { check
           </label>
           <label className="block">
             <span className="label">Photo (optional)</span>
-            <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" className="mt-1 block w-full text-sm" aria-label="Photo" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
+            <input type="file" accept="image/jpeg,image/png,image/webp" className="mt-1 block w-full text-sm" aria-label="Photo" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
           </label>
           {problem && <p className="text-sm text-destructive" role="alert">{problem}</p>}
           <DialogFooter className="gap-2">

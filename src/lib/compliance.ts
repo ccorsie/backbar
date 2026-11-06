@@ -8,7 +8,8 @@ export type CheckKind = "tick" | "reading";
 export type CheckSchedule = { schedule: Schedule; weekday: number | null; dayOfMonth: number | null; everyN: number | null; startDate: string };
 /** A period's first and last day, and the day it is due by (the last day, except monthly checks, which are due by their day of the month). */
 export type Period = { start: string; end: string; dueBy: string };
-export type StatusEntry = { periodStart: string; result: "ok" | "failed"; seq: number };
+/** correctsEntryId: the entry this one corrects (same check, same period), or null. */
+export type StatusEntry = { id: string; periodStart: string; result: "ok" | "failed"; seq: number; correctsEntryId: string | null };
 export type Status = "not_started" | "done" | "failed" | "due" | "overdue";
 export type CheckStatus = { status: Status; period: Period | null; dueToday: boolean; missed?: Period; startsOn?: string };
 
@@ -75,7 +76,30 @@ export function previousPeriod(c: CheckSchedule, p: Period): Period | null {
 }
 
 const inPeriod = (e: StatusEntry, p: Period) => e.periodStart >= p.start && e.periodStart <= p.end;
-const latestIn = (entries: readonly StatusEntry[], p: Period) => entries.filter((e) => inPeriod(e, p)).reduce<StatusEntry | null>((a, e) => (!a || e.seq > a.seq ? e : a), null);
+/**
+ * The entries that count, each ranked where its original stands: an entry replaced by a later correction is ignored, and a correction takes the place of the
+ * entry it corrects (followed back through any chain of corrections to the original). In each chain the latest correction (highest seq) is the one that counts.
+ */
+function effective<E extends StatusEntry>(entries: readonly E[]): { entry: E; rank: number }[] {
+  const byId = new Map(entries.map((e) => [e.id, e]));
+  const rootOf = (e: E): E => {
+    let r = e;
+    for (let guard = 0; r.correctsEntryId && byId.has(r.correctsEntryId) && guard < entries.length; guard++) r = byId.get(r.correctsEntryId)!;
+    return r;
+  };
+  const chains = new Map<string, { entry: E; rank: number }>();
+  for (const e of entries) {
+    const root = rootOf(e);
+    const cur = chains.get(root.id);
+    if (!cur || e.seq > cur.entry.seq) chains.set(root.id, { entry: e, rank: root.seq });
+  }
+  return [...chains.values()];
+}
+const latestOf = <E extends StatusEntry>(xs: { entry: E; rank: number }[]): E | null =>
+  xs.reduce<{ entry: E; rank: number } | null>((a, x) => (!a || x.rank > a.rank || (x.rank === a.rank && x.entry.seq > a.entry.seq) ? x : a), null)?.entry ?? null;
+const latestIn = (entries: readonly StatusEntry[], p: Period) => latestOf(effective(entries).filter((x) => inPeriod(x.entry, p)));
+/** "Last done": the latest entry by the same ranking as the status (a correction stands where the entry it corrects stood). */
+export const latestEntry = <E extends StatusEntry>(entries: readonly E[]): E | null => latestOf(effective(entries));
 
 /**
  * Done: the latest entry this period is ok. Failed: it is failed. Otherwise overdue when this period's due day has passed, or the previous period ended with
@@ -106,6 +130,18 @@ export function statusText(s: CheckStatus): string {
     case "due": return s.dueToday ? "Due today" : `Due by ${dayLabel(s.period!.dueBy)}`;
     case "overdue": return `Overdue: missed ${periodLabel(s.missed!)}`;
   }
+}
+
+/** The earliest day any of these checks' statuses depend on: each started check's previous period start (or its current one's when it has none). Null when none has started. */
+export function statusWindowStart(checks: readonly CheckSchedule[], today: string): string | null {
+  let since: string | null = null;
+  for (const c of checks) {
+    if (today < c.startDate) continue;
+    const cur = periodOf(c, today);
+    const from = previousPeriod(c, cur)?.start ?? cur.start;
+    if (since === null || from < since) since = from;
+  }
+  return since;
 }
 
 export type ComplianceCounts = { dueToday: number; overdue: number; failed: number; checks: number };
@@ -145,13 +181,21 @@ export function groupBySchedule<T extends { name: string; schedule: Schedule }>(
 }
 
 export const NOTE_MAX = 1000;
+const PLAIN_DECIMAL = /^[+-]?(\d+\.?\d*|\.\d+)$/;
+/** A typed reading as a number: plain decimals only (no hex, exponent, comma or Infinity), else null. */
+export const parseReading = (t: string): number | null => {
+  const s = t.trim();
+  if (!PLAIN_DECIMAL.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+};
 /** Why Do it can't be sent yet, or null. A reading must be a number; out of range needs a note (the database refuses one without). */
 export function doItProblem(c: { kind: CheckKind } & Range, readingText: string, note: string): string | null {
   if (note.length > NOTE_MAX) return `Note must be ${NOTE_MAX} characters or fewer.`;
   if (c.kind === "tick") return null;
   if (!readingText.trim()) return "Enter the reading.";
-  const n = Number(readingText);
-  if (!Number.isFinite(n)) return "Enter the reading as a number.";
+  const n = parseReading(readingText);
+  if (n === null) return "Enter the reading as a number.";
   if (readingResult(c, n) === "failed" && !note.trim()) return "That's out of range. Add a note saying what you did.";
   return null;
 }

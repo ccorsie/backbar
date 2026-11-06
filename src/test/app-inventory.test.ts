@@ -133,11 +133,12 @@ describe("recipe editor names", () => {
 });
 
 describe("venue removal", () => {
-  it("archives a venue holding inventory or with any request, and deletes only an empty one", () => {
-    expect(venueRemoval({ requests: 0, stockRequests: 0, inventory: 0 })).toBe("delete");
-    expect(venueRemoval({ requests: 1, stockRequests: 0, inventory: 0 })).toBe("archive");
-    expect(venueRemoval({ requests: 0, stockRequests: 1, inventory: 0 })).toBe("archive");
-    expect(venueRemoval({ requests: 0, stockRequests: 0, inventory: 140 })).toBe("archive");
+  it("archives a venue holding inventory, any request or any compliance check, and deletes only an empty one", () => {
+    expect(venueRemoval({ requests: 0, stockRequests: 0, inventory: 0, compliance: 0 })).toBe("delete");
+    expect(venueRemoval({ requests: 1, stockRequests: 0, inventory: 0, compliance: 0 })).toBe("archive");
+    expect(venueRemoval({ requests: 0, stockRequests: 1, inventory: 0, compliance: 0 })).toBe("archive");
+    expect(venueRemoval({ requests: 0, stockRequests: 0, inventory: 140, compliance: 0 })).toBe("archive");
+    expect(venueRemoval({ requests: 0, stockRequests: 0, inventory: 0, compliance: 1 })).toBe("archive");
   });
 });
 
