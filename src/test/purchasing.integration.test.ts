@@ -1122,11 +1122,17 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing tables on the test
         expect((await lineRow(rq.lines[0]!)).status).toBe("pending");
         expect((await requestRow(rq.id)).status).toBe("submitted");
       });
-      it("the Super Admin can't review (read-only)", async () => {
-        const rq = await sent([gin]);
-        code(await review("admin", rq.lines[0]!, true), RLS);
-        code(await review("admin", rq.lines[0]!, false), RLS);
-        expect((await lineRow(rq.lines[0]!)).status).toBe("pending");
+      // Head office (0033): the Super Admin and the User Admin review at every venue, recorded as themselves. This reverses the old "Super Admin read-only" rule.
+      it.each([["admin", "one"], ["admin", "two"], ["useradmin", "one"], ["useradmin", "two"]] as const)("%s approves (amended) and rejects lines at Test %s", async (k, v) => {
+        const tequila: Item = { ...gin, name: "Inv Tequila", id: "Inv Tequila", item_name: "Inv Tequila" };
+        const bartender = v === "one" ? "bartender1" : "bartender2";
+        const rq = await sent(v === "one" ? [gin, rum] : [tequila, sour], bartender);
+        ok(await review(k, rq.lines[0]!, true, 7));
+        expect(await lineRow(rq.lines[0]!)).toMatchObject({ status: "approved", qty_approved: 7, reviewed_by: userIds.get(k), reviewer_email: `${k}@backbar-test.invalid`, venue_id: venueId[v] });
+        ok(await review(k, rq.lines[1]!, false, null, "not this week"));
+        expect(await lineRow(rq.lines[1]!)).toMatchObject({ status: "rejected", reason: "not this week", reviewer_email: `${k}@backbar-test.invalid` });
+        expect((await requestRow(rq.id)).status).toBe("in_progress");
+        msg(await review(k, (await sent([v === "one" ? gin : tequila], bartender)).lines[0]!, true, 1000), "22023", /between 1 and 999/);
       });
       it("an unknown line looks the same as a forbidden one", async () => {
         code(await review("manager1", crypto.randomUUID(), true), RLS);
@@ -1141,6 +1147,147 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing tables on the test
         ok(await db("supervisor1").rpc("cancel_purchase_order", { _order: order.data, _version: 2 }));
         expect(await lineRow(rq.lines[0]!)).toMatchObject({ status: "approved", order_line_id: null });
       });
+    });
+  });
+
+  // Head office (0033): a supply request sent for a chosen venue, and the User Admin's full purchasing, stock counts and pars at any venue.
+  // Everything made here is at Test One ("req pur ua ..."); at Test Two only requests are sent, which never change its stock list.
+  describe("head office", () => {
+    const msg = (r: Result, c: string, re: RegExp) => {
+      code(r, c);
+      expect(r.error?.message).toMatch(re);
+    };
+    let keySeq = 0;
+    const newKey = () => `pur-ho-${runId}-${keySeq++}`;
+    const gin = { kind: "ingredient", id: "Inv Gin", name: "Inv Gin", qty: 2, detail: "Spirit · 700ml", item_name: "Inv Gin" };
+    const tequila = { kind: "ingredient", id: "Inv Tequila", name: "Inv Tequila", qty: 1, detail: "Spirit · 700ml", item_name: "Inv Tequila" };
+    const submitFor = (k: string, items: unknown, venue: string | null, clientKey = newKey()) => db(k).rpc("submit_venue_request", { _items: items, _notes: "head office", _client_key: clientKey, _venue: venue });
+    const requestByKey = async (clientKey: string) => must(await service().from("venue_requests").select("*").eq("client_key", clientKey), "requests");
+
+    describe("submit_venue_request for a chosen venue", () => {
+      it.each([["admin", "one", gin], ["admin", "two", tequila], ["useradmin", "one", gin], ["useradmin", "two", tequila]] as const)("%s sends a request for Test %s, recorded under the sender", async (k, v, item) => {
+        const clientKey = newKey();
+        const r = await submitFor(k, [item], venueId[v], clientKey);
+        ok(r);
+        const [row] = await requestByKey(clientKey);
+        expect(row).toMatchObject({ id: r.data, venue_id: venueId[v], venue_name: venueNames[v], user_id: userIds.get(k), user_email: `${k}@backbar-test.invalid`, status: "submitted", notes: "head office" });
+        const lines = must(await service().from("venue_request_lines").select("id, venue_id, name, venue_ingredient_id, status").eq("request_id", row.id), "lines");
+        expect(lines.map(({ id: _id, ...l }) => l)).toEqual([{ venue_id: venueId[v], name: item.name, venue_ingredient_id: viOf(v, item.name), status: "pending" }]);
+        // The same approval flow: that venue's manager reviews it, and the other venue's can't.
+        code(await db(v === "one" ? "manager2" : "manager1").rpc("review_request_line", { _line: lines[0]!.id, _approve: true, _quantity: null, _reason: null }), RLS);
+        ok(await db(managerOf[v]).rpc("review_request_line", { _line: lines[0]!.id, _approve: true, _quantity: null, _reason: null }));
+      });
+      it.each(["admin", "useradmin"])("%s must name an active venue", async (k) => {
+        const a = newKey(), b = newKey(), c = newKey();
+        msg(await submitFor(k, [gin], null, a), "22023", /Choose the venue/);
+        msg(await submitFor(k, [gin], venueId.three, b), "22023", /isn't active/);
+        msg(await submitFor(k, [gin], crypto.randomUUID(), c), "22023", /isn't active/);
+        for (const x of [a, b, c]) expect(await requestByKey(x)).toEqual([]);
+      });
+      it.each(["manager1", "supervisor1", "bartender1"])("%s can't send for another venue; naming their own is the same as naming none", async (k) => {
+        const other = newKey();
+        code(await submitFor(k, [gin], venueId.two, other), RLS);
+        code(await submitFor(k, [gin], venueId.three, other), RLS);
+        expect(await requestByKey(other)).toEqual([]);
+        const own = newKey();
+        ok(await submitFor(k, [gin], venueId.one, own));
+        expect((await requestByKey(own))[0]).toMatchObject({ venue_id: venueId.one, user_id: userIds.get(k) });
+      });
+      it.each(["viewer1", "manager0", "bartender3"])("%s is still refused, whatever venue it names", async (k) => {
+        const clientKey = newKey();
+        const r = await submitFor(k, [gin], venueId.one, clientKey);
+        expect(["42501", "22023"]).toContain(r.error?.code);
+        expect(await requestByKey(clientKey)).toEqual([]);
+      });
+    });
+
+    describe("the User Admin's purchasing, stock counts and pars", () => {
+      const ua = () => db("useradmin");
+      const name = `req pur ua ${runId}`;
+      let item = "";
+      beforeAll(async () => {
+        const r = await db("manager1").rpc("add_venue_ingredient_direct", { _venue: venueId.one, _name: name, _category: "Spirit", _product: "Brand UA", _unit: "700ml", _note: null, _quantity: 2 });
+        ok(r);
+        item = r.data as string;
+        ok(await db("manager1").rpc("update_venue_ingredient", { _vi: item, _fields: { price: 3, item_code: "PUR-UA", supplier_id: supplierId.get("a1") } }));
+      });
+
+      it("reads every venue's suppliers, account details, orders, deliveries, request lines and costs", async () => {
+        const sup = must(await ua().from("suppliers").select("id"), "suppliers").map((x) => x.id);
+        for (const id of supplierId.values()) expect(sup).toContain(id);
+        expect(must(await ua().from("venue_suppliers").select("venue_id").eq("venue_id", venueId.one), "venue suppliers")).toHaveLength(1);
+        for (const t of venueTables) for (const v of venues) expect(must(await ua().from(t).select("id").eq("id", fixture[v][t]), t), `${t} ${v}`).toHaveLength(1);
+        for (const v of ["one", "two"] as const) {
+          const h = firstHolding(v);
+          expect(must(await ua().from("venue_ingredient_costs").select("price, item_code").eq("venue_ingredient_id", viOf(v, h.ingredient)).single(), "cost")).toEqual({ price: h.price, item_code: h.itemCode });
+        }
+      });
+
+      it("creates, fills, sends and receives an order at Test One with an invoice price, recorded as itself", async () => {
+        const o = await ua().rpc("create_purchase_order", { _venue: venueId.one, _supplier: supplierId.get("a1"), _notes: null });
+        ok(o);
+        const id = o.data as string;
+        const v1 = await ua().rpc("set_order_lines", { _order: id, _lines: [{ vi: item, qty: 2 }], _version: 1 });
+        ok(v1);
+        const v2 = await ua().rpc("send_purchase_order", { _order: id, _version: v1.data });
+        ok(v2);
+        const before = must(await service().from("venue_ingredients").select("qty").eq("id", item).single(), "item").qty as number;
+        const line = must(await service().from("purchase_order_lines").select("id").eq("order_id", id).single(), "line").id;
+        const rc = await ua().rpc("receive_purchase_order", { _order: id, _lines: [{ line, qty: 2, price: 3.5 }], _client_key: `ua-rc-${runId}`, _version: v2.data, _note: null });
+        ok(rc);
+        expect(must(await service().from("purchase_orders").select("status, created_by_email, sent_by_email").eq("id", id).single(), "order")).toEqual({ status: "received", created_by_email: "useradmin@backbar-test.invalid", sent_by_email: "useradmin@backbar-test.invalid" });
+        expect(must(await service().from("goods_receipts").select("received_by_email").eq("id", rc.data as string).single(), "receipt").received_by_email).toBe("useradmin@backbar-test.invalid");
+        expect(must(await service().from("venue_ingredients").select("qty").eq("id", item).single(), "item").qty).toBe(before + 2);
+        expect(must(await service().from("venue_ingredient_costs").select("price").eq("venue_ingredient_id", item).single(), "price").price).toBe(3.5);
+        expect(must(await ua().from("stock_movements").select("reason").eq("venue_ingredient_id", item).eq("reason", "price"), "price movements")).toHaveLength(1);
+        // A draft can be cancelled too.
+        const d = await ua().rpc("create_purchase_order", { _venue: venueId.one, _supplier: supplierId.get("a1"), _notes: null });
+        ok(d);
+        ok(await ua().rpc("cancel_purchase_order", { _order: d.data, _version: 1 }));
+      });
+
+      it("keeps the brand supplier list and a venue's account details", async () => {
+        const r = await ua().rpc("save_supplier", { _id: null, _org: orgId.a, _fields: { name: `req pur ua sup ${runId}` } });
+        ok(r);
+        ok(await ua().rpc("save_supplier", { _id: r.data, _org: null, _fields: { phone: "000 0011" } }));
+        ok(await ua().rpc("archive_supplier", { _id: r.data, _archived: true }));
+        expect(must(await service().from("suppliers").select("phone, archived_at").eq("id", r.data as string).single(), "supplier").archived_at).not.toBeNull();
+        const before = must(await service().from("venue_suppliers").select("contact").eq("venue_id", venueId.one).eq("supplier_id", supplierId.get("a1")!).single(), "details").contact;
+        ok(await ua().rpc("save_venue_supplier", { _venue: venueId.one, _supplier: supplierId.get("a1"), _fields: { contact: "Pur Contact ua" } }));
+        expect(must(await service().from("venue_suppliers").select("contact").eq("venue_id", venueId.one).eq("supplier_id", supplierId.get("a1")!).single(), "details").contact).toBe("Pur Contact ua");
+        ok(await ua().rpc("save_venue_supplier", { _venue: venueId.one, _supplier: supplierId.get("a1"), _fields: { contact: before } }));
+      });
+
+      it("counts stock, sets a minimum and a par, each recorded as itself", async () => {
+        ok(await ua().rpc("adjust_stock", { _vi: item, _qty: 9, _reason: "count", _note: null, _expected: null, _check_expected: false }));
+        ok(await ua().rpc("set_stock_minimum", { _vi: item, _min: 1 }));
+        ok(await ua().rpc("set_stock_par", { _vi: item, _par: 6 }));
+        expect(await viRow(item)).toEqual({ qty: 9, min_qty: 1, par_qty: 6 });
+        const last = (await movements(item)).slice(-3);
+        expect(last.map((m) => m.reason)).toEqual(["count", "minimum", "minimum"]);
+        expect(last.every((m) => m.actor_email === "useradmin@backbar-test.invalid")).toBe(true);
+      });
+
+      it("is still refused catalogue prices and items, item requests and renames", async () => {
+        code(await ua().rpc("update_venue_ingredient", { _vi: item, _fields: { price: 1 } }), RLS);
+        code(await ua().rpc("update_venue_ingredient", { _vi: item, _fields: { supplier_id: null } }), RLS);
+        code(await ua().rpc("remove_venue_ingredient", { _vi: item }), RLS);
+        code(await ua().rpc("add_venue_ingredient_direct", { _venue: venueId.one, _name: `req pur ua add ${runId}`, _category: null, _product: null, _unit: null, _note: null, _quantity: 1 }), RLS);
+        code(await ua().rpc("request_stock_item", { _venue: venueId.one, _name: `req pur ua ask ${runId}`, _category: null, _product: null, _unit: null, _note: null, _quantity: 1 }), RLS);
+        const ingredient = must(await service().from("venue_ingredients").select("ingredient_id").eq("id", item).single(), "item").ingredient_id;
+        code(await ua().rpc("update_ingredient", { _id: ingredient, _fields: { reference_price: 1 } }), RLS);
+        code(await ua().rpc("rename_ingredient", { _id: ingredient, _name: `req pur ua rename ${runId}` }), RLS);
+        expect(must(await service().from("venue_ingredient_costs").select("price, supplier_id").eq("venue_ingredient_id", item).single(), "cost")).toEqual({ price: 3.5, supplier_id: supplierId.get("a1") });
+        blocked(await ua().from("venue_ingredients").update({ qty: 1 }).eq("id", item).select());
+        blocked(await ua().from("venue_ingredient_costs").update({ price: 1 }).eq("venue_ingredient_id", item).select());
+        insertDenied(await ua().from("suppliers").insert({ organisation_id: orgId.a, name: `x ua ${runId}` }));
+      });
+    });
+
+    it.each(["bartender1", "viewer1"])("%s still can't review, count or order", async (k) => {
+      code(await db(k).rpc("create_purchase_order", { _venue: venueId.one, _supplier: supplierId.get("a1"), _notes: null }), RLS);
+      code(await db(k).rpc("set_stock_par", { _vi: viOf("one", "Inv Gin"), _par: 6 }), RLS);
+      code(await db(k).rpc("review_request_line", { _line: fixture.one.venue_request_lines, _approve: true, _quantity: null, _reason: null }), RLS);
     });
   });
 
@@ -1161,7 +1308,7 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing tables on the test
       ["cancel_purchase_order", { _order: noOrder, _version: 1 }],
       ["receive_purchase_order", { _order: noOrder, _lines: [], _client_key: "x", _version: 1, _note: null }],
       ["close_purchase_order", { _order: noOrder, _version: 1 }],
-      ["submit_venue_request", { _items: [], _notes: "", _client_key: "x" }],
+      ["submit_venue_request", { _items: [], _notes: "", _client_key: "x", _venue: null }],
       ["review_request_line", { _line: crypto.randomUUID(), _approve: true, _quantity: null, _reason: null }],
     ];
     it.each(calls().map(([fn]) => fn))("anonymous callers have no execute privilege on %s", async (fn) => {
