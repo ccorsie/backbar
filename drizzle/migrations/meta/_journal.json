@@ -176,6 +176,20 @@
       "when": 1793700017000,
       "tag": "0025_purchasing_history_privacy",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1793700018000,
+      "tag": "0027_user_admin_role",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1793700019000,
+      "tag": "0028_user_admin_access",
+      "breakpoints": true
     }
   ]
 }

@@ -165,6 +165,7 @@ export type Database = {
     }
     Functions: {
       admin_exists: { Args: never; Returns: boolean }
+      bar_state_for_editing: { Args: never; Returns: Json }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
@@ -184,7 +185,7 @@ export type Database = {
       save_bar_state: { Args: { _data: Json }; Returns: undefined }
     }
     Enums: {
-      app_role: "admin" | "venue_manager" | "supervisor" | "bartender" | "viewer"
+      app_role: "admin" | "user_admin" | "venue_manager" | "supervisor" | "bartender" | "viewer"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -312,7 +313,7 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
-      app_role: ["admin", "venue_manager", "supervisor", "bartender", "viewer"],
+      app_role: ["admin", "user_admin", "venue_manager", "supervisor", "bartender", "viewer"],
     },
   },
 } as const
