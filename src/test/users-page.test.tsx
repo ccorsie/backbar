@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentType } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -56,5 +56,27 @@ describe("Accounts page", () => {
     expect(screen.getByRole("combobox", { name: "Role for vm@test" })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(2);
     Object.assign(context, { role: "admin", isAdmin: true });
+  });
+
+  it("a User Admin may set a password only for a Bartender or Viewer; Venue Managers and Supervisors are invited", async () => {
+    Object.assign(context, { role: "user_admin", isAdmin: false });
+    try {
+      show();
+      const role = await screen.findByRole("combobox", { name: "Role" });
+      for (const [r, password] of [["bartender", true], ["viewer", true], ["venue_manager", false], ["supervisor", false]] as const) {
+        fireEvent.change(role, { target: { value: r } });
+        if (password) {
+          fireEvent.click(screen.getByRole("checkbox"));
+          expect(screen.getByPlaceholderText("Starting password")).toBeInTheDocument();
+          fireEvent.click(screen.getByRole("checkbox"));
+        } else {
+          expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+          expect(screen.queryByPlaceholderText("Starting password")).not.toBeInTheDocument();
+          expect(screen.getByRole("button", { name: "Send invite" })).toBeInTheDocument();
+        }
+      }
+    } finally {
+      Object.assign(context, { role: "admin", isAdmin: true });
+    }
   });
 });

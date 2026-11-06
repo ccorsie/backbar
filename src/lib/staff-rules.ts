@@ -1,7 +1,10 @@
 import { assignableRoles, canManageRole, ROLES, type Role } from "./permissions";
 
 export type Actor = { userId: string; role: Role; venueId: string | null };
-export type StaffChange = { targetId?: string; targetRole?: Role; targetVenueId?: string | null; newRole?: Role; newVenueId?: string | null };
+/** passwordAccount: a new account created with a password (no email invite). */
+export type StaffChange = { targetId?: string; targetRole?: Role; targetVenueId?: string | null; newRole?: Role; newVenueId?: string | null; passwordAccount?: boolean };
+/** The roles a User Admin may create with a password; the rest only by email invite. */
+export const PASSWORD_ROLES_FOR_USER_ADMIN: readonly Role[] = ["bartender", "viewer"];
 
 const no = (why: string): never => { throw new Error(why); };
 
@@ -24,6 +27,8 @@ export function checkStaffChange(actor: Actor, change: StaffChange): void {
 
   // User Admin: head office, every venue, and only the venue roles (never a Super Admin, another User Admin or an account with no known role).
   if (actor.role === "user_admin") {
+    // Owner's rule: a User Admin sets a password only for Bartenders and Viewers; Venue Managers and Supervisors get an email invite.
+    if (change.passwordAccount && newRole !== undefined && !PASSWORD_ROLES_FOR_USER_ADMIN.includes(newRole)) return no("User Admins can only invite Venue Managers and Supervisors by email.");
     if (targetId !== undefined && (!targetRole || !canManageRole(actor.role, targetRole))) return no("You can't manage that account.");
     return;
   }

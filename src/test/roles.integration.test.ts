@@ -9,6 +9,7 @@ import { createStaffAs, deleteUserAs, listUsersAs, setStaffRoleAs, type AuthCont
 import { getOrdersAs, reviewRequestLineAs } from "@/lib/purchasing.server";
 import { addLibraryIngredientsAs, getCatalogueAs, getIngredientsAs, getOverviewAs, importLibraryAs } from "@/lib/inventory.server";
 import { publicMenu, submitRequestAs, venueBarFor } from "@/lib/venues.server";
+import { TEST_CURRENCY, TEST_MENU_NAME, TEST_PRICE_LIST } from "./rbac-fixtures";
 import { isTestProjectUrl, SEED_SUPPLIERS, seedSupplierKey, TEST_COCKTAIL, TEST_COST_MARKERS, TEST_INGREDIENT, TEST_ONE_ITEM, TEST_RECIPE_SUPPLIER, TEST_TWO_ITEM, TEST_TWO_WINE, TEST_WINE, testAccounts, testPassword, venueNames, type TestAccount, type TestVenue } from "./rbac-fixtures";
 
 // Opt-in: runs against the disposable back-bar-test project seeded by scripts/seed-rbac-test.ts. Only that project is allowed.
@@ -595,8 +596,10 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         expect(doc.wines.map((w: { id: string }) => w.id)).toContain(TEST_WINE.id);
         expect(doc.wines.every((w: { price: unknown }) => w.price === null)).toBe(true);
         expect(doc.menu).toEqual([]);
-        expect(doc).not.toHaveProperty("ingredients");
-        expect(doc).not.toHaveProperty("stock");
+        expect(doc.currency).toBe(TEST_CURRENCY);
+        expect(doc.menuName).toBe(TEST_MENU_NAME);
+        const allowed = ["cocktails", "wines", "sections", "collections", "shelf", "shopping", "favs", "ratings", "notes", "menuName", "currency", "menu"];
+        expect(Object.keys(doc).filter((k) => !allowed.includes(k))).toEqual([]);
         const json = JSON.stringify(doc);
         for (const m of TEST_COST_MARKERS) expect(json).not.toContain(m);
         noRows(await db("useradmin").from("bar_state").select("*"));
@@ -608,13 +611,16 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         const before = (await stateOf("bar_state", "id", 1))[0].data;
         const edit = ((await db("useradmin").rpc("bar_state_for_editing")).data) as any;
         const newWine = { ...TEST_WINE, id: `ua-wine-${run}`, price: 99.99 };
-        const sent = { ...edit, uaWrite: run, menu: [{ cocktailId: TEST_COCKTAIL.id, price: 1 }], wines: [...edit.wines.map((w: object) => ({ ...w, price: 0.01 })), newWine] };
+        expect(before.menu).toEqual(TEST_PRICE_LIST);
+        const sent = { ...edit, uaWrite: run, currency: "$", menuName: "Hacked", menu: [{ cocktailId: TEST_COCKTAIL.id, price: 1 }], wines: [...edit.wines.map((w: object) => ({ ...w, price: 0.01 })), newWine] };
         try {
           blocked(await db("useradmin").from("bar_state").update({ data: sent }).eq("id", 1).select());
           ok(await db("useradmin").rpc("save_bar_state", { _data: sent }));
           const after = (await stateOf("bar_state", "id", 1))[0].data;
           expect(after.uaWrite).toBe(run);
-          expect(after.menu).toEqual(before.menu);
+          expect(after.menu).toEqual(TEST_PRICE_LIST);
+          expect(after.currency).toBe(TEST_CURRENCY);
+          expect(after.menuName).toBe(TEST_MENU_NAME);
           expect(after.wines.find((w: { id: string }) => w.id === TEST_WINE.id).price).toBe(TEST_WINE.price);
           expect(after.wines.find((w: { id: string }) => w.id === TEST_TWO_WINE.id).price).toBe(TEST_TWO_WINE.price);
           expect(after.wines.find((w: { id: string }) => w.id === newWine.id).price).toBeNull();
@@ -715,6 +721,26 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         const iid = (await accountId(invited))!;
         expect(await venueOf(iid)).toEqual([venueId[v]]);
         expect(await rolesOf(iid)).toEqual(["bartender"]);
+      });
+
+      it.each(["venue_manager", "supervisor"] as const)("can only invite a new %s by email: a password account is refused, an invite works", async (role) => {
+        const ctx = await ua();
+        const email = tmpEmail();
+        await expect(createStaffAs(ctx, staffInput(email, role, { venueId: venueId.two }))).rejects.toThrow("User Admins can only invite Venue Managers and Supervisors by email.");
+        expect(await accountId(email)).toBeUndefined();
+        const send = vi.spyOn(supabaseAdmin.auth.admin, "inviteUserByEmail").mockImplementation(async (to) => {
+          const made = await svc.auth.admin.createUser({ email: to, password: pw(to), email_confirm: true, app_metadata: { created_by_admin: true } });
+          if (made.error) throw new Error(made.error.message);
+          return { data: { user: made.data.user }, error: null };
+        });
+        try {
+          expect(await createStaffAs(ctx, staffInput(email, role, { venueId: venueId.two, invite: true }))).toEqual({ emailed: true });
+        } finally {
+          send.mockRestore();
+        }
+        const id = (await accountId(email))!;
+        expect(await rolesOf(id)).toEqual([role]);
+        expect(await venueOf(id)).toEqual([venueId.two]);
       });
 
       it.each(["admin", "user_admin"] as const)("can't give %s, by role change or on a new account", async (role) => {

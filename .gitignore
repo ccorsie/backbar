@@ -37,3 +37,6 @@ dist-ssr
 !.env.example
 
 .superpowers/
+
+# Test project secret key, never in the repo
+back-bar-test-secret.txt

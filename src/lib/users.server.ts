@@ -90,7 +90,7 @@ export async function createStaffAs(ctx: AuthContext, data: CreateStaffInput) {
   const actor = await getActor(ctx);
   // A Venue Manager's venue is always their own: whatever the browser sent is ignored. A User Admin is head office and never joins a venue.
   const venueId = actor.role === "venue_manager" ? (actor.venueId ?? undefined) : data.role === "user_admin" ? undefined : data.venueId;
-  checkStaffChange(actor, { newRole: data.role, ...(venueId ? { newVenueId: venueId } : {}) });
+  checkStaffChange(actor, { newRole: data.role, passwordAccount: !data.invite, ...(venueId ? { newVenueId: venueId } : {}) });
   if (!data.invite && actor.role !== "admin" && actor.role !== "user_admin") throw new Error("Venue Managers can only invite staff by email.");
   // Never touch an existing account: no role change, no move to another venue.
   if (await emailTaken(data.email)) throw new Error("That email already has an account. Nothing was changed.");

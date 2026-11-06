@@ -190,6 +190,13 @@
       "when": 1793700019000,
       "tag": "0028_user_admin_access",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1793700020000,
+      "tag": "0029_user_admin_bar_allowlist",
+      "breakpoints": true
     }
   ]
 }

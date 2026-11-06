@@ -9,6 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { announceBarChange } from "@/lib/live";
 import { assignableRoles, can, canManageRole, roleLabel, ROLES, type Role } from "@/lib/permissions";
 import { createStaff, deleteUser, listUsers, setStaffRole } from "@/lib/users.functions";
+import { PASSWORD_ROLES_FOR_USER_ADMIN } from "@/lib/staff-rules";
 
 export const Route = createFileRoute("/_authenticated/users")({
   head: () => meta("Accounts", "Add and manage your team's accounts."),
@@ -30,7 +31,7 @@ function Users() {
   const changeRole = useServerFn(setStaffRole);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [invite, setInvite] = useState(true);
+  const [inviteChoice, setInvite] = useState(true);
   const [venueId, setVenueId] = useState("");
   const [newRole, setNewRole] = useState<Role>("viewer");
   const users = useQuery({ queryKey: ["users"], queryFn: () => list(), enabled: allowed });
@@ -48,6 +49,9 @@ function Users() {
   const venueName = (id: string | null) => venues.data?.find((v) => v.id === id)?.name;
   // A User Admin is head office and never joins a venue (the server ignores one).
   const pickVenue = anyVenue && newRole !== "user_admin";
+  // Who may set a password instead of inviting: the Super Admin for anyone; a User Admin only for Bartenders and Viewers (the server checks the same).
+  const passwordAllowed = isAdmin || (role === "user_admin" && PASSWORD_ROLES_FOR_USER_ADMIN.includes(newRole));
+  const invite = inviteChoice || !passwordAllowed;
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["users"] });
@@ -106,7 +110,8 @@ function Users() {
         )}
         {invite ? <p className="self-center text-sm text-muted-foreground">They'll get an email to choose a password.</p> : <input className="field" type="text" required minLength={6} placeholder="Starting password" value={password} onChange={(e) => setPassword(e.target.value)} />}
         <button className="btn" disabled={add.isPending}>{add.isPending ? "Creating…" : invite ? "Send invite" : "Create account"}</button>
-        {anyVenue && <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={invite} onChange={(e) => setInvite(e.target.checked)} /> Email them an invite (untick to set a password yourself; no email is sent)</label>}
+        {anyVenue && !passwordAllowed && <p className="text-sm text-muted-foreground sm:col-span-2">Venue Managers and Supervisors are invited by email.</p>}
+        {passwordAllowed && <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={invite} onChange={(e) => setInvite(e.target.checked)} /> Email them an invite (untick to set a password yourself; no email is sent)</label>}
         {noVenues && <p className="text-sm text-primary sm:col-span-2">Add a venue on the Venues page first, so staff have menus to see.</p>}
       </form>
       <ul className="panel divide-y divide-border p-0">

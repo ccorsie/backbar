@@ -53,9 +53,16 @@ export const TEST_COCKTAIL = { id: "test-sour", name: "Test Sour", glass: "Coupe
 export const TEST_WINE = { id: "test-white", name: "Test White", producer: "Test Cellars", region: "Testshire", country: "UK", tags: [], pairings: [{ course: "One", dish: "Test", locations: ["All locations"] }], section: TEST_MENU, abv: 12, price: 33.33, bottleMl: 750 };
 /** A stock wine: visible only to the venue holding TEST_TWO_ITEM. */
 export const TEST_TWO_WINE = { id: "test-red-two", name: "Test Red", producer: "Test Cellars", region: "Testshire", country: "UK", tags: [], pairings: [], section: "Stock wines", abv: 13, price: 22.22, bottleMl: 750, stockItem: TEST_TWO_ITEM.name };
+/** The Super Admin's price list, currency and its name: a User Admin never reads the list and can't change any of the three. */
+export const TEST_PRICE_LIST = [{ cocktailId: TEST_COCKTAIL.id, price: 44.44 }];
+export const TEST_CURRENCY = "£";
+export const TEST_MENU_NAME = "Test Price List";
 /** Every cost, ingredient supplier and item code in the seeded bar. None may reach a role without seeCosts, or a customer. */
-export const TEST_COST_MARKERS = ["9.99", "11.11", "22.22", "33.33", "Test Supplier", "TST-"];
+export const TEST_COST_MARKERS = ["9.99", "11.11", "22.22", "33.33", "44.44", "Test Supplier", "TST-"];
 export const testBarState = (venues: Record<TestVenue, string>) => ({
+  menu: TEST_PRICE_LIST,
+  currency: TEST_CURRENCY,
+  menuName: TEST_MENU_NAME,
   ingredients: [TEST_INGREDIENT, TEST_ONE_ITEM, TEST_TWO_ITEM],
   cocktails: [TEST_COCKTAIL],
   wines: [TEST_WINE, TEST_TWO_WINE],

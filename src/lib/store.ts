@@ -92,15 +92,16 @@ export async function loadBar(edit: boolean, opts: { priceFree?: boolean } = {})
     } catch (e) { toast.error("Couldn't open your venue", { description: (e as Error).message }); }
     ready = true; emit(); return;
   }
-  let remote: Record<string, unknown>;
-  if (priceFree) {
-    const { data, error } = await supabase.rpc("bar_state_for_editing");
-    if (error) { toast.error("Couldn't open the bar", { description: error.message }); ready = true; emit(); return; }
-    remote = (data ?? {}) as Record<string, unknown>;
-  } else {
-    const { data } = await supabase.from("bar_state").select("data").eq("id", 1).maybeSingle();
-    remote = (data?.data ?? {}) as Record<string, unknown>;
+  const read = priceFree
+    ? await supabase.rpc("bar_state_for_editing").then((r) => ({ doc: r.data as unknown, error: r.error }))
+    : await supabase.from("bar_state").select("data").eq("id", 1).maybeSingle().then((r) => ({ doc: r.data?.data as unknown, error: r.error }));
+  if (read.error) {
+    // Nothing may be saved from a bar that never loaded: on a first load the page turns read-only (never seeded over the real bar). A failed reload keeps what is open.
+    toast.error("Couldn't open the bar", { description: `${read.error.message}. Reload the page to try again.` });
+    if (!ready) { canEdit = false; priceFree = false; ready = true; emit(); }
+    return;
   }
+  const remote = (read.doc ?? {}) as Record<string, unknown>;
   // Only the Super Admin seeds an empty bar on first run.
   if (!remote["cocktails"] && !priceFree) {
     let local: Record<string, unknown> = {};

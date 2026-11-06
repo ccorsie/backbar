@@ -125,6 +125,14 @@ describe("checkStaffChange for a User Admin (head office, no venue)", () => {
     refused(ua, { targetId: "t", targetVenueId: V1 });
     refused(ua, { targetId: "UA", targetRole: "bartender", targetVenueId: V1 });
   });
+  it("sets passwords only for Bartenders and Viewers; Venue Managers and Supervisors only by invite", () => {
+    for (const r of ["bartender", "viewer"] as Role[]) ok(ua, { newRole: r, newVenueId: V1, passwordAccount: true });
+    for (const r of ["venue_manager", "supervisor"] as Role[]) {
+      expect(() => checkStaffChange(ua, { newRole: r, newVenueId: V1, passwordAccount: true })).toThrow("User Admins can only invite Venue Managers and Supervisors by email.");
+      ok(ua, { newRole: r, newVenueId: V1, passwordAccount: false });
+    }
+    ok(admin, { newRole: "venue_manager", newVenueId: V1, passwordAccount: true });
+  });
   it("a User Admin who somehow holds a venue is still head office", () => {
     ok({ ...ua, venueId: V1 }, { targetId: "t", targetRole: "bartender", targetVenueId: V2 });
   });
