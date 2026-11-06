@@ -4,7 +4,7 @@ export type Role = (typeof ROLES)[number];
 
 export const roleLabel: Record<Role, string> = { admin: "Super Admin", user_admin: "User Admin", venue_manager: "Venue Manager", supervisor: "Supervisor", bartender: "Bartender", viewer: "Viewer" };
 
-export type Action = "submitRequests" | "seeCosts" | "manageStaff" | "editBar" | "editRecipes" | "editStock" | "reviewRequests" | "editCatalogue" | "placeOrders" | "manageSuppliers" | "editVenueSupplier";
+export type Action = "submitRequests" | "seeCosts" | "manageStaff" | "editBar" | "editRecipes" | "editStock" | "reviewRequests" | "editCatalogue" | "placeOrders" | "manageSuppliers" | "editVenueSupplier" | "seeAllCompliance" | "manageCompliance" | "completeCompliance" | "complianceTemplates";
 
 const allowed: Record<Action, readonly Role[]> = {
   submitRequests: ["admin", "venue_manager", "supervisor", "bartender"],
@@ -26,6 +26,14 @@ const allowed: Record<Action, readonly Role[]> = {
   manageSuppliers: ["admin"],
   /** A venue's own account details with a supplier. Supervisors read them. */
   editVenueSupplier: ["admin", "venue_manager"],
+  /** Compliance sheets at every venue (the venue dropdown). Everyone else sees their own venue's sheet only. */
+  seeAllCompliance: ["admin", "user_admin"],
+  /** Add, edit, archive and restore compliance checks: head office at any venue, Venue Managers and Supervisors at their own. */
+  manageCompliance: ["admin", "user_admin", "venue_manager", "supervisor"],
+  /** Do a check (tick or reading, note, photo): every role, at its own venue (head office at any). */
+  completeCompliance: ["admin", "user_admin", "venue_manager", "supervisor", "bartender", "viewer"],
+  /** Brand compliance templates: create, edit, add to venues. */
+  complianceTemplates: ["admin", "user_admin"],
 };
 
 export const can = (role: Role, action: Action): boolean => allowed[action].includes(role);

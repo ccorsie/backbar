@@ -6,7 +6,8 @@ type OldRole = Exclude<Role, "user_admin">;
 const OLD_ROLES: OldRole[] = ["admin", "venue_manager", "supervisor", "bartender", "viewer"];
 
 // The five roles that existed before User Admin, frozen: adding a role must not change what any of them can do.
-const table: Record<Exclude<Action, "editRecipes">, Record<OldRole, boolean>> = {
+type ComplianceAction = "seeAllCompliance" | "manageCompliance" | "completeCompliance" | "complianceTemplates";
+const table: Record<Exclude<Action, "editRecipes" | ComplianceAction>, Record<OldRole, boolean>> = {
   submitRequests: { admin: true, venue_manager: true, supervisor: true, bartender: true, viewer: false },
   seeCosts: { admin: true, venue_manager: true, supervisor: true, bartender: false, viewer: false },
   manageStaff: { admin: true, venue_manager: true, supervisor: false, bartender: false, viewer: false },
@@ -47,6 +48,17 @@ describe("permissions", () => {
     const actions = [...Object.keys(table), "editRecipes"] as Action[];
     expect(actions.filter((a) => can("user_admin", a)).sort()).toEqual(["editRecipes", "manageStaff"]);
   });
+
+  // Compliance (Spec C): head office everywhere; Venue Managers and Supervisors manage their own venue's checks; every role completes them; templates are head office's.
+  const compliance: Record<ComplianceAction, Role[]> = {
+    seeAllCompliance: ["admin", "user_admin"],
+    manageCompliance: ["admin", "user_admin", "venue_manager", "supervisor"],
+    completeCompliance: ["admin", "user_admin", "venue_manager", "supervisor", "bartender", "viewer"],
+    complianceTemplates: ["admin", "user_admin"],
+  };
+  for (const [action, roles] of Object.entries(compliance) as [ComplianceAction, Role[]][]) {
+    it(`${action} is ${roles.join(", ")}`, () => expect(ROLES.filter((r) => can(r, action))).toEqual(roles));
+  }
 
   it("pins the headline cases", () => {
     expect(can("viewer", "submitRequests")).toBe(false);

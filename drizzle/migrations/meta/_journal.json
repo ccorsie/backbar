@@ -197,6 +197,20 @@
       "when": 1793700020000,
       "tag": "0029_user_admin_bar_allowlist",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1793700021000,
+      "tag": "0030_compliance_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1793700022000,
+      "tag": "0031_compliance_functions",
+      "breakpoints": true
     }
   ]
 }
