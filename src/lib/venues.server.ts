@@ -42,27 +42,42 @@ export async function publicMenu(token: string) {
   return { venue: v.name, sections: m.sections, drinks: await signImages(m.drinks) };
 }
 
-/** Venue users get only their own menus, worked out on the server. */
-export async function venueBarFor(ctx: AuthContext) {
+/** Head office (anyVenue) only: a venue it names, if it exists and isn't deleted. Staff never get another venue this way. */
+async function chosenVenue(ctx: AuthContext, role: Role, venueId: string) {
+  if (!can(role, "anyVenue")) throw new Error("Only head office can choose a venue.");
+  const { data, error } = await ctx.supabase.from("venues").select("id, name, menus, active").eq("id", venueId).is("deleted_at", null).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error("That venue wasn't found. Choose another.");
+  return data as { id: string; name: string; menus: string[]; active: boolean };
+}
+
+/** Venue users get only their own menus, worked out on the server. Head office may name a venue (venueId) to see exactly what that venue's staff see
+ *  ("View as venue"): the same venueView, with prices only for roles that see the bar's prices. */
+export async function venueBarFor(ctx: AuthContext, venueId?: string) {
   const role = await myRole(ctx.supabase);
-  const venue = await myVenue(ctx.supabase);
+  const venue = venueId ? await chosenVenue(ctx, role, venueId) : await myVenue(ctx.supabase);
   if (!venue) return { venue: null, state: null, role };
   return { venue: { id: venue.id, name: venue.name }, role, state: await (async () => { const v = await viewFor(ctx, role, venue, can(role, "seeCosts")); return JSON.parse(JSON.stringify({ ...v, cocktails: await signImages(v.cocktails), wines: await signImages(v.wines) })) as State; })() };
 }
 
-export async function submitRequestAs(ctx: AuthContext, data: { lines: BasketLine[]; notes: string; clientKey: string }) {
+/** Sends a basket. Staff: always their own venue (any venueId sent is ignored). Head office has no venue, so it names the one the request is for (venueId), which must be
+ *  active; the request is recorded under the sender and goes through the same approval flow. The database checks both again (submit_venue_request's _venue). */
+export async function submitRequestAs(ctx: AuthContext, data: { lines: BasketLine[]; notes: string; clientKey: string; venueId?: string | undefined }) {
   const role = await myRole(ctx.supabase);
   assertCanSubmit(role);
-  const venue = await myVenue(ctx.supabase);
+  const headOffice = can(role, "anyVenue");
+  if (headOffice && !data.venueId) throw new Error("Choose the venue this request is for.");
+  const venue = headOffice ? await chosenVenue(ctx, role, data.venueId!) : await myVenue(ctx.supabase);
   if (!venue) throw new Error("Your account isn't linked to an active venue. Ask the admin.");
+  if ("active" in venue && !venue.active) throw new Error("That venue isn't active. Choose another.");
   const view = await viewFor(ctx, role, venue, false);
   const items = snapshotBasket(view, data.lines).map((i) => ({ ...i, item_name: requestItemName(i, view) }));
   // Same basket sent twice (double tap / retry): return the one already saved. The database function does the same, so a retry racing this check still saves one request.
   const { data: existing, error: e1 } = await ctx.supabase.from("venue_requests").select("id").eq("client_key", data.clientKey).eq("user_id", ctx.userId).maybeSingle();
   if (e1) throw new Error(e1.message);
   if (existing) return { id: existing.id as string, duplicate: true };
-  // The venue, its name, the user and their email come from the session inside the function, never from here.
-  const { data: saved, error } = await ctx.supabase.rpc("submit_venue_request", { _items: items, _notes: data.notes, _client_key: data.clientKey });
+  // The user and their email come from the session inside the function, never from here; so does the venue, except head office's chosen one.
+  const { data: saved, error } = await ctx.supabase.rpc("submit_venue_request", { _items: items, _notes: data.notes, _client_key: data.clientKey, ...(headOffice ? { _venue: venue.id } : {}) });
   if (error) throw mapInventoryError(error);
   return { id: saved as string, duplicate: false };
 }

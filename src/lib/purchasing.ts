@@ -206,6 +206,22 @@ export function groupRequests<L extends { requestId: string; venueId: string; ve
   return [...groups.values()].sort((a, b) => b.request.createdAt.localeCompare(a.request.createdAt) || a.requestId.localeCompare(b.requestId));
 }
 
+export type OrderNowLine = { id: string; name: string; status: RequestLineStatus; venueIngredientId: string | null; orderLineId: string | null; supplierId: string | null; supplierName: string | null; supplierArchived: boolean };
+/** A request's "Order now" choices: its approved lines not yet on an order, grouped by their item's supplier (each opens New order for that supplier, where the
+ *  approved lines start on the draft), and those whose item has no supplier, or an archived one, which can't be ordered until it is linked to an active one. */
+export function orderNow(lines: readonly OrderNowLine[]): { suppliers: { supplierId: string; supplierName: string; lines: string[] }[]; noSupplier: { id: string; name: string; archived: boolean }[] } {
+  const by = new Map<string, { supplierId: string; supplierName: string; lines: string[] }>();
+  const noSupplier: { id: string; name: string; archived: boolean }[] = [];
+  for (const l of lines) {
+    if (l.status !== "approved" || l.orderLineId !== null || l.venueIngredientId === null) continue;
+    if (!l.supplierId || l.supplierArchived) { noSupplier.push({ id: l.id, name: l.name, archived: !!l.supplierId }); continue; }
+    const g = by.get(l.supplierId) ?? { supplierId: l.supplierId, supplierName: l.supplierName ?? "", lines: [] };
+    g.lines.push(l.id);
+    by.set(l.supplierId, g);
+  }
+  return { suppliers: [...by.values()].sort((a, b) => a.supplierName.localeCompare(b.supplierName)), noSupplier };
+}
+
 /** Items counted below a minimum that is set. Not counted items and items without a minimum never count. */
 export const belowMinimum = (rows: readonly { qty: number | null; minQty?: number | null | undefined }[]): number =>
   rows.filter((r) => r.qty !== null && r.minQty != null && r.qty < r.minQty).length;

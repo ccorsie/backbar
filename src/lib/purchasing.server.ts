@@ -7,7 +7,7 @@ import { myRole } from "./venue";
 
 // The handler logic behind purchasing.functions.ts, which stays a thin wrapper. Server only.
 // Every read goes through the caller's own client, so row-level security decides what comes back. On top of that, every read is refused outright for roles that can't place orders
-// (Bartender, Viewer): prices, supplier account details and spend never reach them from the server. Everyone but the Super Admin is limited to their own venue whatever scope is sent.
+// (Bartender, Viewer): prices, supplier account details and spend never reach them from the server. Everyone but head office (Super Admin, User Admin) is limited to their own venue whatever scope is sent.
 // Writes call the security-definer database functions, which take the person and role from the session; an order function's BB409 says the order changed.
 
 const one = <T,>(x: T | T[] | null | undefined): T | null => (Array.isArray(x) ? (x[0] ?? null) : (x ?? null));
@@ -18,7 +18,7 @@ async function purchasingScope(ctx: AuthContext, scope: VenueScope): Promise<{ s
   if (!can(r.role, "placeOrders")) throw new Error(DENIED_MESSAGE);
   return r;
 }
-/** The one venue a single-venue read may use: the one asked for (Super Admin), else the caller's own active venue; null when they have none. */
+/** The one venue a single-venue read may use: the one asked for (head office), else the caller's own active venue; null when they have none. */
 async function purchasingVenue(ctx: AuthContext, venueId: string): Promise<string | null> {
   const { scope } = await purchasingScope(ctx, { kind: "venue", id: venueId });
   return scope?.kind === "venue" ? scope.id : null;
@@ -163,14 +163,14 @@ export async function getSuggestionsAs(ctx: AuthContext, d: { venueId: string; s
 
 export type SupplierRow = { id: string; organisationId: string; name: string; phone: string | null; email: string | null; website: string | null; notes: string | null; archivedAt: string | null; items: number | null };
 
-/** The brand supplier list, by name. Super Admin: one organisation's, or every one's with no organisationId; staff: their own organisation's, whatever is sent.
- *  items counts the active venue items each supplies at one venue: the caller's own, or for the Super Admin the venueId sent (null without one). */
+/** The brand supplier list, by name. Head office: one organisation's, or every one's with no organisationId; staff: their own organisation's, whatever is sent.
+ *  items counts the active venue items each supplies at one venue: the caller's own, or for head office the venueId sent (null without one). */
 export async function getSuppliersAs(ctx: AuthContext, d: { organisationId?: string | undefined; venueId?: string | undefined } = {}): Promise<SupplierRow[]> {
   const role = await myRole(ctx.supabase);
   if (!can(role, "placeOrders")) throw new Error(DENIED_MESSAGE);
   let org: string | null | undefined = d.organisationId;
   let venue: string | null | undefined = d.venueId;
-  if (role !== "admin") {
+  if (!can(role, "anyVenue")) {
     const [o, v] = await Promise.all([ctx.supabase.rpc("my_org_id"), ctx.supabase.rpc("my_venue_id")]);
     if (o.error) throw mapInventoryError(o.error, "read");
     if (v.error) throw mapInventoryError(v.error, "read");
@@ -206,22 +206,26 @@ export type RequestLine = {
   id: string; requestId: string; venueId: string; venueName: string; kind: "ingredient" | "wine" | "cocktail"; name: string; position: number; venueIngredientId: string | null;
   qtyRequested: number; qtyApproved: number | null; status: RequestLineStatus; note: string | null; reason: string | null;
   reviewerEmail: string | null; reviewedAt: string | null; orderLineId: string | null; createdAt: string;
+  /** The item's supplier now (for "Order now"); null when the line has no item or the item none. */
+  supplierId: string | null; supplierName: string | null; supplierArchived: boolean;
   request: { status: string; requesterEmail: string; createdAt: string; notes: string | null };
 };
 
-/** Request lines in scope with their request: grouped by request, each request's lines in basket order (position, then id; Ruling 21). The Super Admin reads every venue's, read-only. */
+/** Request lines in scope with their request: grouped by request, each request's lines in basket order (position, then id; Ruling 21). Head office reads and reviews every venue's. */
 export async function getRequestLinesAs(ctx: AuthContext, requested: VenueScope): Promise<RequestLine[]> {
   const ids = await scopeVenues(ctx, requested);
   if (ids?.length === 0) return [];
   const rows = await fetchAll<any>((from, to) => inVenues(ctx.supabase.from("venue_request_lines")
-    .select("id, request_id, venue_id, kind, name, position, venue_ingredient_id, qty_requested, qty_approved, status, note, reason, reviewer_email, reviewed_at, order_line_id, created_at, venue_requests(status, user_email, created_at, notes, venue_name)"), ids)
+    .select("id, request_id, venue_id, kind, name, position, venue_ingredient_id, qty_requested, qty_approved, status, note, reason, reviewer_email, reviewed_at, order_line_id, created_at, venue_requests(status, user_email, created_at, notes, venue_name), venue_ingredients(venue_ingredient_costs(supplier_id, suppliers(name, archived_at)))"), ids)
     .order("request_id").order("position").order("id").range(from, to));
   return rows.map((r) => {
     const q = one<any>(r.venue_requests);
+    const cost = one<any>(one<any>(r.venue_ingredients)?.venue_ingredient_costs), sup = one<any>(cost?.suppliers);
     return {
       id: r.id, requestId: r.request_id, venueId: r.venue_id, venueName: q?.venue_name ?? "", kind: r.kind, name: r.name, position: r.position, venueIngredientId: r.venue_ingredient_id,
       qtyRequested: Number(r.qty_requested), qtyApproved: num(r.qty_approved), status: r.status, note: r.note, reason: r.reason,
       reviewerEmail: r.reviewer_email, reviewedAt: r.reviewed_at, orderLineId: r.order_line_id, createdAt: r.created_at,
+      supplierId: cost?.supplier_id ?? null, supplierName: sup?.name ?? null, supplierArchived: !!sup?.archived_at,
       request: { status: q?.status ?? "", requesterEmail: q?.user_email ?? "", createdAt: q?.created_at ?? "", notes: q?.notes ?? null },
     };
   });
@@ -252,11 +256,11 @@ async function call<T = unknown>(ctx: AuthContext, fn: string, args: Record<stri
 }
 const order = <T,>(ctx: AuthContext, fn: string, args: Record<string, unknown>) => call<T>(ctx, fn, args, ORDER_CONFLICT_MESSAGE);
 
-/** Super Admin. A null supplierId creates one in organisationId. Fields: name, phone, email, website, notes. Returns the id. */
+/** Head office. A null supplierId creates one in organisationId. Fields: name, phone, email, website, notes. Returns the id. */
 export const saveSupplierAs = (ctx: AuthContext, d: { supplierId: string | null; organisationId: string | null; fields: Record<string, string | null> }) =>
   call<string>(ctx, "save_supplier", { _id: d.supplierId, _org: d.organisationId, _fields: d.fields });
 export const archiveSupplierAs = (ctx: AuthContext, d: { supplierId: string; archived: boolean }) => call<void>(ctx, "archive_supplier", { _id: d.supplierId, _archived: d.archived });
-/** Venue Manager at the venue, or Super Admin. Fields: account_number, contact, order_cutoff, delivery_days, notes. */
+/** Venue Manager at the venue, or head office. Fields: account_number, contact, order_cutoff, delivery_days, notes. */
 export const saveVenueSupplierAs = (ctx: AuthContext, d: { venueId: string; supplierId: string; fields: Record<string, string | null> }) =>
   call<void>(ctx, "save_venue_supplier", { _venue: d.venueId, _supplier: d.supplierId, _fields: d.fields });
 /** Supervisor and above. null clears the par. */
@@ -278,7 +282,7 @@ export const closePurchaseOrderAs = (ctx: AuthContext, d: { orderId: string; ver
 export const receivePurchaseOrderAs = (ctx: AuthContext, d: { orderId: string; lines: ReceiveLineInput[]; clientKey: string; version: number; note?: string | null | undefined }) =>
   order<string>(ctx, "receive_purchase_order", { _order: d.orderId, _lines: d.lines.map((l) => ({ line: l.orderLineId, qty: l.qty, ...(l.price !== null ? { price: l.price } : {}) })), _client_key: d.clientKey, _version: d.version, _note: d.note ?? null });
 
-/** Venue Manager or Supervisor at the line's own venue: approve (at the asked quantity, or an amended whole number) or reject one request line. The database decides who may, and refuses the Super Admin (read-only). */
+/** Venue Manager or Supervisor at the line's own venue, or head office at any venue: approve (at the asked quantity, or an amended whole number) or reject one request line. The database decides who may. */
 export async function reviewRequestLineAs(ctx: AuthContext, d: { lineId: string; approve: boolean; quantity?: number | null | undefined; reason?: string | null | undefined }) {
   await call<void>(ctx, "review_request_line", { _line: d.lineId, _approve: d.approve, _quantity: d.quantity ?? null, _reason: d.reason ?? null });
 }

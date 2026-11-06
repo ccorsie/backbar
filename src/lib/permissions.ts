@@ -4,28 +4,36 @@ export type Role = (typeof ROLES)[number];
 
 export const roleLabel: Record<Role, string> = { admin: "Super Admin", user_admin: "User Admin", venue_manager: "Venue Manager", supervisor: "Supervisor", bartender: "Bartender", viewer: "Viewer" };
 
-export type Action = "submitRequests" | "seeCosts" | "manageStaff" | "editBar" | "editRecipes" | "editStock" | "reviewRequests" | "editCatalogue" | "placeOrders" | "manageSuppliers" | "editVenueSupplier" | "seeAllCompliance" | "manageCompliance" | "completeCompliance" | "complianceTemplates";
+export type Action = "anyVenue" | "submitRequests" | "seeCosts" | "seeStockPrices" | "reviewStockItems" | "manageStaff" | "editBar" | "editRecipes" | "editStock" | "reviewRequests" | "editCatalogue" | "placeOrders" | "manageSuppliers" | "editVenueSupplier" | "seeAllCompliance" | "manageCompliance" | "completeCompliance" | "complianceTemplates";
 
 const allowed: Record<Action, readonly Role[]> = {
-  submitRequests: ["admin", "venue_manager", "supervisor", "bartender"],
+  /** Head office (Super Admin, User Admin): no venue of their own, so stock, purchasing, requests, the basket and "View as venue" work through the venue dropdown, at every venue. */
+  anyVenue: ["admin", "user_admin"],
+  /** Send a supply request (the basket): staff for their own venue; head office for the venue they choose. */
+  submitRequests: ["admin", "user_admin", "venue_manager", "supervisor", "bartender"],
+  /** The bar's prices: recipe costs, wine prices, the price list and the library's reference prices. A User Admin never sees these (bar_state_for_editing). */
   seeCosts: ["admin", "venue_manager", "supervisor"],
+  /** Prices on Stock, orders, deliveries and spend, and price changes in an item's history. */
+  seeStockPrices: ["admin", "user_admin", "venue_manager", "supervisor"],
   /** Accounts: a Super Admin and a User Admin at every venue, a Venue Manager at their own. */
   manageStaff: ["admin", "user_admin", "venue_manager"],
   editBar: ["admin"],
   /** Recipes, wines, menus, collections and their photos in bar_state, with no prices: a User Admin never sees or changes a price. */
   editRecipes: ["admin", "user_admin"],
   /** Change quantities and minimums directly. Everyone else asks through a request. */
-  editStock: ["admin", "venue_manager", "supervisor"],
-  /** Approve, amend and reject stock requests. */
-  reviewRequests: ["admin", "venue_manager", "supervisor"],
+  editStock: ["admin", "user_admin", "venue_manager", "supervisor"],
+  /** Approve, amend and reject supply request lines (the basket): head office at every venue, Venue Managers and Supervisors at their own. */
+  reviewRequests: ["admin", "user_admin", "venue_manager", "supervisor"],
+  /** Add items to a venue's list and review item requests (new items, quantity changes), which add catalogue items: not a User Admin. */
+  reviewStockItems: ["admin", "venue_manager", "supervisor"],
   /** Edit a venue ingredient (brand, size, unit, price, supplier, item code), remove and restore it. Prices are edited only by these two. */
   editCatalogue: ["admin", "venue_manager"],
-  /** See orders, deliveries, spend and request lines; create, send, cancel and receive orders; edit par levels. Own venue, any venue for Super Admin. */
-  placeOrders: ["admin", "venue_manager", "supervisor"],
+  /** See orders, deliveries, spend and request lines; create, send, cancel and receive orders; edit par levels. Own venue, any venue for head office. */
+  placeOrders: ["admin", "user_admin", "venue_manager", "supervisor"],
   /** The brand supplier list: add, edit, archive. Venue Managers and Supervisors read it. */
-  manageSuppliers: ["admin"],
+  manageSuppliers: ["admin", "user_admin"],
   /** A venue's own account details with a supplier. Supervisors read them. */
-  editVenueSupplier: ["admin", "venue_manager"],
+  editVenueSupplier: ["admin", "user_admin", "venue_manager"],
   /** Compliance sheets at every venue (the venue dropdown). Everyone else sees their own venue's sheet only. */
   seeAllCompliance: ["admin", "user_admin"],
   /** Add, edit, archive and restore compliance checks: head office at any venue, Venue Managers and Supervisors at their own. */

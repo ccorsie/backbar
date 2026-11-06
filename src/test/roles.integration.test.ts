@@ -578,7 +578,8 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
       });
     });
 
-    // User Admin: head office with no venue. Staff at every venue (venue roles only), and recipes without prices; nothing of stock, costs, purchasing or venues.
+    // User Admin: head office with no venue. Staff at every venue (venue roles only), recipes without the bar's prices, and (0033) stock counts and full purchasing
+    // with prices at every venue; never the catalogue, venues, rename or the Super Admin's tools.
     describe("a User Admin", () => {
       const ua = () => as("useradmin");
       const fails = async (p: PromiseLike<{ error: { code?: string } | null }>) => expect((await p).error?.code).toBe(RLS);
@@ -648,8 +649,8 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
       it("reads the library's definitions with no price, adds a new name as a definition only, and can't add one with a price or elsewhere", async () => {
         const lib = await getIngredientsAs(await ua());
         expect(lib.length).toBeGreaterThan(0);
+        // The recipe library comes without prices from the server (no seeCosts), although 0033 lets a User Admin read reference prices for Stock.
         expect(lib.every((i) => i.price === null)).toBe(true);
-        noRows(await db("useradmin").from("ingredient_costs").select("ingredient_id"));
         const name = `req ua ${run}`;
         expect(await addLibraryIngredientsAs(await ua(), { names: [name] })).toEqual([name]);
         const { data: def, error } = await svc.from("ingredients").select("id, organisations!inner(name)").eq("name", name).single();
@@ -663,15 +664,26 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         await expect(importLibraryAs(await ua(), { rows: [{ name: `req ua csv ${run}`, category: "Other", abv: null, price: 1, bottleMl: null }] })).rejects.toThrow();
       });
 
-      it("is refused stock, costs, purchasing, requests, venue writes and rename", async () => {
-        for (const t of ["venue_ingredients", "venue_ingredient_costs", "ingredient_costs", "stock_movements", "stock_item_requests", "suppliers", "venue_suppliers", "purchase_orders", "goods_receipts", "venue_request_lines", "venue_requests", "venue_members"]) {
-          noRows(await db("useradmin").from(t).select("*").limit(5));
+      it("reads stock, costs, purchasing and requests at every venue (0033), but never venue members", async () => {
+        for (const t of ["venue_ingredients", "venue_ingredient_costs", "ingredient_costs", "stock_movements", "suppliers", "purchase_orders", "venue_request_lines", "venue_requests"]) {
+          const { data, error } = await db("useradmin").from(t).select("*").limit(5);
+          expect(error, t).toBeNull();
+          expect(data!.length, t).toBeGreaterThan(0);
         }
-        noRows(await db("useradmin").from("ingredients").select("id").neq("organisation_id", (await svc.from("organisations").select("id").eq("name", "Six by Nico").single()).data!.id));
+        for (const v of ["one", "two"] as const) {
+          const cat = await getCatalogueAs(await ua(), venueId[v]);
+          expect(cat.find((r) => r.name === TEST_INGREDIENT.name)?.price, v).toBe(TEST_INGREDIENT.price);
+        }
+        const all = (await getOverviewAs(await ua(), { kind: "all" })).rows;
+        expect([...new Set(all.map((r) => r.venueId))]).toEqual(expect.arrayContaining([venueId.one, venueId.two]));
+        expect((await getOrdersAs(await ua(), { kind: "all" })).length).toBeGreaterThan(0);
+        noRows(await db("useradmin").from("venue_members").select("*").limit(5));
+      });
+
+      it("is refused catalogue prices and items, venue writes and rename", async () => {
         const item = (await svc.from("venue_ingredients").select("id").eq("venue_id", venueId.one).limit(1).single()).data!.id;
-        await fails(db("useradmin").rpc("adjust_stock", { _vi: item, _qty: 1, _reason: "count", _note: null, _expected: null, _check_expected: false }));
-        await fails(db("useradmin").rpc("set_stock_minimum", { _vi: item, _min: 1 }));
         await fails(db("useradmin").rpc("update_venue_ingredient", { _vi: item, _fields: { price: 1 } }));
+        await fails(db("useradmin").rpc("remove_venue_ingredient", { _vi: item }));
         const anyDef = (await svc.from("ingredients").select("id").limit(1).single()).data!.id;
         await fails(db("useradmin").rpc("rename_ingredient", { _id: anyDef, _name: `req ua rename ${run}` }));
         await fails(db("useradmin").rpc("update_ingredient", { _id: anyDef, _fields: { abv: 1 } }));
@@ -681,9 +693,6 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         insertDenied(await db("useradmin").from("venues").insert({ name: `Hacked ua ${run}` }));
         insertDenied(await db("useradmin").from("venue_members").insert({ user_id: ids.get("manager0"), venue_id: venueId.one }));
         expect((await stateOf("venues", "id", venueId.one))[0]).toEqual(before);
-        expect(await getCatalogueAs(await ua(), venueId.one)).toEqual([]);
-        expect((await getOverviewAs(await ua(), { kind: "all" })).rows).toEqual([]);
-        await expect(getOrdersAs(await ua(), { kind: "all" })).rejects.toThrow();
       });
 
       it("reads every venue's name for the Accounts page", async () => {
@@ -856,6 +865,29 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         expect(b.state!).not.toHaveProperty("stock");
         expect(b.state!.wines.map((w) => w.id).sort()).toEqual([TEST_TWO_WINE.id, TEST_WINE.id].sort());
       });
+      // "View as venue" (head office only): exactly what that venue's staff see. A User Admin gets no price, as a Bartender; the Super Admin gets the costs.
+      it.each(["one", "two"] as const)("the User Admin views Test %s as its staff see it, with no price, supplier or item code", async (v) => {
+        const b = await venueBarFor(await as("useradmin"), venueId[v]);
+        expect(b.role).toBe("user_admin");
+        expect(b.venue).toEqual({ id: venueId[v], name: venueNames[v] });
+        expect(b.state!.cocktails.map((c) => c.id)).toEqual([TEST_COCKTAIL.id]);
+        expect(stockNames(b)).toEqual(expect.arrayContaining([TEST_INGREDIENT.name, v === "one" ? TEST_ONE_ITEM.name : TEST_TWO_ITEM.name]));
+        expect(stockNames(b)).not.toContain(v === "one" ? TEST_TWO_ITEM.name : TEST_ONE_ITEM.name);
+        expect(b.state!.wines.map((w) => w.id).sort()).toEqual(v === "one" ? [TEST_WINE.id] : [TEST_TWO_WINE.id, TEST_WINE.id].sort());
+        noCosts(b);
+      });
+      it("the Super Admin views Test Two with its costs", async () => {
+        const b = await venueBarFor(await as("admin"), venueId.two);
+        expect(b.venue).toEqual({ id: venueId.two, name: venueNames.two });
+        expect(b.state!.venueStock!.rows.find((r) => r.name === TEST_TWO_ITEM.name)?.price).toBe(22.22);
+        expect(JSON.stringify(b)).not.toContain(TEST_ONE_ITEM.name);
+      });
+      it.each(["manager1", "bartender1", "viewer2"])("%s can't view another venue, or name its own", async (k) => {
+        for (const v of ["one", "two"] as const) await expect(venueBarFor(await as(k), venueId[v])).rejects.toThrow("Only head office can choose a venue.");
+      });
+      it("head office can't view a venue that doesn't exist", async () => {
+        await expect(venueBarFor(await as("useradmin"), crypto.randomUUID())).rejects.toThrow("That venue wasn't found. Choose another.");
+      });
       it.each([["manager0", "venue_manager"], ["manager3", "venue_manager"], ["bartender3", "bartender"]] as const)("%s has no active venue, so gets nothing", async (k, role) => {
         expect(await venueBarFor(await as(k))).toEqual({ venue: null, state: null, role });
       });
@@ -913,17 +945,39 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         await submitRequestAs(await as("bartender2"), { lines: [{ kind: "wine", id: TEST_TWO_WINE.id, qty: 1 }], notes: "", clientKey: two });
         expect((await lineOf(two)).lines).toEqual([{ kind: "wine", name: `${TEST_TWO_WINE.name}, ${TEST_TWO_WINE.producer}`, venue_ingredient_id: await itemId("two", TEST_TWO_ITEM.name), qty_requested: 1, status: "pending", venue_id: venueId.two }]);
       });
-      it("a Venue Manager reviews a line through the server; a Bartender and the Super Admin are refused", async () => {
+      it("a Venue Manager reviews a line through the server; a Bartender, a Viewer and another venue's manager are refused", async () => {
         const clientKey = `rbac-${run}-srv-review`;
         const r = await submitRequestAs(await as("bartender1"), { lines: [{ kind: "ingredient", id: TEST_INGREDIENT.name, qty: 2 }], notes: "", clientKey });
         const { data, error } = await service().from("venue_request_lines").select("id").eq("request_id", r.id).single();
         if (error) throw new Error(error.message);
-        for (const k of ["bartender1", "admin"]) await expect(reviewRequestLineAs(await as(k), { lineId: data.id, approve: true })).rejects.toThrow("You can't do that at this venue.");
+        for (const k of ["bartender1", "viewer1", "manager2"]) await expect(reviewRequestLineAs(await as(k), { lineId: data.id, approve: true })).rejects.toThrow("You can't do that at this venue.");
         await expect(reviewRequestLineAs(await as("manager1"), { lineId: data.id, approve: true, quantity: 1.5 })).rejects.toThrow("Quantities must be whole numbers above zero");
         await reviewRequestLineAs(await as("manager1"), { lineId: data.id, approve: true, quantity: 4 });
         const line = await service().from("venue_request_lines").select("status, qty_approved, reviewer_email").eq("id", data.id).single();
         expect(line.data).toEqual({ status: "approved", qty_approved: 4, reviewer_email: accountEmail("manager1") });
         expect((await stateOf("venue_requests", "id", r.id))[0].status).toBe("in_progress");
+      });
+      // Head office (0033): the basket for a venue it chooses, recorded under the sender, and reviews at any venue through the server.
+      it.each([["admin", "one"], ["useradmin", "one"], ["admin", "two"], ["useradmin", "two"]] as const)("%s sends a basket for Test %s and reviews it", async (k, v) => {
+        const clientKey = `rbac-${run}-srv-ho-${k}-${v}`;
+        const item = v === "one" ? TEST_ONE_ITEM.name : TEST_TWO_ITEM.name;
+        const r = await submitRequestAs(await as(k), { lines: [{ kind: "ingredient", id: item, qty: 2 }, { kind: "cocktail", id: TEST_COCKTAIL.id, qty: 1 }], notes: "", clientKey, venueId: venueId[v] });
+        expect(r.duplicate).toBe(false);
+        const [row] = await stateOf("venue_requests", "client_key", clientKey);
+        expect(row).toMatchObject({ venue_id: venueId[v], venue_name: venueNames[v], user_id: ids.get(k), user_email: accountEmail(k) });
+        const { data, error } = await service().from("venue_request_lines").select("id, kind, venue_ingredient_id").eq("request_id", r.id);
+        if (error) throw new Error(error.message);
+        const line = data.find((l) => l.kind === "ingredient")!;
+        expect(line.venue_ingredient_id).not.toBeNull();
+        await reviewRequestLineAs(await as(k), { lineId: line.id, approve: true, quantity: 3 });
+        expect((await service().from("venue_request_lines").select("status, qty_approved, reviewer_email").eq("id", line.id).single()).data).toEqual({ status: "approved", qty_approved: 3, reviewer_email: accountEmail(k) });
+      });
+      it.each(["admin", "useradmin"])("%s must choose an active venue that holds the basket's items", async (k) => {
+        const clientKey = `rbac-${run}-srv-ho-none-${k}`;
+        await expect(submitRequestAs(await as(k), { lines, notes: "", clientKey })).rejects.toThrow("Choose the venue this request is for.");
+        await expect(submitRequestAs(await as(k), { lines, notes: "", clientKey, venueId: venueId.three })).rejects.toThrow("That venue isn't active. Choose another.");
+        await expect(submitRequestAs(await as(k), { lines: [{ kind: "ingredient", id: TEST_TWO_ITEM.name, qty: 1 }], notes: "", clientKey, venueId: venueId.one })).rejects.toThrow("An item in your basket is no longer available to your venue.");
+        expect(await stateOf("venue_requests", "client_key", clientKey)).toHaveLength(0);
       });
       it("an item only another venue holds is refused", async () => {
         const clientKey = `rbac-${run}-srv-item`;

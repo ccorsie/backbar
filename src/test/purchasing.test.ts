@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { CONFLICT_MESSAGE, DENIED_MESSAGE, mapInventoryError } from "@/lib/inventory";
 import {
-  belowMinimum, dash, groupRequests, supplierChoices, isOrderConflict, lineValue, orderAsText, ORDER_CONFLICT_MESSAGE, ORDER_STATUSES, orderStatusLabel, orderTotals, outstanding, requestLineStatusLabel, reviewQuantity, spendBy, suggestLines, validateOrderLines, validateReceiveLines, validateSupplierFields, validateVenueSupplierFields, waitingDelivery,
+  belowMinimum, dash, groupRequests, orderNow, supplierChoices, isOrderConflict, lineValue, orderAsText, ORDER_CONFLICT_MESSAGE, ORDER_STATUSES, orderStatusLabel, orderTotals, outstanding, requestLineStatusLabel, reviewQuantity, spendBy, suggestLines, validateOrderLines, validateReceiveLines, validateSupplierFields, validateVenueSupplierFields, waitingDelivery,
   type ApprovedRequestLine, type SpendLine, type SuggestItem,
 } from "@/lib/purchasing";
 import { stockValue } from "@/lib/stock";
@@ -251,5 +251,23 @@ describe("supplierChoices", () => {
   });
   it("keeps a current supplier missing from the list, by its name alone", () => {
     expect(supplierChoices([], "z", "Gone Ltd")).toEqual([{ id: "z", label: "Gone Ltd" }]);
+  });
+});
+
+describe("orderNow", () => {
+  const l = (id: string, status: "pending" | "approved" | "rejected" | "ordered" | "received", supplierId: string | null, supplierName: string | null, extra: Partial<{ venueIngredientId: string | null; orderLineId: string | null; supplierArchived: boolean }> = {}) =>
+    ({ id, name: `Item ${id}`, status, venueIngredientId: "vi-" + id, orderLineId: null, supplierId, supplierName, supplierArchived: false, ...extra });
+  it("groups approved lines not yet on an order by their item's supplier, in name order", () => {
+    const r = orderNow([l("1", "approved", "s2", "Zed Drinks"), l("2", "approved", "s1", "Acme"), l("3", "approved", "s2", "Zed Drinks"), l("4", "pending", "s1", "Acme"), l("5", "ordered", "s1", "Acme", { orderLineId: "ol" }), l("6", "rejected", "s1", "Acme")]);
+    expect(r.suppliers).toEqual([{ supplierId: "s1", supplierName: "Acme", lines: ["2"] }, { supplierId: "s2", supplierName: "Zed Drinks", lines: ["1", "3"] }]);
+    expect(r.noSupplier).toEqual([]);
+  });
+  it("lists approved lines whose item has no supplier, or an archived one, separately", () => {
+    const r = orderNow([l("1", "approved", null, null), l("2", "approved", "s1", "Acme", { supplierArchived: true }), l("3", "approved", "s1", "Acme")]);
+    expect(r.suppliers).toEqual([{ supplierId: "s1", supplierName: "Acme", lines: ["3"] }]);
+    expect(r.noSupplier).toEqual([{ id: "1", name: "Item 1", archived: false }, { id: "2", name: "Item 2", archived: true }]);
+  });
+  it("ignores an approved line already linked to an order line and a note line", () => {
+    expect(orderNow([l("1", "approved", "s1", "Acme", { orderLineId: "ol" }), l("2", "approved", null, null, { venueIngredientId: null })])).toEqual({ suppliers: [], noSupplier: [] });
   });
 });

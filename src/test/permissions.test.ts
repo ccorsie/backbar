@@ -7,13 +7,15 @@ const OLD_ROLES: OldRole[] = ["admin", "venue_manager", "supervisor", "bartender
 
 // The five roles that existed before User Admin, frozen: adding a role must not change what any of them can do.
 type ComplianceAction = "seeAllCompliance" | "manageCompliance" | "completeCompliance" | "complianceTemplates";
-const table: Record<Exclude<Action, "editRecipes" | ComplianceAction>, Record<OldRole, boolean>> = {
+const table: Record<Exclude<Action, "editRecipes" | ComplianceAction | "anyVenue">, Record<OldRole, boolean>> = {
   submitRequests: { admin: true, venue_manager: true, supervisor: true, bartender: true, viewer: false },
   seeCosts: { admin: true, venue_manager: true, supervisor: true, bartender: false, viewer: false },
   manageStaff: { admin: true, venue_manager: true, supervisor: false, bartender: false, viewer: false },
   editBar: { admin: true, venue_manager: false, supervisor: false, bartender: false, viewer: false },
   editStock: { admin: true, venue_manager: true, supervisor: true, bartender: false, viewer: false },
   reviewRequests: { admin: true, venue_manager: true, supervisor: true, bartender: false, viewer: false },
+  reviewStockItems: { admin: true, venue_manager: true, supervisor: true, bartender: false, viewer: false },
+  seeStockPrices: { admin: true, venue_manager: true, supervisor: true, bartender: false, viewer: false },
   editCatalogue: { admin: true, venue_manager: true, supervisor: false, bartender: false, viewer: false },
   placeOrders: { admin: true, venue_manager: true, supervisor: true, bartender: false, viewer: false },
   manageSuppliers: { admin: true, venue_manager: false, supervisor: false, bartender: false, viewer: false },
@@ -44,9 +46,17 @@ describe("permissions", () => {
     expect(ROLES.filter((r) => can(r, "editRecipes"))).toEqual(["admin", "user_admin"]);
   });
 
-  it("a User Admin can exactly manage staff and edit recipes, nothing else", () => {
-    const actions = [...Object.keys(table), "editRecipes"] as Action[];
-    expect(actions.filter((a) => can("user_admin", a)).sort()).toEqual(["editRecipes", "manageStaff"]);
+  // Head office (6 Nov 2026): a User Admin also sends supply requests for any venue, counts stock, reviews request lines, and has full purchasing with prices,
+  // but never the catalogue (prices, items), the bar's prices, item requests (they add catalogue items), or the Super Admin's own tools.
+  it("a User Admin manages staff, edits recipes and has full purchasing and stock counts, nothing else", () => {
+    const actions = [...Object.keys(table), "editRecipes", "anyVenue"] as Action[];
+    expect(actions.filter((a) => can("user_admin", a)).sort()).toEqual(
+      ["anyVenue", "editRecipes", "editStock", "editVenueSupplier", "manageStaff", "manageSuppliers", "placeOrders", "reviewRequests", "seeStockPrices", "submitRequests"]);
+    for (const a of ["seeCosts", "editBar", "editCatalogue", "reviewStockItems"] as Action[]) expect(can("user_admin", a)).toBe(false);
+  });
+
+  it("anyVenue (the venue dropdowns) is head office's only", () => {
+    expect(ROLES.filter((r) => can(r, "anyVenue"))).toEqual(["admin", "user_admin"]);
   });
 
   // Compliance (Spec C): head office everywhere; Venue Managers and Supervisors manage their own venue's checks; every role completes them; templates are head office's.

@@ -15,11 +15,14 @@ export function navSections(role: Role): NavSection[] {
   const purchasing: NavSection = { label: "Purchasing", links: can(role, "placeOrders") ? [L("/orders", "Orders"), L("/suppliers", "Suppliers")] : [] };
   // Compliance: every role's own section; brand templates for head office (Super Admin, User Admin).
   const compliance: NavSection = { label: "Compliance", links: [L("/compliance", "Checks"), ...(can(role, "complianceTemplates") ? [L("/compliance/templates", "Templates")] : [])] };
-  // User Admin: head office, recipes, accounts and compliance only. No prices (Price list, Planner), stock, ingredients, purchasing or venues.
+  // User Admin: head office. Recipes, stock counts, the basket and requests, purchasing, accounts and compliance at every venue.
+  // No bar prices (Price list, Planner), Ingredients (the catalogue), Shopping or Venues.
   if (role === "user_admin") {
     return [
       { label: "Home", links: [L("/home", "Home")] },
       { label: "Bar", links: [L("/cocktails", "Cocktails"), L("/wines", "Wines"), L("/collections", "Collections")] },
+      { label: "Stock & orders", links: [L("/stock", "Stock"), L("/basket", "Basket"), L("/requests", "Venue requests")] },
+      purchasing,
       compliance,
       { label: "Admin", links: [L("/users", "Accounts"), L("/data", "Import / Export")] },
     ];
@@ -28,7 +31,7 @@ export function navSections(role: Role): NavSection[] {
     role === "admin"
       ? [
           { label: "Bar", links: [L("/cocktails", "Cocktails"), L("/wines", "Wines"), L("/ingredients", "Ingredients"), L("/collections", "Collections"), L("/planner", "Planner"), L("/menu", "Price list"), L("/calculators", "Calculators")] },
-          { label: "Stock & orders", links: [L("/stock", "Stock"), L("/shopping", "Shopping"), L("/requests", "Venue requests")] },
+          { label: "Stock & orders", links: [L("/stock", "Stock"), L("/shopping", "Shopping"), L("/basket", "Basket"), L("/requests", "Venue requests")] },
           purchasing,
           compliance,
           { label: "Admin", links: [L("/venues", "Venues"), L("/users", "Accounts"), L("/data", "Import / Export")] },

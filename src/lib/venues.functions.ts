@@ -11,18 +11,20 @@ export const getPublicMenu = createServerFn({ method: "GET" })
   })
   .handler(async ({ data }) => (await import("./venues.server")).publicMenu(data.token));
 
-/** Venue users get only their own menus, worked out on the server. */
+/** Venue users get only their own menus, worked out on the server. venueId: head office only ("View as venue", the basket); anyone else naming one is refused. */
 export const getVenueBar = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => (await import("./venues.server")).venueBarFor(context));
+  .inputValidator((d: { venueId?: string } | undefined) => ({ venueId: d?.venueId === undefined || d?.venueId === null || d?.venueId === "" ? undefined : id(d.venueId, "venue") }))
+  .handler(async ({ data, context }) => (await import("./venues.server")).venueBarFor(context, data.venueId));
 
 export const submitRequest = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { lines: BasketLine[]; notes: string; clientKey: string }) => {
+  .inputValidator((d: { lines: BasketLine[]; notes: string; clientKey: string; venueId?: string }) => {
     if (!Array.isArray(d.lines) || d.lines.length > 200) throw new Error("Invalid basket.");
     if (typeof d.notes !== "string" || d.notes.length > 2000) throw new Error("Notes are too long.");
     if (!/^[\w-]{8,64}$/.test(d.clientKey)) throw new Error("Invalid request.");
-    return d;
+    // venueId: head office's chosen venue. The server ignores it for staff, who always send for their own venue.
+    return { lines: d.lines, notes: d.notes, clientKey: d.clientKey, venueId: d.venueId === undefined || d.venueId === "" ? undefined : id(d.venueId, "venue") };
   })
   .handler(async ({ data, context }) => (await import("./venues.server")).submitRequestAs(context, data));
 

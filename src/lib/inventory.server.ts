@@ -21,10 +21,10 @@ export async function fetchAll<T>(page: (from: number, to: number) => PromiseLik
   }
 }
 
-/** Super Admin gets the scope asked for. Everyone else is limited to their own active venue whatever was sent (null when they have none). */
+/** Head office (Super Admin, User Admin: anyVenue) gets the scope asked for. Everyone else is limited to their own active venue whatever was sent (null when they have none). */
 export async function effectiveScope(ctx: AuthContext, scope: VenueScope): Promise<{ scope: VenueScope | null; role: Awaited<ReturnType<typeof myRole>> }> {
   const role = await myRole(ctx.supabase);
-  if (role === "admin") return { scope, role };
+  if (can(role, "anyVenue")) return { scope, role };
   const { data: own, error } = await ctx.supabase.rpc("my_venue_id");
   if (error) throw mapInventoryError(error, "read");
   return { scope: typeof own === "string" && own ? { kind: "venue", id: own } : null, role };
@@ -133,10 +133,10 @@ export async function getOverviewAs(ctx: AuthContext, requested: VenueScope): Pr
 export type Movement = { id: string; seq: number; venueId: string; qtyBefore: number | null; qtyAfter: number | null; reason: string; note: string | null; actorEmail: string; createdAt: string };
 
 /** The newest 200 movements for one item, newest first. Another venue's item comes back empty (row-level security). Price changes (old and new price in the note) only go to roles that
- *  see costs: row-level security hides them from Bartenders and Viewers (0025), and this filter says so again on the server (Ruling 32). */
+ *  see stock prices: row-level security hides them from Bartenders and Viewers (0025), and this filter says so again on the server (Ruling 32). */
 export async function getHistoryAs(ctx: AuthContext, venueIngredientId: string): Promise<Movement[]> {
   let q = ctx.supabase.from("stock_movements").select("id, seq, venue_id, qty_before, qty_after, reason, note, actor_email, created_at").eq("venue_ingredient_id", venueIngredientId);
-  if (!can(await myRole(ctx.supabase), "seeCosts")) q = q.neq("reason", "price");
+  if (!can(await myRole(ctx.supabase), "seeStockPrices")) q = q.neq("reason", "price");
   const { data, error } = await q.order("seq", { ascending: false }).limit(200);
   if (error) throw mapInventoryError(error, "read");
   return (data as any[]).map((m) => ({ id: m.id, seq: Number(m.seq), venueId: m.venue_id, qtyBefore: num(m.qty_before), qtyAfter: num(m.qty_after), reason: m.reason, note: m.note, actorEmail: m.actor_email, createdAt: m.created_at }));
@@ -147,7 +147,7 @@ export type PendingRequest = {
   quantity: number; requesterEmail: string; venueIngredientId: string | null; createdAt: string;
 };
 
-/** Pending requests in scope (the caller's own venue unless Super Admin), oldest first. */
+/** Pending requests in scope (the caller's own venue unless head office), oldest first. */
 export async function getPendingRequestsAs(ctx: AuthContext, requested: VenueScope): Promise<PendingRequest[]> {
   const { scope } = await effectiveScope(ctx, requested);
   if (!scope) return [];
