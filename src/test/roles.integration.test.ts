@@ -6,7 +6,8 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Role } from "@/lib/permissions";
 import { replaceRole } from "@/lib/staff-rules";
 import { createStaffAs, deleteUserAs, listUsersAs, setStaffRoleAs, type AuthContext } from "@/lib/users.server";
-import { reviewRequestLineAs } from "@/lib/purchasing.server";
+import { getOrdersAs, reviewRequestLineAs } from "@/lib/purchasing.server";
+import { addLibraryIngredientsAs, getCatalogueAs, getIngredientsAs, getOverviewAs, importLibraryAs } from "@/lib/inventory.server";
 import { publicMenu, submitRequestAs, venueBarFor } from "@/lib/venues.server";
 import { isTestProjectUrl, SEED_SUPPLIERS, seedSupplierKey, TEST_COCKTAIL, TEST_COST_MARKERS, TEST_INGREDIENT, TEST_ONE_ITEM, TEST_RECIPE_SUPPLIER, TEST_TWO_ITEM, TEST_TWO_WINE, TEST_WINE, testAccounts, testPassword, venueNames, type TestAccount, type TestVenue } from "./rbac-fixtures";
 
@@ -573,6 +574,186 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         await deleteUserAs(await as("manager1"), { id: t.id });
         expect((await signIn(t.email, pw(t.email))).error).not.toBeNull();
         expect(await stateOf("venue_requests", "client_key", clientKey)).toHaveLength(1);
+      });
+    });
+
+    // User Admin: head office with no venue. Staff at every venue (venue roles only), and recipes without prices; nothing of stock, costs, purchasing or venues.
+    describe("a User Admin", () => {
+      const ua = () => as("useradmin");
+      const fails = async (p: PromiseLike<{ error: { code?: string } | null }>) => expect((await p).error?.code).toBe(RLS);
+
+      it("has no venue, and has_venue_role gives it nothing anywhere", async () => {
+        expect((await db("useradmin").rpc("my_venue_id")).data).toBeNull();
+        for (const v of ["one", "two"] as const) expect((await db("useradmin").rpc("has_venue_role", { _venue: venueId[v], _roles: ["venue_manager", "supervisor", "bartender", "viewer"] })).data).toBe(false);
+      });
+
+      it("reads the bar through bar_state_for_editing with no price, cost, supplier or item code; staff are refused it", async () => {
+        const r = await db("useradmin").rpc("bar_state_for_editing");
+        ok(r);
+        const doc = r.data as any;
+        expect(doc.cocktails.map((c: { id: string }) => c.id)).toContain(TEST_COCKTAIL.id);
+        expect(doc.wines.map((w: { id: string }) => w.id)).toContain(TEST_WINE.id);
+        expect(doc.wines.every((w: { price: unknown }) => w.price === null)).toBe(true);
+        expect(doc.menu).toEqual([]);
+        expect(doc).not.toHaveProperty("ingredients");
+        expect(doc).not.toHaveProperty("stock");
+        const json = JSON.stringify(doc);
+        for (const m of TEST_COST_MARKERS) expect(json).not.toContain(m);
+        noRows(await db("useradmin").from("bar_state").select("*"));
+        for (const k of ["manager1", "bartender1", "viewer1"]) await fails(db(k).rpc("bar_state_for_editing"));
+        expect(((await db("admin").rpc("bar_state_for_editing")).data as any).wines.find((w: { id: string }) => w.id === TEST_WINE.id).price).toBe(TEST_WINE.price);
+      });
+
+      it("saves the bar through save_bar_state, and the stored wine prices and price list survive whatever it sends", async () => {
+        const before = (await stateOf("bar_state", "id", 1))[0].data;
+        const edit = ((await db("useradmin").rpc("bar_state_for_editing")).data) as any;
+        const newWine = { ...TEST_WINE, id: `ua-wine-${run}`, price: 99.99 };
+        const sent = { ...edit, uaWrite: run, menu: [{ cocktailId: TEST_COCKTAIL.id, price: 1 }], wines: [...edit.wines.map((w: object) => ({ ...w, price: 0.01 })), newWine] };
+        try {
+          blocked(await db("useradmin").from("bar_state").update({ data: sent }).eq("id", 1).select());
+          ok(await db("useradmin").rpc("save_bar_state", { _data: sent }));
+          const after = (await stateOf("bar_state", "id", 1))[0].data;
+          expect(after.uaWrite).toBe(run);
+          expect(after.menu).toEqual(before.menu);
+          expect(after.wines.find((w: { id: string }) => w.id === TEST_WINE.id).price).toBe(TEST_WINE.price);
+          expect(after.wines.find((w: { id: string }) => w.id === TEST_TWO_WINE.id).price).toBe(TEST_TWO_WINE.price);
+          expect(after.wines.find((w: { id: string }) => w.id === newWine.id).price).toBeNull();
+        } finally {
+          ok(await db("admin").rpc("save_bar_state", { _data: before }));
+        }
+        expect((await stateOf("bar_state", "id", 1))[0].data).toEqual(before);
+      });
+
+      it("uploads, reads and removes a photo in cocktail-images; a Bartender can't", async () => {
+        const path = `cocktails/${TMP}${run}.webp`;
+        const body = new Blob([new Uint8Array([82, 73, 70, 70])], { type: "image/webp" });
+        expect((await db("bartender1").storage.from("cocktail-images").upload(`cocktails/${TMP}${run}-bar.webp`, body, { contentType: "image/webp" })).error).not.toBeNull();
+        const up = await db("useradmin").storage.from("cocktail-images").upload(path, body, { contentType: "image/webp" });
+        expect(up.error, up.error?.message).toBeNull();
+        try {
+          expect((await db("useradmin").storage.from("cocktail-images").createSignedUrl(path, 60)).error).toBeNull();
+        } finally {
+          const rm = await db("useradmin").storage.from("cocktail-images").remove([path]);
+          expect(rm.error).toBeNull();
+          expect(rm.data).toHaveLength(1);
+        }
+      });
+
+      it("reads the library's definitions with no price, adds a new name as a definition only, and can't add one with a price or elsewhere", async () => {
+        const lib = await getIngredientsAs(await ua());
+        expect(lib.length).toBeGreaterThan(0);
+        expect(lib.every((i) => i.price === null)).toBe(true);
+        noRows(await db("useradmin").from("ingredient_costs").select("ingredient_id"));
+        const name = `req ua ${run}`;
+        expect(await addLibraryIngredientsAs(await ua(), { names: [name] })).toEqual([name]);
+        const { data: def, error } = await svc.from("ingredients").select("id, organisations!inner(name)").eq("name", name).single();
+        expect(error).toBeNull();
+        expect((def as any).organisations.name).toBe("Six by Nico");
+        expect((await svc.from("ingredient_costs").select("ingredient_id").eq("ingredient_id", def!.id)).data).toEqual([]);
+        const libOrg = (await svc.from("organisations").select("id").eq("name", "Six by Nico").single()).data!.id;
+        const otherOrg = (await svc.from("organisations").select("id").eq("name", "Test Org A").single()).data!.id;
+        await fails(db("useradmin").rpc("add_ingredient_definition", { _org: libOrg, _name: `req ua priced ${run}`, _reference_price: 1 }));
+        await fails(db("useradmin").rpc("add_ingredient_definition", { _org: otherOrg, _name: `req ua other ${run}` }));
+        await expect(importLibraryAs(await ua(), { rows: [{ name: `req ua csv ${run}`, category: "Other", abv: null, price: 1, bottleMl: null }] })).rejects.toThrow();
+      });
+
+      it("is refused stock, costs, purchasing, requests, venue writes and rename", async () => {
+        for (const t of ["venue_ingredients", "venue_ingredient_costs", "ingredient_costs", "stock_movements", "stock_item_requests", "suppliers", "venue_suppliers", "purchase_orders", "goods_receipts", "venue_request_lines", "venue_requests", "venue_members"]) {
+          noRows(await db("useradmin").from(t).select("*").limit(5));
+        }
+        noRows(await db("useradmin").from("ingredients").select("id").neq("organisation_id", (await svc.from("organisations").select("id").eq("name", "Six by Nico").single()).data!.id));
+        const item = (await svc.from("venue_ingredients").select("id").eq("venue_id", venueId.one).limit(1).single()).data!.id;
+        await fails(db("useradmin").rpc("adjust_stock", { _vi: item, _qty: 1, _reason: "count", _note: null, _expected: null, _check_expected: false }));
+        await fails(db("useradmin").rpc("set_stock_minimum", { _vi: item, _min: 1 }));
+        await fails(db("useradmin").rpc("update_venue_ingredient", { _vi: item, _fields: { price: 1 } }));
+        const anyDef = (await svc.from("ingredients").select("id").limit(1).single()).data!.id;
+        await fails(db("useradmin").rpc("rename_ingredient", { _id: anyDef, _name: `req ua rename ${run}` }));
+        await fails(db("useradmin").rpc("update_ingredient", { _id: anyDef, _fields: { abv: 1 } }));
+        const [before] = await stateOf("venues", "id", venueId.one);
+        blocked(await db("useradmin").from("venues").update({ menus: ["Hacked"] }).eq("id", venueId.one).select());
+        blocked(await db("useradmin").from("venues").delete().eq("id", venueId.one).select());
+        insertDenied(await db("useradmin").from("venues").insert({ name: `Hacked ua ${run}` }));
+        insertDenied(await db("useradmin").from("venue_members").insert({ user_id: ids.get("manager0"), venue_id: venueId.one }));
+        expect((await stateOf("venues", "id", venueId.one))[0]).toEqual(before);
+        expect(await getCatalogueAs(await ua(), venueId.one)).toEqual([]);
+        expect((await getOverviewAs(await ua(), { kind: "all" })).rows).toEqual([]);
+        await expect(getOrdersAs(await ua(), { kind: "all" })).rejects.toThrow();
+      });
+
+      it("reads every venue's name for the Accounts page", async () => {
+        const { data } = await db("useradmin").from("venues").select("name").in("name", [venueNames.one, venueNames.two]);
+        expect(data).toHaveLength(2);
+      });
+
+      it("lists every account", async () => {
+        const rows = await listUsersAs(await ua());
+        for (const a of testAccounts) expect(rows.find((r) => r.id === ids.get(a.key))?.role, a.key).toBe(a.role);
+      });
+
+      it.each(["one", "two"] as const)("creates, changes and removes a Bartender at Test %s, and invites one", async (v) => {
+        const ctx = await ua();
+        const email = tmpEmail();
+        expect(await createStaffAs(ctx, staffInput(email, "bartender", { venueId: venueId[v] }))).toEqual({ emailed: false });
+        const id = (await accountId(email))!;
+        expect(await rolesOf(id)).toEqual(["bartender"]);
+        expect(await venueOf(id)).toEqual([venueId[v]]);
+        expect(await setStaffRoleAs(ctx, { id, role: "supervisor" })).toEqual({ ok: true });
+        expect(await rolesOf(id)).toEqual(["supervisor"]);
+        expect(await deleteUserAs(ctx, { id })).toEqual({ ok: true });
+        expect(await accountId(email)).toBeUndefined();
+        const invited = tmpEmail();
+        const send = vi.spyOn(supabaseAdmin.auth.admin, "inviteUserByEmail").mockImplementation(async (to) => {
+          const made = await svc.auth.admin.createUser({ email: to, password: pw(to), email_confirm: true, app_metadata: { created_by_admin: true } });
+          if (made.error) throw new Error(made.error.message);
+          return { data: { user: made.data.user }, error: null };
+        });
+        try {
+          expect(await createStaffAs(ctx, staffInput(invited, "bartender", { venueId: venueId[v], invite: true }))).toEqual({ emailed: true });
+        } finally {
+          send.mockRestore();
+        }
+        const iid = (await accountId(invited))!;
+        expect(await venueOf(iid)).toEqual([venueId[v]]);
+        expect(await rolesOf(iid)).toEqual(["bartender"]);
+      });
+
+      it.each(["admin", "user_admin"] as const)("can't give %s, by role change or on a new account", async (role) => {
+        const ctx = await ua();
+        const email = tmpEmail();
+        const target = await tmp("bartender", "one");
+        await expect(setStaffRoleAs(ctx, { id: target.id, role })).rejects.toThrow(`You can't give the ${role} role.`);
+        await expect(createStaffAs(ctx, staffInput(email, role))).rejects.toThrow(`You can't give the ${role} role.`);
+        expect(await rolesOf(target.id)).toEqual(["bartender"]);
+        expect(await accountId(email)).toBeUndefined();
+      });
+
+      it("can't change or remove a Super Admin, another User Admin or itself", async () => {
+        const ctx = await ua();
+        const peer = await tmp("user_admin", null);
+        for (const id of [adminId(), peer.id]) {
+          await expect(setStaffRoleAs(ctx, { id, role: "viewer" })).rejects.toThrow("You can't manage that account.");
+          await expect(deleteUserAs(ctx, { id })).rejects.toThrow("You can't manage that account.");
+        }
+        await expect(setStaffRoleAs(ctx, { id: ids.get("useradmin")!, role: "viewer" })).rejects.toThrow("You can't change or remove your own account.");
+        expect(await rolesOf(adminId())).toEqual(["admin"]);
+        expect(await rolesOf(peer.id)).toEqual(["user_admin"]);
+      });
+
+      it("a Super Admin gives and removes User Admin; a new User Admin has no venue; a Venue Manager can't touch one", async () => {
+        const admin = await as("admin");
+        const email = tmpEmail();
+        await createStaffAs(admin, staffInput(email, "user_admin", { venueId: venueId.one }));
+        const id = (await accountId(email))!;
+        expect(await rolesOf(id)).toEqual(["user_admin"]);
+        expect(await venueOf(id)).toEqual([]);
+        const t = await tmp("bartender", "two");
+        await setStaffRoleAs(admin, { id: t.id, role: "user_admin" });
+        expect(await rolesOf(t.id)).toEqual(["user_admin"]);
+        expect(await venueOf(t.id)).toEqual([]);
+        await expect(createStaffAs(await as("manager1"), staffInput(tmpEmail(), "user_admin", { invite: true }))).rejects.toThrow("You can't give the user_admin role.");
+        await setStaffRoleAs(admin, { id: t.id, role: "viewer" });
+        expect(await rolesOf(t.id)).toEqual(["viewer"]);
+        expect(await deleteUserAs(admin, { id })).toEqual({ ok: true });
       });
     });
 

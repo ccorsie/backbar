@@ -18,10 +18,12 @@ export type TestVenue = keyof typeof venueNames;
 export type TestAccount = { key: string; email: string; role: Role; venue: TestVenue | null };
 
 const staffRoles: Role[] = ["venue_manager", "supervisor", "bartender", "viewer"];
-const prefix: Record<Role, string> = { admin: "admin", venue_manager: "manager", supervisor: "supervisor", bartender: "bartender", viewer: "viewer" };
+const prefix: Record<Role, string> = { admin: "admin", user_admin: "useradmin", venue_manager: "manager", supervisor: "supervisor", bartender: "bartender", viewer: "viewer" };
 
 export const testAccounts: TestAccount[] = [
   { key: "admin", email: "admin@backbar-test.invalid", role: "admin", venue: null },
+  // Head office: no venue, every venue's staff and the recipes, never a price.
+  { key: "useradmin", email: "useradmin@backbar-test.invalid", role: "user_admin", venue: null },
   ...(["one", "two"] as const).flatMap((venue, n) =>
     staffRoles.map((role): TestAccount => ({ key: `${prefix[role]}${n + 1}`, email: `${prefix[role]}${n + 1}@backbar-test.invalid`, role, venue })),
   ),

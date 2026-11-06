@@ -1,6 +1,6 @@
 /**
  * Seed the disposable back-bar-test project with made-up data for the role tests: venues Test One, Test Two and an inactive Test Three,
- * one account per role at each venue plus a single Super Admin, one request per venue, and a bar_state row with a menu and a stock list per venue.
+ * one account per role at each venue plus a single Super Admin and a venue-less User Admin, one request per venue, and a bar_state row with a menu and a stock list per venue.
  * Purchasing: suppliers per organisation, Test One's account details with one of them, and every seeded item linked to its supplier (by supplier_id only; the seed never writes the free-text supplier that 0026 removes).
  *
  *   RBAC_TEST_URL=... RBAC_TEST_SECRET_KEY=... RBAC_TEST_PASSWORD_SEED=... bun scripts/seed-rbac-test.ts

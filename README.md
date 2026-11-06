@@ -86,7 +86,7 @@ it. Build it away from the live `.env`, in a throwaway worktree outside the repo
 
 ## Database
 
-- Schema: `drizzle/migrations/0000`–`0017` and `0019`–`0025`, applied in order
+- Schema: `drizzle/migrations/0000`–`0017`, `0019`–`0025`, `0027` and `0028` (the User Admin role), applied in order
   (`deploy/schema.sql` holds the same for a fresh project). Two files aren't in the
   journal and are applied by hand (read each header first):
   `0018_inventory_switch.sql` was the last step of the inventory switch, applied to
