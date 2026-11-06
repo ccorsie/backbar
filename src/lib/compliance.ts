@@ -92,6 +92,22 @@ export function checkStatus(c: CheckSchedule, entries: readonly StatusEntry[], t
   return { status: "due", period, dueToday: period.dueBy === today };
 }
 
+const SHORT = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" });
+/** "Fri 6 Nov" for a calendar date. */
+export const dayLabel = (d: string): string => SHORT.format(new Date(ms(d)));
+/** One day, or "Mon 2 Nov to Sun 8 Nov". */
+export const periodLabel = (p: Pick<Period, "start" | "end">): string => (p.start === p.end ? dayLabel(p.start) : `${dayLabel(p.start)} to ${dayLabel(p.end)}`);
+/** The status line on the sheet. */
+export function statusText(s: CheckStatus): string {
+  switch (s.status) {
+    case "not_started": return `Starts ${dayLabel(s.startsOn!)}`;
+    case "done": return "Done";
+    case "failed": return "Failed: needs doing again";
+    case "due": return s.dueToday ? "Due today" : `Due by ${dayLabel(s.period!.dueBy)}`;
+    case "overdue": return `Overdue: missed ${periodLabel(s.missed!)}`;
+  }
+}
+
 export type ComplianceCounts = { dueToday: number; overdue: number; failed: number; checks: number };
 /** Counts for the All Venues and brand views and Home: due today, overdue, failed, and every active check set up. */
 export function summariseStatuses(statuses: readonly CheckStatus[]): ComplianceCounts {

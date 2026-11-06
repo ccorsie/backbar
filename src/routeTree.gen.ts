@@ -30,6 +30,8 @@ import { Route as AuthenticatedVenuesRouteImport } from './routes/_authenticated
 import { Route as MTokenRouteImport } from './routes/m.$token'
 import { Route as AuthenticatedCocktailsIndexRouteImport } from './routes/_authenticated/cocktails.index'
 import { Route as AuthenticatedCocktailsIdRouteImport } from './routes/_authenticated/cocktails.$id'
+import { Route as AuthenticatedComplianceIndexRouteImport } from './routes/_authenticated/compliance.index'
+import { Route as AuthenticatedComplianceTemplatesRouteImport } from './routes/_authenticated/compliance.templates'
 import { Route as AuthenticatedEditWineIdRouteImport } from './routes/_authenticated/edit-wine.$id'
 import { Route as AuthenticatedEditIdRouteImport } from './routes/_authenticated/edit.$id'
 import { Route as AuthenticatedOrdersIndexRouteImport } from './routes/_authenticated/orders.index'
@@ -148,6 +150,18 @@ const AuthenticatedCocktailsIdRoute =
     path: '/cocktails/$id',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedComplianceIndexRoute =
+  AuthenticatedComplianceIndexRouteImport.update({
+    id: '/compliance/',
+    path: '/compliance/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedComplianceTemplatesRoute =
+  AuthenticatedComplianceTemplatesRouteImport.update({
+    id: '/compliance/templates',
+    path: '/compliance/templates',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedEditWineIdRoute = AuthenticatedEditWineIdRouteImport.update({
   id: '/edit-wine/$id',
   path: '/edit-wine/$id',
@@ -210,6 +224,7 @@ export interface FileRoutesByFullPath {
   '/venues': typeof AuthenticatedVenuesRoute
   '/m/$token': typeof MTokenRoute
   '/cocktails/$id': typeof AuthenticatedCocktailsIdRoute
+  '/compliance/templates': typeof AuthenticatedComplianceTemplatesRoute
   '/edit-wine/$id': typeof AuthenticatedEditWineIdRoute
   '/edit/$id': typeof AuthenticatedEditIdRoute
   '/orders/$id': typeof AuthenticatedOrdersIdRoute
@@ -217,6 +232,7 @@ export interface FileRoutesByFullPath {
   '/wines/$id': typeof AuthenticatedWinesIdRoute
   '/api/public/health': typeof ApiPublicHealthRoute
   '/cocktails/': typeof AuthenticatedCocktailsIndexRoute
+  '/compliance/': typeof AuthenticatedComplianceIndexRoute
   '/orders/': typeof AuthenticatedOrdersIndexRoute
   '/wines/': typeof AuthenticatedWinesIndexRoute
 }
@@ -240,6 +256,7 @@ export interface FileRoutesByTo {
   '/venues': typeof AuthenticatedVenuesRoute
   '/m/$token': typeof MTokenRoute
   '/cocktails/$id': typeof AuthenticatedCocktailsIdRoute
+  '/compliance/templates': typeof AuthenticatedComplianceTemplatesRoute
   '/edit-wine/$id': typeof AuthenticatedEditWineIdRoute
   '/edit/$id': typeof AuthenticatedEditIdRoute
   '/orders/$id': typeof AuthenticatedOrdersIdRoute
@@ -247,6 +264,7 @@ export interface FileRoutesByTo {
   '/wines/$id': typeof AuthenticatedWinesIdRoute
   '/api/public/health': typeof ApiPublicHealthRoute
   '/cocktails': typeof AuthenticatedCocktailsIndexRoute
+  '/compliance': typeof AuthenticatedComplianceIndexRoute
   '/orders': typeof AuthenticatedOrdersIndexRoute
   '/wines': typeof AuthenticatedWinesIndexRoute
 }
@@ -272,6 +290,7 @@ export interface FileRoutesById {
   '/_authenticated/venues': typeof AuthenticatedVenuesRoute
   '/m/$token': typeof MTokenRoute
   '/_authenticated/cocktails/$id': typeof AuthenticatedCocktailsIdRoute
+  '/_authenticated/compliance/templates': typeof AuthenticatedComplianceTemplatesRoute
   '/_authenticated/edit-wine/$id': typeof AuthenticatedEditWineIdRoute
   '/_authenticated/edit/$id': typeof AuthenticatedEditIdRoute
   '/_authenticated/orders/$id': typeof AuthenticatedOrdersIdRoute
@@ -279,6 +298,7 @@ export interface FileRoutesById {
   '/_authenticated/wines/$id': typeof AuthenticatedWinesIdRoute
   '/api/public/health': typeof ApiPublicHealthRoute
   '/_authenticated/cocktails/': typeof AuthenticatedCocktailsIndexRoute
+  '/_authenticated/compliance/': typeof AuthenticatedComplianceIndexRoute
   '/_authenticated/orders/': typeof AuthenticatedOrdersIndexRoute
   '/_authenticated/wines/': typeof AuthenticatedWinesIndexRoute
 }
@@ -304,6 +324,7 @@ export interface FileRouteTypes {
     | '/venues'
     | '/m/$token'
     | '/cocktails/$id'
+    | '/compliance/templates'
     | '/edit-wine/$id'
     | '/edit/$id'
     | '/orders/$id'
@@ -311,6 +332,7 @@ export interface FileRouteTypes {
     | '/wines/$id'
     | '/api/public/health'
     | '/cocktails/'
+    | '/compliance/'
     | '/orders/'
     | '/wines/'
   fileRoutesByTo: FileRoutesByTo
@@ -334,6 +356,7 @@ export interface FileRouteTypes {
     | '/venues'
     | '/m/$token'
     | '/cocktails/$id'
+    | '/compliance/templates'
     | '/edit-wine/$id'
     | '/edit/$id'
     | '/orders/$id'
@@ -341,6 +364,7 @@ export interface FileRouteTypes {
     | '/wines/$id'
     | '/api/public/health'
     | '/cocktails'
+    | '/compliance'
     | '/orders'
     | '/wines'
   id:
@@ -365,6 +389,7 @@ export interface FileRouteTypes {
     | '/_authenticated/venues'
     | '/m/$token'
     | '/_authenticated/cocktails/$id'
+    | '/_authenticated/compliance/templates'
     | '/_authenticated/edit-wine/$id'
     | '/_authenticated/edit/$id'
     | '/_authenticated/orders/$id'
@@ -372,6 +397,7 @@ export interface FileRouteTypes {
     | '/_authenticated/wines/$id'
     | '/api/public/health'
     | '/_authenticated/cocktails/'
+    | '/_authenticated/compliance/'
     | '/_authenticated/orders/'
     | '/_authenticated/wines/'
   fileRoutesById: FileRoutesById
@@ -534,6 +560,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedCocktailsIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/compliance/': {
+      id: '/_authenticated/compliance/'
+      path: '/compliance'
+      fullPath: '/compliance/'
+      preLoaderRoute: typeof AuthenticatedComplianceIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/compliance/templates': {
+      id: '/_authenticated/compliance/templates'
+      path: '/compliance/templates'
+      fullPath: '/compliance/templates'
+      preLoaderRoute: typeof AuthenticatedComplianceTemplatesRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/edit-wine/$id': {
       id: '/_authenticated/edit-wine/$id'
       path: '/edit-wine/$id'
@@ -609,12 +649,14 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedUsersRoute: typeof AuthenticatedUsersRoute
   AuthenticatedVenuesRoute: typeof AuthenticatedVenuesRoute
   AuthenticatedCocktailsIdRoute: typeof AuthenticatedCocktailsIdRoute
+  AuthenticatedComplianceTemplatesRoute: typeof AuthenticatedComplianceTemplatesRoute
   AuthenticatedEditWineIdRoute: typeof AuthenticatedEditWineIdRoute
   AuthenticatedEditIdRoute: typeof AuthenticatedEditIdRoute
   AuthenticatedOrdersIdRoute: typeof AuthenticatedOrdersIdRoute
   AuthenticatedOrdersNewRoute: typeof AuthenticatedOrdersNewRoute
   AuthenticatedWinesIdRoute: typeof AuthenticatedWinesIdRoute
   AuthenticatedCocktailsIndexRoute: typeof AuthenticatedCocktailsIndexRoute
+  AuthenticatedComplianceIndexRoute: typeof AuthenticatedComplianceIndexRoute
   AuthenticatedOrdersIndexRoute: typeof AuthenticatedOrdersIndexRoute
   AuthenticatedWinesIndexRoute: typeof AuthenticatedWinesIndexRoute
 }
@@ -635,12 +677,14 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedUsersRoute: AuthenticatedUsersRoute,
   AuthenticatedVenuesRoute: AuthenticatedVenuesRoute,
   AuthenticatedCocktailsIdRoute: AuthenticatedCocktailsIdRoute,
+  AuthenticatedComplianceTemplatesRoute: AuthenticatedComplianceTemplatesRoute,
   AuthenticatedEditWineIdRoute: AuthenticatedEditWineIdRoute,
   AuthenticatedEditIdRoute: AuthenticatedEditIdRoute,
   AuthenticatedOrdersIdRoute: AuthenticatedOrdersIdRoute,
   AuthenticatedOrdersNewRoute: AuthenticatedOrdersNewRoute,
   AuthenticatedWinesIdRoute: AuthenticatedWinesIdRoute,
   AuthenticatedCocktailsIndexRoute: AuthenticatedCocktailsIndexRoute,
+  AuthenticatedComplianceIndexRoute: AuthenticatedComplianceIndexRoute,
   AuthenticatedOrdersIndexRoute: AuthenticatedOrdersIndexRoute,
   AuthenticatedWinesIndexRoute: AuthenticatedWinesIndexRoute,
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  addDays, checkStatus, dayOfWeek, doItProblem, groupBySchedule, londonDate, periodOf, previousPeriod, rangeLabel, readingResult, scheduleLabel, summariseStatuses, validateCheckFields,
+  addDays, checkStatus, dayLabel, dayOfWeek, periodLabel, statusText, doItProblem, groupBySchedule, londonDate, periodOf, previousPeriod, rangeLabel, readingResult, scheduleLabel, summariseStatuses, validateCheckFields,
   type CheckSchedule, type StatusEntry,
 } from "@/lib/compliance";
 
@@ -143,6 +143,16 @@ describe("page helpers", () => {
     expect(rangeLabel({ min: 0, max: 5, unit: "°C" })).toBe("0 to 5 °C");
     expect(rangeLabel({ min: 75, max: null, unit: "°C" })).toBe("at least 75 °C");
     expect(rangeLabel({ min: null, max: 8, unit: null })).toBe("at most 8");
+  });
+  it("words a status for the sheet", () => {
+    expect(dayLabel("2026-11-06")).toBe("Fri 6 Nov");
+    expect(periodLabel({ start: "2026-11-02", end: "2026-11-08" })).toBe("Mon 2 Nov to Sun 8 Nov");
+    expect(statusText(checkStatus(daily("2026-11-10"), [], "2026-11-06"))).toBe("Starts Tue 10 Nov");
+    expect(statusText(checkStatus(daily("2026-11-06"), [], "2026-11-06"))).toBe("Due today");
+    expect(statusText(checkStatus(weekly(0, "2026-11-02"), [], "2026-11-06"))).toBe("Due by Sun 8 Nov");
+    expect(statusText(checkStatus(daily(), [], "2026-11-06"))).toBe("Overdue: missed Thu 5 Nov");
+    expect(statusText(checkStatus(daily(), [e("2026-11-06")], "2026-11-06"))).toBe("Done");
+    expect(statusText(checkStatus(daily(), [e("2026-11-06", "failed")], "2026-11-06"))).toBe("Failed: needs doing again");
   });
   it("groups a sheet by schedule, in a fixed order, by name", () => {
     const g = groupBySchedule([{ name: "b", ...weekly(1) }, { name: "a", ...daily() }, { name: "c", ...daily() }, { name: "z", ...monthly(1) }]);

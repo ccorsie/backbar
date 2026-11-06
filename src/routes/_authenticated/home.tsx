@@ -10,6 +10,7 @@ import { STOCK_STATUSES, stockStatusLabel, stockTotals, stockValue, venueTotals 
 import { getOverview } from "@/lib/inventory.functions";
 import { getOrders } from "@/lib/purchasing.functions";
 import { belowMinimum, waitingDelivery } from "@/lib/purchasing";
+import { getComplianceOverview } from "@/lib/compliance.functions";
 
 export const Route = createFileRoute("/_authenticated/home")({
   head: () => meta("Home", "Stock and requests at a glance."),
@@ -65,10 +66,31 @@ function Home() {
     </section>
   );
 
+  // Compliance: overdue and failed checks at every venue for head office, the venue's own for staff (the same counts as the Compliance page).
+  const complianceScope = can(role, "seeAllCompliance") ? "all" : myVenue ? `venue:${myVenue.id}` : "";
+  const complianceFn = useServerFn(getComplianceOverview);
+  const compliance = useQuery({ queryKey: ["compliance", "overview", complianceScope], enabled: !!complianceScope, queryFn: () => complianceFn({ data: { scope: complianceScope } }) });
+  const complianceTotal = (k: "overdue" | "failed") => (compliance.isSuccess ? String(compliance.data.venues.reduce((n, v) => n + v.counts[k], 0)) : "—");
+  const complianceCard = !!complianceScope && (
+    <section className="mb-6" aria-label="Compliance">
+      <h2 className="label mb-2">Compliance</h2>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {(["overdue", "failed"] as const).map((k) => (
+          <Link key={k} to="/compliance" className="panel p-4">
+            <p className="label">{k === "overdue" ? "Overdue checks" : "Failed checks"}</p>
+            <p className={`mt-1 font-display text-2xl ${complianceTotal(k) !== "0" && complianceTotal(k) !== "—" ? "text-destructive" : "text-primary"}`}>{complianceTotal(k)}</p>
+            <p className="text-xs text-muted-foreground">{compliance.isError ? "Couldn't load checks" : complianceScope === "all" ? "All venues" : "At your venue"}</p>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+
   if (isAdmin) {
     return (
       <main className="mx-auto max-w-6xl px-5 py-10">
         <PageTitle title="Home" sub={roleLabel[role]} />
+        {complianceCard}
         {purchasing(overview.data ? belowMinimum(overview.data.rows) : null)}
         <section className="panel overflow-x-auto">
           <h2 className="label mb-2">Venues</h2>
@@ -106,13 +128,14 @@ function Home() {
     );
   }
 
-  // User Admin: head office, no venue. Recipes and accounts only; no stock, prices or purchasing.
+  // User Admin: head office, no venue. Recipes, accounts and compliance only; no stock, prices or purchasing.
   if (role === "user_admin") {
     return (
       <main className="mx-auto max-w-6xl px-5 py-10">
         <PageTitle title="Home" sub={roleLabel[role]} />
+        {complianceCard}
         <div className="flex flex-wrap gap-3">
-          {([{ to: "/cocktails", label: "Cocktails" }, { to: "/wines", label: "Wines" }, { to: "/collections", label: "Collections" }, { to: "/users", label: "Accounts" }] as const).map((l) => <Link key={l.to} to={l.to} className="btn">{l.label}</Link>)}
+          {([{ to: "/cocktails", label: "Cocktails" }, { to: "/wines", label: "Wines" }, { to: "/collections", label: "Collections" }, { to: "/compliance", label: "Compliance" }, { to: "/users", label: "Accounts" }] as const).map((l) => <Link key={l.to} to={l.to} className="btn">{l.label}</Link>)}
         </div>
       </main>
     );
@@ -127,7 +150,7 @@ function Home() {
   const links = [
     { to: "/cocktails", label: "Our menu" }, { to: "/stock", label: "Stock" },
     ...(can(role, "submitRequests") ? [{ to: "/basket", label: "Basket" }] : []),
-    { to: "/requests", label: "Requests" },
+    { to: "/requests", label: "Requests" }, { to: "/compliance", label: "Compliance" },
   ] as const;
 
   return (
@@ -145,6 +168,7 @@ function Home() {
           ))}
         </div>
       </>}
+      {complianceCard}
       {purchasing(stock ? belowMinimum(stock.rows.map((r) => ({ qty: r.qty, minQty: r.min }))) : 0)}
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Link to="/requests" className="panel p-4"><p className="label">Open requests</p><p className="mt-1 font-display text-2xl text-primary">{openCount}</p></Link>
