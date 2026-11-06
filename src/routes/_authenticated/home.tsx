@@ -106,6 +106,18 @@ function Home() {
     );
   }
 
+  // User Admin: head office, no venue. Recipes and accounts only; no stock, prices or purchasing.
+  if (role === "user_admin") {
+    return (
+      <main className="mx-auto max-w-6xl px-5 py-10">
+        <PageTitle title="Home" sub={roleLabel[role]} />
+        <div className="flex flex-wrap gap-3">
+          {([{ to: "/cocktails", label: "Cocktails" }, { to: "/wines", label: "Wines" }, { to: "/collections", label: "Collections" }, { to: "/users", label: "Accounts" }] as const).map((l) => <Link key={l.to} to={l.to} className="btn">{l.label}</Link>)}
+        </div>
+      </main>
+    );
+  }
+
   if (!myVenue) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Your account isn't linked to a venue yet. Ask the admin to add you.</p></main>;
 
   const stock = s.venueStock;

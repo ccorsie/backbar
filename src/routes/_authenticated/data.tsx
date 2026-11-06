@@ -4,7 +4,7 @@ import { PageTitle } from "@/components/AppNav";
 import { meta } from "@/lib/meta";
 import type { Ingredient } from "@/lib/cocktails";
 import { wineToMarkdown } from "@/lib/wines";
-import { fromDocument, initialState, refreshIngredients, setState, toDocument, toMarkdown, useAccess, useStore } from "@/lib/store";
+import { editsRecipes, fromDocument, initialState, refreshIngredients, setState, toDocument, toMarkdown, useAccess, useStore } from "@/lib/store";
 import { useServerFn } from "@tanstack/react-start";
 import { importLibrary } from "@/lib/inventory.functions";
 
@@ -32,7 +32,10 @@ function Data() {
   const s = useStore();
   const [msg, setMsg] = useState("");
   const [text, setText] = useState("");
-  const admin = useAccess() === "admin";
+  const access = useAccess();
+  // Restore backup, bulk ingredients and Reset are the Super Admin's; a User Admin may only paste a recipe.
+  const admin = access === "admin";
+  const recipes = editsRecipes(access);
   const importLib = useServerFn(importLibrary);
   const [target, setTarget] = useState("existing");
   const [existingMenu, setExistingMenu] = useState("");
@@ -94,12 +97,14 @@ function Data() {
           <button className="btn-ghost w-full" onClick={() => download("wines.md", s.wines.map(wineToMarkdown).join("\n---\n\n"), "text/markdown")}>All wines (Markdown)</button>
           <button className="btn-ghost w-full" onClick={() => download("ingredients.csv", "name,category,abv,price,bottleMl\n" + s.ingredients.map((i) => [i.name, i.category, i.abv, i.price, i.bottleMl].join(",")).join("\n"), "text/csv")}>Ingredients (CSV)</button>
         </section>
-        {admin && <>
+        {admin && (
         <section className="panel space-y-3">
           <h2 className="font-display text-2xl">Import</h2>
           <label className="block"><span className="label">Restore backup (JSON)</span><input type="file" accept=".json" className="field mt-1 w-full" onChange={(e) => e.target.files?.[0] && importJson(e.target.files[0])} /></label>
           <label className="block"><span className="label">Bulk ingredients (CSV: name,category,abv,price,bottleMl)</span><input type="file" accept=".csv" className="field mt-1 w-full" onChange={(e) => e.target.files?.[0] && importCsv(e.target.files[0])} /></label>
         </section>
+        )}
+        {recipes && (
         <section className="panel space-y-3 md:col-span-2">
           <h2 className="font-display text-2xl">Paste a recipe</h2>
           <p className="text-sm text-muted-foreground">Paste from any website: name on the first line, then lines like "50 ml Gin" or "1.5 oz Rum". Other lines become the method.</p>
@@ -115,11 +120,13 @@ function Data() {
           </fieldset>
           <button className="btn" onClick={importRecipe} disabled={!text.trim() || !menuName}>Import recipe</button>
         </section>
+        )}
+        {admin && (
         <section className="panel md:col-span-2">
           <button className="btn-ghost" onClick={() => confirm("Reset recipes, menus and lists to the starting recipes? Ingredients and stock aren't changed.") && (setState((st) => ({ ...fromDocument(initialState as unknown as Record<string, unknown>), ingredients: st.ingredients, venueStock: st.venueStock })), setMsg("Reset done. Ingredients and stock were not changed."))}>Reset all data</button>
           <p className="mt-2 text-xs text-muted-foreground">Ingredients and stock live in each venue's records with their history, so a reset never touches them.</p>
         </section>
-        </>}
+        )}
       </div>
     </main>
   );

@@ -20,6 +20,8 @@ type VenueOption = { id: string; name: string; active: boolean };
 function Users() {
   const { isAdmin, role, user } = Route.useRouteContext();
   const allowed = can(role, "manageStaff");
+  // Head office (Super Admin, User Admin) works across every venue; a Venue Manager only at their own.
+  const anyVenue = isAdmin || role === "user_admin";
   const roles = assignableRoles(role);
   const qc = useQueryClient();
   const list = useServerFn(listUsers);
@@ -32,9 +34,9 @@ function Users() {
   const [venueId, setVenueId] = useState("");
   const [newRole, setNewRole] = useState<Role>("viewer");
   const users = useQuery({ queryKey: ["users"], queryFn: () => list(), enabled: allowed });
-  // Only the Super Admin picks venues. A Venue Manager's accounts always join their own venue, decided by the server.
+  // Only head office picks venues. A Venue Manager's accounts always join their own venue, decided by the server.
   const venues = useQuery({
-    queryKey: ["venues", "options"], enabled: isAdmin,
+    queryKey: ["venues", "options"], enabled: anyVenue,
     queryFn: async () => {
       const { data, error } = await supabase.from("venues").select("id, name, active").is("deleted_at", null).order("name");
       if (error) throw error;
@@ -42,8 +44,10 @@ function Users() {
     },
   });
   // Default new accounts to the first venue, so nobody is created without menus by accident.
-  useEffect(() => { if (isAdmin && !venueId && venues.data?.[0]) setVenueId(venues.data[0].id); }, [isAdmin, venues.data, venueId]);
+  useEffect(() => { if (anyVenue && !venueId && venues.data?.[0]) setVenueId(venues.data[0].id); }, [anyVenue, venues.data, venueId]);
   const venueName = (id: string | null) => venues.data?.find((v) => v.id === id)?.name;
+  // A User Admin is head office and never joins a venue (the server ignores one).
+  const pickVenue = anyVenue && newRole !== "user_admin";
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["users"] });
@@ -51,9 +55,9 @@ function Users() {
     void announceBarChange();
   };
   const add = useMutation({
-    mutationFn: () => create({ data: { email: email.trim(), password: invite ? "" : password, invite, origin: window.location.origin, role: newRole, ...(isAdmin && venueId ? { venueId } : {}) } }),
+    mutationFn: () => create({ data: { email: email.trim(), password: invite ? "" : password, invite, origin: window.location.origin, role: newRole, ...(pickVenue && venueId ? { venueId } : {}) } }),
     onSuccess: (r) => {
-      const where = isAdmin && venueName(venueId) ? ` and linked to ${venueName(venueId)}` : "";
+      const where = pickVenue && venueName(venueId) ? ` and linked to ${venueName(venueId)}` : "";
       toast.success(r.emailed ? `Invite sent to ${email}${where}. Ask them to check spam if it doesn't arrive.` : `Account created for ${email}${where}. No email is sent — give them the password yourself.`);
       setEmail(""); setPassword(""); refresh();
     },
@@ -82,16 +86,19 @@ function Users() {
 
   if (!allowed) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Your role can't manage accounts.</p></main>;
 
-  const noVenues = isAdmin && venues.isSuccess && venues.data.length === 0;
+  const noVenues = anyVenue && venues.isSuccess && venues.data.length === 0;
+  // Listed in rank order: Super Admins, then User Admins directly under them, then venue staff; accounts with no known role last.
+  const rank = (r: string) => { const i = (ROLES as readonly string[]).indexOf(r); return i < 0 ? ROLES.length : i; };
+  const sorted = [...(users.data ?? [])].sort((a, b) => rank(a.role) - rank(b.role));
   return (
     <main className="mx-auto max-w-3xl px-5 py-10">
-      <PageTitle title="Accounts" sub={isAdmin ? "Add people and choose their role. They see the menus of the venue you link them to." : "Add people to your venue and choose their role. They see your venue's menus."} />
+      <PageTitle title="Accounts" sub={anyVenue ? "Add people and choose their role. They see the menus of the venue you link them to." : "Add people to your venue and choose their role. They see your venue's menus."} />
       <form className="panel mb-6 grid gap-3 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
         <input className="field" type="email" required placeholder="Their email" value={email} onChange={(e) => setEmail(e.target.value)} />
         <select className="field" value={newRole} onChange={(e) => setNewRole(e.target.value as Role)} aria-label="Role">
           {roles.map((r) => <option key={r} value={r}>{roleLabel[r]}</option>)}
         </select>
-        {isAdmin && (
+        {pickVenue && (
           <select className="field sm:col-span-2" value={venueId} onChange={(e) => setVenueId(e.target.value)} aria-label="Venue">
             <option value="">No venue yet (sees no menus)</option>
             {venues.data?.map((v) => <option key={v.id} value={v.id}>{v.name}{v.active ? "" : " (deactivated)"}</option>)}
@@ -99,12 +106,12 @@ function Users() {
         )}
         {invite ? <p className="self-center text-sm text-muted-foreground">They'll get an email to choose a password.</p> : <input className="field" type="text" required minLength={6} placeholder="Starting password" value={password} onChange={(e) => setPassword(e.target.value)} />}
         <button className="btn" disabled={add.isPending}>{add.isPending ? "Creating…" : invite ? "Send invite" : "Create account"}</button>
-        {isAdmin && <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={invite} onChange={(e) => setInvite(e.target.checked)} /> Email them an invite (untick to set a password yourself; no email is sent)</label>}
+        {anyVenue && <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={invite} onChange={(e) => setInvite(e.target.checked)} /> Email them an invite (untick to set a password yourself; no email is sent)</label>}
         {noVenues && <p className="text-sm text-primary sm:col-span-2">Add a venue on the Venues page first, so staff have menus to see.</p>}
       </form>
       <ul className="panel divide-y divide-border p-0">
         {users.isLoading && <li className="p-5 text-muted-foreground">Loading…</li>}
-        {users.data?.map((u) => {
+        {sorted.map((u) => {
           const known = (ROLES as readonly string[]).includes(u.role);
           const uRole = known ? (u.role as Role) : null;
           const admin = uRole === "admin";
@@ -117,7 +124,7 @@ function Users() {
                 <p className="text-xs text-muted-foreground">
                   {uRole ? roleLabel[uRole] : "No role"}{u.lastSignIn ? ` · last in ${new Date(u.lastSignIn).toLocaleDateString("en-GB")}` : " · never signed in"}
                 </p>
-                {isAdmin && !admin && !u.venueId && <p className="text-xs text-primary">Not linked to a venue: they can't see any menus yet.</p>}
+                {anyVenue && !admin && uRole !== "user_admin" && !u.venueId && <p className="text-xs text-primary">Not linked to a venue: they can't see any menus yet.</p>}
               </div>
               <div className="flex items-center gap-2">
                 {editable && (
@@ -128,7 +135,7 @@ function Users() {
                     {roles.map((r) => <option key={r} value={r}>{roleLabel[r]}</option>)}
                   </select>
                 )}
-                {isAdmin && !admin && (
+                {isAdmin && !admin && uRole !== "user_admin" && (
                   <select className="field py-1 text-sm" aria-label={`Venue for ${u.email}`} value={u.venueId ?? ""} disabled={setVenue.isPending}
                     onChange={(e) => setVenue.mutate({ userId: u.id, venueId: e.target.value })}>
                     <option value="">No venue</option>

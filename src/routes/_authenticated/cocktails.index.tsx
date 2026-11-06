@@ -3,7 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { PageTitle } from "@/components/AppNav";
 import { meta } from "@/lib/meta";
-import { abvOf, costKnown, costOf, missingFor, money, pct, setState, useAccess, useStore, useVenue } from "@/lib/store";
+import { abvOf, costKnown, costOf, editsRecipes, missingFor, money, pct, setState, useAccess, useStore, useVenue } from "@/lib/store";
 
 export const Route = createFileRoute("/_authenticated/cocktails/")({
   head: () => meta("Cocktails", "Your cocktail recipe library: search, filter by what's on your shelf, rate and organise."),
@@ -57,7 +57,7 @@ function Index() {
         <p className="panel mb-6 text-primary">Your account isn't linked to a venue yet, so there are no menus to show. Ask the Back Bar admin to add you to your venue.</p>
       )}
       <PageTitle title="Cocktails" sub={`${s.cocktails.length} recipes · ${makeable} you can make right now`}>
-        {access === "admin" && <Link to="/edit/$id" params={{ id: "new" }} search={section ? { section } : {}} className="btn">+ New cocktail</Link>}
+        {editsRecipes(access) && <Link to="/edit/$id" params={{ id: "new" }} search={section ? { section } : {}} className="btn">+ New cocktail</Link>}
       </PageTitle>
 
       <div className="mb-6 flex flex-wrap items-center gap-2">
@@ -68,13 +68,13 @@ function Index() {
             {m} ({s.cocktails.filter((c) => c.section === m).length})
           </button>
         ))}
-        {access === "admin" && (
+        {editsRecipes(access) && (
           <form className="flex gap-1" onSubmit={(e) => { e.preventDefault(); const n = newMenu.trim(); if (!n || s.sections.includes(n)) return; setState((st) => ({ sections: [...st.sections, n] })); setSection(n); setNewMenu(""); }}>
             <input className="field py-1 text-xs" placeholder="New menu…" value={newMenu} onChange={(e) => setNewMenu(e.target.value)} />
             <button className="chip" disabled={!newMenu.trim()}>+ Add</button>
           </form>
         )}
-        {access === "admin" && section && s.cocktails.every((c) => c.section !== section) && s.wines.every((w) => w.section !== section) && (
+        {editsRecipes(access) && section && s.cocktails.every((c) => c.section !== section) && s.wines.every((w) => w.section !== section) && (
           <button className="chip" onClick={() => { setState((st) => ({ sections: st.sections.filter((x) => x !== section) })); setSection(""); }}>Delete empty menu</button>
         )}
       </div>

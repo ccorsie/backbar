@@ -4,7 +4,7 @@ import { meta } from "@/lib/meta";
 import { fmtAmount } from "@/lib/cocktails";
 import { CocktailImage } from "@/components/CocktailImage";
 import { deleteCocktailImage } from "@/lib/images";
-import { BATCH_LITRES, servingScale, type Serving, useAccess, abvOf, costKnown, costOf, hasIngredient, hasTbc, missingFor, money, pct, setState, toggleIn, toMarkdown, useStore, volumeOf } from "@/lib/store";
+import { BATCH_LITRES, editsRecipes, servingScale, type Serving, useAccess, abvOf, costKnown, costOf, hasIngredient, hasTbc, missingFor, money, pct, setState, toggleIn, toMarkdown, useStore, volumeOf } from "@/lib/store";
 
 export const Route = createFileRoute("/_authenticated/cocktails/$id")({
   head: () => meta("Recipe", "Cocktail recipe with scaling, price, strength, rating and notes."),
@@ -16,7 +16,10 @@ function Detail() {
   const s = useStore();
   const nav = useNavigate();
   const [serving, setServing] = useState<Serving>({ kind: "servings", n: 1 });
-  const admin = useAccess() === "admin";
+  const access = useAccess();
+  const admin = editsRecipes(access);
+  // A User Admin never handles prices or the Super Admin's lists: no price list or shopping list here.
+  const priceFree = access === "editor";
   const [copied, setCopied] = useState(false);
   const c = s.cocktails.find((x) => x.id === id);
   if (!c) return <main className="mx-auto max-w-3xl px-5 py-10"><p>Cocktail not found. <Link to="/cocktails" className="text-primary">Back</Link></p></main>;
@@ -89,7 +92,7 @@ function Detail() {
             })}
           </ul>
           {scale > 1 && known && <p className="mt-3 text-sm text-muted-foreground">Batch cost: {money(cost * scale, s)}</p>}
-          {miss.length > 0 && (
+          {miss.length > 0 && !priceFree && (
             <button className="btn-ghost no-print mt-4 w-full" onClick={() => setState((st) => ({ shopping: [...new Set([...st.shopping, ...miss])] }))}>
               Add {miss.length} missing to shopping list
             </button>
@@ -124,7 +127,7 @@ function Detail() {
           <option value="">Collections…</option>
           {s.collections.map((col) => <option key={col.id} value={col.id}>{col.cocktailIds.includes(c.id) ? "✓ " : ""}{col.name}</option>)}
         </select>
-        <button className="btn-ghost" onClick={() => setState((st) => ({ menu: inMenu ? st.menu.filter((m) => m.cocktailId !== c.id) : [...st.menu, { cocktailId: c.id, price: known ? Math.ceil(cost / 0.2) : 0 }] }))}>{inMenu ? "Remove from price list" : "Add to price list"}</button>
+        {!priceFree && <button className="btn-ghost" onClick={() => setState((st) => ({ menu: inMenu ? st.menu.filter((m) => m.cocktailId !== c.id) : [...st.menu, { cocktailId: c.id, price: known ? Math.ceil(cost / 0.2) : 0 }] }))}>{inMenu ? "Remove from price list" : "Add to price list"}</button>}
         <button className="btn-ghost" onClick={share}>{copied ? "Copied!" : "Copy recipe"}</button>
         <button className="btn-ghost" onClick={() => window.print()}>Print</button>
         {admin && <Link to="/edit/$id" params={{ id: c.id }} className="btn-ghost">Edit</Link>}

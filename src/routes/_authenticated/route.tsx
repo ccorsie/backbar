@@ -6,6 +6,7 @@ import { AppNav } from "@/components/AppNav";
 import { hasPendingSave, loadBar, useAccess } from "@/lib/store";
 import { onBarChange } from "@/lib/live";
 import { myRole } from "@/lib/venue";
+import { can } from "@/lib/permissions";
 
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
@@ -19,20 +20,23 @@ export const Route = createFileRoute("/_authenticated")({
 });
 
 function Layout() {
-  const { isAdmin, role } = Route.useRouteContext();
+  const { role } = Route.useRouteContext();
   const access = useAccess();
   const qc = useQueryClient();
+  // Keyed on what the role may do: Super Admin and User Admin edit the shared bar; a User Admin's comes without prices.
+  const edit = can(role, "editRecipes");
+  const priceFree = !can(role, "seeCosts");
 
   useEffect(() => {
-    loadBar(isAdmin);
+    loadBar(edit, { priceFree });
     // Live updates: when any screen saves, every other open screen re-reads what it may see.
     // An admin's own unsaved edit is never overwritten by a reload.
     const refresh = () => {
       qc.invalidateQueries({ queryKey: ["venue_requests"] });
       qc.invalidateQueries({ queryKey: ["venues"] });
       qc.invalidateQueries({ queryKey: ["venue_members"] });
-      if (isAdmin && hasPendingSave()) return;
-      loadBar(isAdmin);
+      if (edit && hasPendingSave()) return;
+      loadBar(edit, { priceFree });
     };
     const stop = onBarChange(refresh);
     // Fallbacks if a live ping is missed: on returning to the tab, and every minute while visible.
@@ -41,7 +45,7 @@ function Layout() {
     document.addEventListener("visibilitychange", onFocus);
     const timer = setInterval(() => { if (visible()) refresh(); }, 60_000);
     return () => { stop(); document.removeEventListener("visibilitychange", onFocus); clearInterval(timer); };
-  }, [isAdmin, qc]);
+  }, [edit, priceFree, qc]);
 
   return (
     <>

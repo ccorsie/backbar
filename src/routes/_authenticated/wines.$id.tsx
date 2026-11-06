@@ -3,7 +3,7 @@ import { useState } from "react";
 import { meta } from "@/lib/meta";
 import { CocktailImage } from "@/components/CocktailImage";
 import { deleteCocktailImage } from "@/lib/images";
-import { useAccess, money, pct, setState, toggleIn, useStore } from "@/lib/store";
+import { editsRecipes, useAccess, money, pct, setState, toggleIn, useStore } from "@/lib/store";
 import { stockStatusLabel } from "@/lib/stock";
 import { STOCK_WINES, wineOrigin, wineToMarkdown } from "@/lib/wines";
 
@@ -16,7 +16,7 @@ function Detail() {
   const { id } = Route.useParams();
   const s = useStore();
   const nav = useNavigate();
-  const admin = useAccess() === "admin";
+  const admin = editsRecipes(useAccess());
   const [copied, setCopied] = useState(false);
   const w = s.wines.find((x) => x.id === id);
   if (!w) return <main className="mx-auto max-w-3xl px-5 py-10"><p>Wine not found. <Link to="/wines" className="text-primary">Back</Link></p></main>;

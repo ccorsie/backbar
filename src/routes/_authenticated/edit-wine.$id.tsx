@@ -5,7 +5,7 @@ import { meta } from "@/lib/meta";
 import { toast } from "sonner";
 import { deleteCocktailImage, uploadCocktailImage } from "@/lib/images";
 import { CocktailImage } from "@/components/CocktailImage";
-import { setState, slug, useAccess, useStore } from "@/lib/store";
+import { editsRecipes, setState, slug, useAccess, useStore } from "@/lib/store";
 import type { Wine, WinePairing } from "@/lib/wines";
 
 export const Route = createFileRoute("/_authenticated/edit-wine/$id")({
@@ -58,7 +58,7 @@ function Editor() {
     nav({ to: "/wines/$id", params: { id: newId } });
   };
 
-  if (access !== "admin") return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Only the bar admin can edit wines.</p></main>;
+  if (!editsRecipes(access)) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Only the bar admin can edit wines.</p></main>;
 
   return (
     <main className="mx-auto max-w-3xl px-5 py-10">
@@ -103,7 +103,8 @@ function Editor() {
         </div>
         <div className="grid gap-4 sm:grid-cols-3">
           <label className="block"><span className="label">Strength (% ABV)</span><input type="number" className="field mt-1 w-full" value={abv} onChange={(e) => setAbv(e.target.value)} /></label>
-          <label className="block"><span className="label">Price per bottle</span><input type="number" className="field mt-1 w-full" value={price} onChange={(e) => setPrice(e.target.value)} /></label>
+          {/* A User Admin never sees or sets a price; the stored one is kept by save_bar_state. */}
+          {access === "admin" && <label className="block"><span className="label">Price per bottle</span><input type="number" className="field mt-1 w-full" value={price} onChange={(e) => setPrice(e.target.value)} /></label>}
           <label className="block"><span className="label">Bottle size (ml)</span><input type="number" className="field mt-1 w-full" value={bottleMl} onChange={(e) => setBottleMl(e.target.value)} /></label>
         </div>
         <label className="block"><span className="label">Tasting notes</span><textarea className="field mt-1 h-28 w-full" value={w.tasting ?? ""} onChange={(e) => setW({ ...w, tasting: e.target.value })} /></label>

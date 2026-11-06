@@ -79,7 +79,12 @@ export async function findLibraryOrganisation(supabase: any): Promise<string> {
  *  Super Admin with no venue: the Six by Nico library at reference prices (no stock list). A venue: its organisation's definitions with its own brand and costs, and its active list.
  *  Prices (the venue's, else the reference) only for roles that may see costs. */
 export async function loadInventory(supabase: any, role: Role, venueId: string | null): Promise<{ ingredients: Ingredient[]; stock: VenueStock | null }> {
-  if (!venueId) return role === "admin" ? { ingredients: libraryIngredients(await readDefinitions(supabase, await findLibraryOrganisation(supabase))), stock: null } : { ingredients: [], stock: null };
+  // Head office (Super Admin, User Admin) with no venue: the library. A User Admin's read comes back without reference prices (row-level security on ingredient_costs).
+  if (!venueId) {
+    if (!can(role, "editRecipes")) return { ingredients: [], stock: null };
+    const library = libraryIngredients(await readDefinitions(supabase, await findLibraryOrganisation(supabase)));
+    return { ingredients: can(role, "seeCosts") ? library : library.map((i) => ({ ...i, price: null })), stock: null };
+  }
   const { data: v, error } = await supabase.from("venues").select("organisation_id").eq("id", venueId).maybeSingle();
   if (error) throw mapInventoryError(error, "read");
   if (!v?.organisation_id) return { ingredients: [], stock: null };
@@ -94,7 +99,7 @@ export const loadIngredients = async (supabase: any, role: Role, venueId: string
 /** The caller's ingredients, with role and venue from the session: the library for Super Admin, their own venue's for staff, nothing without an active venue. */
 export async function getIngredientsAs(ctx: AuthContext): Promise<Ingredient[]> {
   const role = await myRole(ctx.supabase);
-  if (role === "admin") return loadIngredients(ctx.supabase, role, null);
+  if (can(role, "editRecipes")) return loadIngredients(ctx.supabase, role, null);
   const { data: own, error } = await ctx.supabase.rpc("my_venue_id");
   if (error) throw mapInventoryError(error, "read");
   return typeof own === "string" && own ? loadIngredients(ctx.supabase, role, own) : [];
@@ -201,15 +206,17 @@ export const addIngredientDefinitionAs = (ctx: AuthContext, d: { organisationId:
 
 // ---- The Super Admin's recipe library (Six by Nico's shared definitions) ----
 
-async function libraryFor(ctx: AuthContext) {
-  if ((await myRole(ctx.supabase)) !== "admin") throw new Error(DENIED_MESSAGE);
+/** recipeEditor: the recipe editor's names-only path, open to a User Admin too. Everything else here (bulk import with prices) is Super Admin only. */
+async function libraryFor(ctx: AuthContext, recipeEditor = false) {
+  const role = await myRole(ctx.supabase);
+  if (role !== "admin" && !(recipeEditor && can(role, "editRecipes"))) throw new Error(DENIED_MESSAGE);
   const org = await findLibraryOrganisation(ctx.supabase);
   return { org, known: new Map((await readDefinitions(ctx.supabase, org)).map((d) => [normName(d.name), d])) };
 }
 
-/** The recipe editor's path: each name not yet in the library (ignoring case and spacing) becomes a Six by Nico definition, held by no venue, with nothing invented. Returns the names created. */
+/** The recipe editor's path: each name not yet in the library (ignoring case and spacing) becomes a Six by Nico definition, held by no venue, with nothing invented (no price). Super Admin and User Admin. Returns the names created. */
 export async function addLibraryIngredientsAs(ctx: AuthContext, d: { names: string[] }): Promise<string[]> {
-  const { org, known } = await libraryFor(ctx);
+  const { org, known } = await libraryFor(ctx, true);
   const created: string[] = [];
   for (const raw of d.names) {
     const name = raw.trim().replace(/\s+/g, " ");

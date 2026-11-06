@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { GLASSES, type Cocktail, type RecipeIngredient, type Unit } from "@/lib/cocktails";
 import { deleteCocktailImage, uploadCocktailImage } from "@/lib/images";
 import { CocktailImage } from "@/components/CocktailImage";
-import { refreshIngredients, setState, slug, useAccess, useStore } from "@/lib/store";
+import { editsRecipes, refreshIngredients, setState, slug, useAccess, useStore } from "@/lib/store";
 import { useServerFn } from "@tanstack/react-start";
 import { addLibraryIngredients } from "@/lib/inventory.functions";
 import { resolveRecipeLines } from "@/lib/inventory";
@@ -66,7 +66,7 @@ function Editor() {
     nav({ to: "/cocktails/$id", params: { id: newId } });
   };
 
-  if (access !== "admin") return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Only the bar admin can edit recipes.</p></main>;
+  if (!editsRecipes(access)) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Only the bar admin can edit recipes.</p></main>;
 
   return (
     <main className="mx-auto max-w-3xl px-5 py-10">

@@ -33,6 +33,8 @@ export { initialState };
 
 let state: State = initialState;
 let canEdit = false;
+/** An editor who may not see prices (User Admin). */
+let priceFree = false;
 let ready = false;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
@@ -75,9 +77,12 @@ export async function refreshIngredients() {
     emit();
   } catch (e) { toast.error("Couldn't load ingredients", { description: (e as Error).message }); }
 }
-export async function loadBar(admin: boolean) {
-  canEdit = admin;
-  if (!admin) {
+/** edit: the caller may edit recipes (can(role, "editRecipes")). priceFree: they may not see prices (no seeCosts), so the bar comes from
+ *  bar_state_for_editing, which leaves out wine prices and the price list; save_bar_state keeps the stored ones whatever such a caller sends. */
+export async function loadBar(edit: boolean, opts: { priceFree?: boolean } = {}) {
+  canEdit = edit;
+  priceFree = edit && opts.priceFree === true;
+  if (!edit) {
     const { getVenueBar } = await import("./venues.functions");
     try {
       const r = await getVenueBar();
@@ -87,9 +92,17 @@ export async function loadBar(admin: boolean) {
     } catch (e) { toast.error("Couldn't open your venue", { description: (e as Error).message }); }
     ready = true; emit(); return;
   }
-  const { data } = await supabase.from("bar_state").select("data").eq("id", 1).maybeSingle();
-  const remote = (data?.data ?? {}) as Record<string, unknown>;
-  if (!remote["cocktails"] && admin) {
+  let remote: Record<string, unknown>;
+  if (priceFree) {
+    const { data, error } = await supabase.rpc("bar_state_for_editing");
+    if (error) { toast.error("Couldn't open the bar", { description: error.message }); ready = true; emit(); return; }
+    remote = (data ?? {}) as Record<string, unknown>;
+  } else {
+    const { data } = await supabase.from("bar_state").select("data").eq("id", 1).maybeSingle();
+    remote = (data?.data ?? {}) as Record<string, unknown>;
+  }
+  // Only the Super Admin seeds an empty bar on first run.
+  if (!remote["cocktails"] && !priceFree) {
     let local: Record<string, unknown> = {};
     try { local = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch {}
     state = fromDocument(local);
@@ -103,7 +116,7 @@ export async function loadBar(admin: boolean) {
   emit();
 }
 export function useVenue() { return useSyncExternalStore(sub, () => venue, () => null); }
-export function resetBar() { venue = null; state = initialState; canEdit = false; ready = false; emit(); }
+export function resetBar() { venue = null; state = initialState; canEdit = false; priceFree = false; ready = false; emit(); }
 
 export function setState(fn: (s: State) => Partial<State>) {
   if (!canEdit) { toast("Read-only access", { description: "Only the bar admin can make changes." }); return; }
@@ -124,9 +137,13 @@ const sub = (l: () => void) => { listeners.add(l); return () => { listeners.dele
 export function useStore() {
   return useSyncExternalStore(sub, () => state, () => initialState);
 }
-export function useAccess() {
-  return useSyncExternalStore(sub, () => (ready ? (canEdit ? "admin" : "viewer") : "loading"), () => "loading" as const);
+/** "admin": the Super Admin. "editor": edits recipes but never sees prices (User Admin). "viewer": venue staff. Anything only the Super Admin may do checks for "admin". */
+export type Access = "admin" | "editor" | "viewer" | "loading";
+export function useAccess(): Access {
+  return useSyncExternalStore(sub, (): Access => (ready ? (canEdit ? (priceFree ? "editor" : "admin") : "viewer") : "loading"), () => "loading" as const);
 }
+/** Recipes, wines, menus and their photos may be edited. */
+export const editsRecipes = (a: Access) => a === "admin" || a === "editor";
 
 export const toggleIn = (arr: string[], v: string) => (arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
 

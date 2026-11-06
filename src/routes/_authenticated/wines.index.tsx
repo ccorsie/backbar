@@ -3,7 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { PageTitle } from "@/components/AppNav";
 import { meta } from "@/lib/meta";
-import { money, pct, useAccess, useStore, useVenue } from "@/lib/store";
+import { editsRecipes, money, pct, useAccess, useStore, useVenue } from "@/lib/store";
 import { poursAt, pouredSummary, wineCourses, wineLocations, wineOrigin } from "@/lib/wines";
 
 export const Route = createFileRoute("/_authenticated/wines/")({
@@ -55,7 +55,7 @@ function Index() {
         <p className="panel mb-6 text-primary">Your account isn't linked to a venue yet, so there are no menus to show. Ask the Back Bar admin to add you to your venue.</p>
       )}
       <PageTitle title="Wines" sub={`${s.wines.length} wines · ${courses.length} courses · ${locations.length} locations`}>
-        {access === "admin" && <Link to="/edit-wine/$id" params={{ id: "new" }} search={section ? { section } : {}} className="btn">+ New wine</Link>}
+        {editsRecipes(access) && <Link to="/edit-wine/$id" params={{ id: "new" }} search={section ? { section } : {}} className="btn">+ New wine</Link>}
       </PageTitle>
 
       <div className="mb-6 flex flex-wrap items-center gap-2">
