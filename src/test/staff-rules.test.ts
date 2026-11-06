@@ -83,7 +83,50 @@ describe("checkStaffChange", () => {
     refused(admin, { targetId: "t", targetRole: "viewer", newRole: "admin" });
   });
   it("only ever allows roles in the ROLES list", () => {
-    for (const r of ROLES) if (r !== "admin" && r !== "venue_manager") refused({ userId: "u", role: r, venueId: V1 }, {});
+    for (const r of ROLES) if (r !== "admin" && r !== "user_admin" && r !== "venue_manager") refused({ userId: "u", role: r, venueId: V1 }, {});
+  });
+
+  it("a Super Admin may give, change and remove User Admin", () => {
+    ok(admin, { newRole: "user_admin" });
+    ok(admin, { targetId: "t", targetRole: "bartender", targetVenueId: V1, newRole: "user_admin" });
+    ok(admin, { targetId: "t", targetRole: "user_admin", targetVenueId: null, newRole: "viewer" });
+    ok(admin, { targetId: "t", targetRole: "user_admin", targetVenueId: null });
+  });
+});
+
+describe("checkStaffChange for a User Admin (head office, no venue)", () => {
+  const ua: Actor = { userId: "ua", role: "user_admin", venueId: null };
+  it("lists, invites and creates at any venue, giving only venue roles", () => {
+    ok(ua, {});
+    for (const r of ["venue_manager", "supervisor", "bartender", "viewer"] as Role[]) {
+      ok(ua, { newRole: r, newVenueId: V1 });
+      ok(ua, { newRole: r, newVenueId: V2 });
+      ok(ua, { newRole: r });
+    }
+  });
+  it("changes and removes venue staff at any venue", () => {
+    for (const r of ["venue_manager", "supervisor", "bartender", "viewer"] as Role[]) {
+      ok(ua, { targetId: "t", targetRole: r, targetVenueId: V1, newRole: "bartender" });
+      ok(ua, { targetId: "t", targetRole: r, targetVenueId: V2 });
+      ok(ua, { targetId: "t", targetRole: r, targetVenueId: null });
+    }
+  });
+  it("never gives admin or user_admin", () => {
+    refused(ua, { newRole: "admin" });
+    refused(ua, { newRole: "user_admin" });
+    refused(ua, { targetId: "t", targetRole: "bartender", targetVenueId: V1, newRole: "admin" });
+    refused(ua, { targetId: "t", targetRole: "bartender", targetVenueId: V1, newRole: "user_admin" });
+  });
+  it("never changes or removes a Super Admin, another User Admin, an account with no known role, or themselves", () => {
+    refused(ua, { targetId: "t", targetRole: "admin", targetVenueId: null });
+    refused(ua, { targetId: "t", targetRole: "admin", targetVenueId: V1, newRole: "viewer" });
+    refused(ua, { targetId: "t", targetRole: "user_admin", targetVenueId: null });
+    refused(ua, { targetId: "t", targetRole: "user_admin", targetVenueId: null, newRole: "viewer" });
+    refused(ua, { targetId: "t", targetVenueId: V1 });
+    refused(ua, { targetId: "UA", targetRole: "bartender", targetVenueId: V1 });
+  });
+  it("a User Admin who somehow holds a venue is still head office", () => {
+    ok({ ...ua, venueId: V1 }, { targetId: "t", targetRole: "bartender", targetVenueId: V2 });
   });
 });
 
@@ -143,6 +186,11 @@ describe("replaceRole", () => {
     await expect(replaceRole(db, "u1", "bartender")).rejects.toThrow(/boom/);
     expect(calls.some((c) => c.startsWith("upsert"))).toBe(false);
     expect(rows).toEqual([{ user_id: "u1", role: "viewer" }]);
+  });
+  it("writes the user_admin role (who may give it is checkStaffChange's job)", async () => {
+    const { db, rows } = fakeDb(["viewer"]);
+    await replaceRole(db, "u1", "user_admin");
+    expect(rows).toEqual([{ user_id: "u1", role: "user_admin" }]);
   });
   it("refuses to write the admin role or an unknown one", async () => {
     const { db, calls } = fakeDb(["viewer"]);

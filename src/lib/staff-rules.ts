@@ -12,13 +12,19 @@ const no = (why: string): never => { throw new Error(why); };
 export function checkStaffChange(actor: Actor, change: StaffChange): void {
   const { targetId, targetRole, targetVenueId, newRole, newVenueId } = change;
   if (!(ROLES as readonly string[]).includes(actor.role)) return no("You can't manage accounts.");
-  if (actor.role !== "admin" && actor.role !== "venue_manager") return no("You can't manage accounts.");
+  if (actor.role !== "admin" && actor.role !== "user_admin" && actor.role !== "venue_manager") return no("You can't manage accounts.");
   if (targetId !== undefined && targetId.toLowerCase() === actor.userId.toLowerCase()) return no("You can't change or remove your own account.");
   if (newRole !== undefined && !assignableRoles(actor.role).includes(newRole)) return no(`You can't give the ${newRole} role.`);
 
   if (actor.role === "admin") {
     // This explicit guard is what stops a Super Admin changing or removing another Super Admin (canManageRole would also say no, but is not consulted here).
     if (targetId !== undefined && targetRole === "admin") return no("A Super Admin account can't be changed or removed here.");
+    return;
+  }
+
+  // User Admin: head office, every venue, and only the venue roles (never a Super Admin, another User Admin or an account with no known role).
+  if (actor.role === "user_admin") {
+    if (targetId !== undefined && (!targetRole || !canManageRole(actor.role, targetRole))) return no("You can't manage that account.");
     return;
   }
 
@@ -46,6 +52,7 @@ type RolesDb = { from: (t: "user_roles") => any };
  * role, which reads as viewer, never with extra power), then ensures the wanted row exists. Repairs duplicates; safe to repeat.
  */
 export async function replaceRole(db: RolesDb | { from: (t: string) => any }, userId: string, role: Role): Promise<void> {
+  // Never admin. user_admin is allowed here; checkStaffChange decides who may give it (a Super Admin only).
   if (role === "admin" || !(ROLES as readonly string[]).includes(role)) throw new Error("That role can't be assigned.");
   const del = await db.from("user_roles").delete().eq("user_id", userId).neq("role", role);
   if (del.error) throw new Error(`Could not set the role: ${del.error.message}`);

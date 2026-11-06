@@ -27,9 +27,18 @@ describe("navSections", () => {
   it("viewer has no Basket and no Purchasing", () => {
     expect(shape("viewer")).toEqual([["Home", ["Home"]], ["Bar", staffBar], ["Stock & orders", ["Stock", "Requests"]]]);
   });
+  it("user_admin edits recipes and accounts, with no stock, ingredients, prices, purchasing or venues", () => {
+    expect(shape("user_admin")).toEqual([
+      ["Home", ["Home"]],
+      ["Bar", ["Cocktails", "Wines", "Collections"]],
+      ["Admin", ["Accounts", "Import / Export"]],
+    ]);
+    const to = navSections("user_admin").flatMap((s) => s.links.map((l) => l.to));
+    for (const p of ["/stock", "/ingredients", "/orders", "/suppliers", "/venues", "/menu", "/planner", "/shopping", "/requests", "/basket"]) expect(to).not.toContain(p);
+  });
   it("only Supervisor and above get a link to orders or suppliers", () => {
     const reaches = (role: Parameters<typeof navSections>[0]) => navSections(role).some((s) => s.links.some((l) => l.to === "/orders" || l.to === "/suppliers"));
-    expect((["admin", "venue_manager", "supervisor", "bartender", "viewer"] as const).filter(reaches)).toEqual(["admin", "venue_manager", "supervisor"]);
+    expect((["admin", "user_admin", "venue_manager", "supervisor", "bartender", "viewer"] as const).filter(reaches)).toEqual(["admin", "venue_manager", "supervisor"]);
   });
   it("links go to the expected paths", () => {
     expect(navSections("admin")[2]!.links.map((l) => l.to)).toEqual(["/stock", "/shopping", "/requests"]);
@@ -57,5 +66,6 @@ describe("venueChipLabel", () => {
   });
   it("says so when there is no venue", () => {
     expect(venueChipLabel(null, "supervisor")).toBe("No venue · Supervisor");
+    expect(venueChipLabel(null, "user_admin")).toBe("No venue · User Admin");
   });
 });

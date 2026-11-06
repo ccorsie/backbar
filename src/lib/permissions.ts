@@ -1,15 +1,19 @@
-export const ROLES = ["admin", "venue_manager", "supervisor", "bartender", "viewer"] as const;
+/** In rank order. User Admin sits directly under Super Admin: a fixed rule here (assignable, canManageRole, display order), not a table, so no cycle is possible. */
+export const ROLES = ["admin", "user_admin", "venue_manager", "supervisor", "bartender", "viewer"] as const;
 export type Role = (typeof ROLES)[number];
 
-export const roleLabel: Record<Role, string> = { admin: "Super Admin", venue_manager: "Venue Manager", supervisor: "Supervisor", bartender: "Bartender", viewer: "Viewer" };
+export const roleLabel: Record<Role, string> = { admin: "Super Admin", user_admin: "User Admin", venue_manager: "Venue Manager", supervisor: "Supervisor", bartender: "Bartender", viewer: "Viewer" };
 
-export type Action = "submitRequests" | "seeCosts" | "manageStaff" | "editBar" | "editStock" | "reviewRequests" | "editCatalogue" | "placeOrders" | "manageSuppliers" | "editVenueSupplier";
+export type Action = "submitRequests" | "seeCosts" | "manageStaff" | "editBar" | "editRecipes" | "editStock" | "reviewRequests" | "editCatalogue" | "placeOrders" | "manageSuppliers" | "editVenueSupplier";
 
 const allowed: Record<Action, readonly Role[]> = {
   submitRequests: ["admin", "venue_manager", "supervisor", "bartender"],
   seeCosts: ["admin", "venue_manager", "supervisor"],
-  manageStaff: ["admin", "venue_manager"],
+  /** Accounts: a Super Admin and a User Admin at every venue, a Venue Manager at their own. */
+  manageStaff: ["admin", "user_admin", "venue_manager"],
   editBar: ["admin"],
+  /** Recipes, wines, menus, collections and their photos in bar_state, with no prices: a User Admin never sees or changes a price. */
+  editRecipes: ["admin", "user_admin"],
   /** Change quantities and minimums directly. Everyone else asks through a request. */
   editStock: ["admin", "venue_manager", "supervisor"],
   /** Approve, amend and reject stock requests. */
@@ -26,8 +30,10 @@ const allowed: Record<Action, readonly Role[]> = {
 
 export const can = (role: Role, action: Action): boolean => allowed[action].includes(role);
 
+const VENUE_ROLES: Role[] = ["venue_manager", "supervisor", "bartender", "viewer"];
 const assignable: Record<Role, Role[]> = {
-  admin: ["venue_manager", "supervisor", "bartender", "viewer"],
+  admin: ["user_admin", ...VENUE_ROLES],
+  user_admin: [...VENUE_ROLES],
   venue_manager: ["supervisor", "bartender", "viewer"],
   supervisor: [],
   bartender: [],

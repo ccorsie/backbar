@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { assignableRoles, can, canManageRole, ROLES, roleLabel, type Action, type Role } from "@/lib/permissions";
 
-const table: Record<Action, Record<Role, boolean>> = {
+type OldRole = Exclude<Role, "user_admin">;
+const OLD_ROLES: OldRole[] = ["admin", "venue_manager", "supervisor", "bartender", "viewer"];
+
+// The five roles that existed before User Admin, frozen: adding a role must not change what any of them can do.
+const table: Record<Exclude<Action, "editRecipes">, Record<OldRole, boolean>> = {
   submitRequests: { admin: true, venue_manager: true, supervisor: true, bartender: true, viewer: false },
   seeCosts: { admin: true, venue_manager: true, supervisor: true, bartender: false, viewer: false },
   manageStaff: { admin: true, venue_manager: true, supervisor: false, bartender: false, viewer: false },
@@ -16,23 +20,33 @@ const table: Record<Action, Record<Role, boolean>> = {
 };
 
 describe("permissions", () => {
-  it("lists the five roles in order", () => {
-    expect([...ROLES]).toEqual(["admin", "venue_manager", "supervisor", "bartender", "viewer"]);
+  it("lists the roles in order, User Admin directly under Super Admin", () => {
+    expect([...ROLES]).toEqual(["admin", "user_admin", "venue_manager", "supervisor", "bartender", "viewer"]);
   });
 
-  it("labels admin as Super Admin", () => {
+  it("labels admin as Super Admin and user_admin as User Admin", () => {
     expect(roleLabel.admin).toBe("Super Admin");
+    expect(roleLabel.user_admin).toBe("User Admin");
     expect(roleLabel.viewer).toBe("Viewer");
     for (const r of ROLES) expect(roleLabel[r]).toBeTruthy();
   });
 
-  for (const action of Object.keys(table) as Action[]) {
-    for (const role of ROLES) {
+  for (const action of Object.keys(table) as (keyof typeof table)[]) {
+    for (const role of OLD_ROLES) {
       it(`can(${role}, ${action}) is ${table[action][role]}`, () => {
         expect(can(role, action)).toBe(table[action][role]);
       });
     }
   }
+
+  it("editRecipes is the Super Admin's and the User Admin's only", () => {
+    expect(ROLES.filter((r) => can(r, "editRecipes"))).toEqual(["admin", "user_admin"]);
+  });
+
+  it("a User Admin can exactly manage staff and edit recipes, nothing else", () => {
+    const actions = [...Object.keys(table), "editRecipes"] as Action[];
+    expect(actions.filter((a) => can("user_admin", a)).sort()).toEqual(["editRecipes", "manageStaff"]);
+  });
 
   it("pins the headline cases", () => {
     expect(can("viewer", "submitRequests")).toBe(false);
@@ -40,24 +54,34 @@ describe("permissions", () => {
     expect(can("bartender", "seeCosts")).toBe(false);
     expect(can("venue_manager", "seeCosts")).toBe(true);
     expect(can("venue_manager", "editBar")).toBe(false);
+    expect(can("user_admin", "seeCosts")).toBe(false);
+    expect(can("user_admin", "editBar")).toBe(false);
   });
 
-  it("limits assignable roles", () => {
-    expect(assignableRoles("admin")).toEqual(["venue_manager", "supervisor", "bartender", "viewer"]);
+  it("limits assignable roles: only a Super Admin gives User Admin", () => {
+    expect(assignableRoles("admin")).toEqual(["user_admin", "venue_manager", "supervisor", "bartender", "viewer"]);
+    expect(assignableRoles("user_admin")).toEqual(["venue_manager", "supervisor", "bartender", "viewer"]);
     expect(assignableRoles("venue_manager")).toEqual(["supervisor", "bartender", "viewer"]);
     expect(assignableRoles("supervisor")).toEqual([]);
     expect(assignableRoles("bartender")).toEqual([]);
     expect(assignableRoles("viewer")).toEqual([]);
+    for (const r of ROLES) expect(assignableRoles(r)).not.toContain("admin");
+    expect(ROLES.filter((r) => assignableRoles(r).includes("user_admin"))).toEqual(["admin"]);
   });
 
   it("limits which roles can be managed", () => {
     expect(canManageRole("venue_manager", "venue_manager")).toBe(false);
     expect(canManageRole("venue_manager", "admin")).toBe(false);
+    expect(canManageRole("venue_manager", "user_admin")).toBe(false);
     expect(canManageRole("venue_manager", "supervisor")).toBe(true);
     expect(canManageRole("venue_manager", "bartender")).toBe(true);
     expect(canManageRole("venue_manager", "viewer")).toBe(true);
     expect(canManageRole("admin", "venue_manager")).toBe(true);
+    expect(canManageRole("admin", "user_admin")).toBe(true);
     expect(canManageRole("admin", "admin")).toBe(false);
+    expect(canManageRole("user_admin", "admin")).toBe(false);
+    expect(canManageRole("user_admin", "user_admin")).toBe(false);
+    for (const r of ["venue_manager", "supervisor", "bartender", "viewer"] as Role[]) expect(canManageRole("user_admin", r)).toBe(true);
     expect(canManageRole("supervisor", "viewer")).toBe(false);
     expect(canManageRole("viewer", "viewer")).toBe(false);
   });

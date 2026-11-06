@@ -13,6 +13,14 @@ export const venueChipLabel = (venue: string | null | undefined, role: Role) => 
 /** The top bar sections for a role. Sections with no links are omitted. Purchasing is for roles that can place orders (Supervisor and above). */
 export function navSections(role: Role): NavSection[] {
   const purchasing: NavSection = { label: "Purchasing", links: can(role, "placeOrders") ? [L("/orders", "Orders"), L("/suppliers", "Suppliers")] : [] };
+  // User Admin: head office, recipes and accounts only. No prices (Price list, Planner), stock, ingredients, purchasing or venues.
+  if (role === "user_admin") {
+    return [
+      { label: "Home", links: [L("/home", "Home")] },
+      { label: "Bar", links: [L("/cocktails", "Cocktails"), L("/wines", "Wines"), L("/collections", "Collections")] },
+      { label: "Admin", links: [L("/users", "Accounts"), L("/data", "Import / Export")] },
+    ];
+  }
   const sections: NavSection[] =
     role === "admin"
       ? [
