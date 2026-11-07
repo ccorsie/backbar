@@ -1,4 +1,4 @@
-import { checkStatus, latestEntry, type CheckSchedule, type StatusEntry } from "./compliance";
+import { checkStatus, latestInPeriod, type CheckSchedule, type StatusEntry } from "./compliance";
 import { scopeParam } from "./inventory";
 import { can, type Role } from "./permissions";
 import type { OrderStatus } from "./purchasing";
@@ -56,7 +56,7 @@ function venueAlerts(input: AlertInput, today: string, venueName: (id: string) =
         add({ key: `check_overdue:${c.id}:${s.missed.start}`, type: "check_overdue", venueId: c.venueId, title: `${c.name} is overdue`, href, since: s.missed.dueBy });
       } else if (s.status === "failed" && s.period) {
         const p = s.period;
-        const decider = latestEntry(c.entries.filter((e) => e.periodStart >= p.start && e.periodStart <= p.end));
+        const decider = latestInPeriod(c.entries, p);
         if (decider) add({ key: `check_failed:${c.id}:${decider.id}`, type: "check_failed", venueId: c.venueId, title: `${c.name} failed`, href, since: decider.doneAt });
       }
     }

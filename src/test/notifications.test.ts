@@ -118,7 +118,10 @@ describe("buildAlerts: roles", () => {
       for (const x of a) expect(x.key.startsWith(`ho:${V1}:${x.type}:`)).toBe(true);
     });
   }
-  it("every role is covered", () => expect(ROLES.length).toBe(6));
+  it("every role gets exactly its type set", () => {
+    const expected: Record<Role, AlertType[]> = { admin: ALL_TYPES, user_admin: ALL_TYPES, venue_manager: ALL_TYPES, supervisor: ALL_TYPES, bartender: ["check_overdue"], viewer: [] };
+    for (const r of ROLES) expect(types(buildAlerts(all(), r, TODAY)).sort(), r).toEqual(expected[r]);
+  });
 });
 
 describe("buildAlerts: head office summaries", () => {
@@ -169,6 +172,28 @@ describe("buildAlerts: order and stability", () => {
     const keys = (i: AlertInput) => buildAlerts(i, "venue_manager", TODAY).map((x) => x.key);
     expect(keys(input)).toEqual(keys(input));
     expect(keys(rev)).toEqual(keys(input));
+  });
+});
+
+describe("key changes", () => {
+  it("a head-office count going down gives a new key", () => {
+    const two = buildAlerts(withInput({ checks: [overdue("c1"), overdue("c2")] }), "admin", TODAY)[0]!.key;
+    const one = buildAlerts(withInput({ checks: [overdue("c1")] }), "admin", TODAY)[0]!.key;
+    expect([two, one]).toEqual([`ho:${V1}:check_overdue:2`, `ho:${V1}:check_overdue:1`]);
+  });
+  it("a changed expected date gives a new order_late key", () => {
+    const k = (d: string) => buildAlerts(withInput({ orders: [order("o1", { expectedDate: d })] }), "venue_manager", TODAY)[0]!.key;
+    expect(k("2026-11-04")).toBe("order_late:o1:2026-11-04");
+    expect(k("2026-11-05")).toBe("order_late:o1:2026-11-05");
+  });
+  const corr = (id: string, result: "ok" | "failed", seq: number, corrects: string) => ({ ...entry(id, TODAY, result, seq), correctsEntryId: corrects });
+  it("a failed entry corrected to ok clears the failed alert", () => {
+    const c = check("c1", { entries: [entry("a", "2026-11-05", "ok", 1), entry("f", TODAY, "failed", 2), corr("fix", "ok", 3, "f")] });
+    expect(buildAlerts(withInput({ checks: [c] }), "venue_manager", TODAY)).toEqual([]);
+  });
+  it("a failed entry corrected to another failure is keyed on the correction", () => {
+    const c = check("c1", { entries: [entry("a", "2026-11-05", "ok", 1), entry("f", TODAY, "failed", 2), corr("fix", "failed", 3, "f")] });
+    expect(buildAlerts(withInput({ checks: [c] }), "venue_manager", TODAY).map((x) => x.key)).toEqual(["check_failed:c1:fix"]);
   });
 });
 

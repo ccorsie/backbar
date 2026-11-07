@@ -97,7 +97,9 @@ function effective<E extends StatusEntry>(entries: readonly E[]): { entry: E; ra
 }
 const latestOf = <E extends StatusEntry>(xs: { entry: E; rank: number }[]): E | null =>
   xs.reduce<{ entry: E; rank: number } | null>((a, x) => (!a || x.rank > a.rank || (x.rank === a.rank && x.entry.seq > a.entry.seq) ? x : a), null)?.entry ?? null;
-const latestIn = (entries: readonly StatusEntry[], p: Period) => latestOf(effective(entries).filter((x) => inPeriod(x.entry, p)));
+const latestIn = <E extends StatusEntry>(entries: readonly E[], p: Period): E | null => latestOf(effective(entries).filter((x) => inPeriod(x.entry, p)));
+/** The entry that decides a period's status (done or failed), exactly as checkStatus reads it: null when the period has no entry. */
+export const latestInPeriod = <E extends StatusEntry>(entries: readonly E[], p: Period): E | null => latestIn(entries, p);
 /** "Last done": the latest entry by the same ranking as the status (a correction stands where the entry it corrects stood). */
 export const latestEntry = <E extends StatusEntry>(entries: readonly E[]): E | null => latestOf(effective(entries));
 
