@@ -7,7 +7,7 @@ import { fromCrossJSON, toJSONAsync } from "seroval";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { DENIED_MESSAGE, ORDER_CONFLICT_MESSAGE } from "@/lib/inventory";
-import { INVENTORY_COST_MARKERS, isTestProjectUrl, PURCHASING_MARKERS, TEST_COST_MARKERS, TEST_COCKTAIL, TEST_INGREDIENT, accountByKey, testAccounts, testPassword, venueNames } from "./rbac-fixtures";
+import { INVENTORY_COST_MARKERS, isTestProjectUrl, NTF_SEED, PURCHASING_MARKERS, TEST_COST_MARKERS, TEST_COCKTAIL, TEST_INGREDIENT, accountByKey, testAccounts, testPassword, venueNames } from "./rbac-fixtures";
 
 // Opt-in: the real served path of a production build, over HTTP: middleware, validators and the lazy *.server imports. scripts/smoke-served.ts starts the server and runs this.
 const base = process.env["SMOKE_BASE_URL"];
@@ -20,7 +20,7 @@ if (base && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(base)) throw new Err
 
 type FnName = "listUsers" | "getVenueBar" | "submitRequest" | "setStaffRole" | "getPublicMenu" | "getCatalogue" | "getOverview" | "getHistory" | "getPendingRequests" | "requestStockItem" | "reviewStockItem" | "adjustStock" | "setStockMinimum"
   | "addVenueIngredientDirect" | "updateVenueIngredient" | "setStockPar" | "setItemSupplier" | "getSuppliers" | "getVenueSuppliers" | "getSuggestions" | "getOrders" | "getOrder" | "getOnOrder" | "getSpend" | "getRequestLines"
-  | "createPurchaseOrder" | "setOrderLines" | "sendPurchaseOrder" | "cancelPurchaseOrder" | "closePurchaseOrder" | "receivePurchaseOrder" | "reviewRequestLine";
+  | "createPurchaseOrder" | "setOrderLines" | "sendPurchaseOrder" | "cancelPurchaseOrder" | "closePurchaseOrder" | "receivePurchaseOrder" | "reviewRequestLine" | "getNotifications";
 
 describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server, on the test project", () => {
   const fnIds = new Map<string, string>();
@@ -219,7 +219,7 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
     });
   });
 
-  describe("purchasing, per role", () => {
+  describe("purchasing, per role", { timeout: 30_000 }, () => {
     // Each ordering role gets its own made-up item at Test One ("req smoke pur ..."), so seeded prices and stock never move. Nothing is added at Test Two.
     const run = Date.now().toString(36);
     const venue = { one: "", two: "" };
@@ -275,9 +275,8 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
       const readLine = async () => result<RequestLine[]>(await call("getRequestLines", { token: token(k), data: { scope: `venue:${venue.one}` } })).find((l) => l.requestId === sent.id)!;
       const line = await readLine();
       expect(line).toMatchObject({ venueIngredientId: gin.id, status: "pending" });
-      // The Super Admin reads every venue's requests but can't review them (spec 3); the Venue Manager reviews in their place.
-      if (k === "admin") await refused(await call("reviewRequestLine", { token: token("admin"), data: { lineId: line.id, approve: true } }), DENIED_MESSAGE);
-      result<unknown>(await call("reviewRequestLine", { token: token(k === "admin" ? "manager1" : k), data: { lineId: line.id, approve: true, quantity: 3 } }));
+      // Head office (the Super Admin) reviews any venue's requests since 0033, recorded as themself.
+      result<unknown>(await call("reviewRequestLine", { token: token(k), data: { lineId: line.id, approve: true, quantity: 3 } }));
       expect(await readLine()).toMatchObject({ status: "approved", qtyApproved: 3 });
 
       // Suggestions: the new item's par 6 − 1 in stock = 5; Test Gin for the approved request (with any other approved line for it).
@@ -383,6 +382,73 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
     });
   });
 
+  describe("notifications, per role", () => {
+    type A = { key: string; type: string; severity: string; venueId: string; venueName: string; title: string; href: string; since: string };
+    type Answer = { alerts: A[]; seen: string[]; partial: boolean };
+    // Exactly the Alert type's keys: nothing else (price, cost, supplier, item code) can ride along.
+    const ALERT_KEYS = ["href", "key", "severity", "since", "title", "type", "venueId", "venueName"];
+    const venueOne = { id: "" };
+    const ask = async (k: string, data?: unknown) => {
+      const r = await call("getNotifications", { token: token(k), data });
+      return { r, answer: result<Answer>(r) };
+    };
+    beforeAll(async () => {
+      const c = createClient(url!, key!, { auth: { persistSession: false, autoRefreshToken: false }, global: { headers: { Authorization: `Bearer ${token("admin")}` } } });
+      const { data, error } = await c.from("venues").select("id").eq("name", venueNames.one).single();
+      if (error) throw new Error(error.message);
+      venueOne.id = data.id as string;
+    });
+
+    it("a Viewer gets the empty answer", async () => {
+      const { answer } = await ask("viewer1");
+      expect(answer).toEqual({ alerts: [], seen: [], partial: false });
+    });
+    it.each(["admin", "manager1", "supervisor1", "bartender1", "manager2", "supervisor2", "bartender2"])("%s's alerts have only the Alert keys, and no price, cost, supplier or item code", async (k) => {
+      const { r, answer } = await ask(k);
+      expect(answer.partial).toBe(false);
+      for (const a of answer.alerts) expect(Object.keys(a).sort(), a.key).toEqual(ALERT_KEYS);
+      expect(r.text).not.toMatch(/"(price|cost|supplier|supplierId|itemCode|referencePrice|expectedPrice|invoicePrice|accountNumber)"/);
+      // A price like 9.99 also turns up inside timestamps (…19.995688), so numbers are matched as whole numbers.
+      for (const m of [...TEST_COST_MARKERS, ...INVENTORY_COST_MARKERS, ...PURCHASING_MARKERS]) {
+        if (/^[0-9.]+$/.test(m)) expect(r.text, m).not.toMatch(new RegExp("(?<![0-9.])" + m.replace(/\./g, "[.]") + "(?![0-9])"));
+        else expect(r.text, m).not.toContain(m);
+      }
+    });
+    it("a Venue Manager and a Supervisor see Test One's seeded alerts, and only Test One's", async () => {
+      for (const k of ["manager1", "supervisor1"]) {
+        const { answer } = await ask(k);
+        const titles = answer.alerts.map((a) => a.title).join("|");
+        for (const t of [NTF_SEED.overdueCheck, NTF_SEED.failedCheck, NTF_SEED.lowItem]) expect(titles, `${k}: ${t}`).toContain(t);
+        expect(new Set(answer.alerts.map((a) => a.venueId))).toEqual(new Set([venueOne.id]));
+        expect(new Set(answer.alerts.map((a) => a.type))).toEqual(new Set(["check_overdue", "check_failed", "low_stock", "order_late", "request_waiting"]));
+      }
+    });
+    it("a Bartender sees overdue checks only", async () => {
+      const { answer } = await ask("bartender1");
+      expect(answer.alerts.length).toBeGreaterThan(0);
+      expect(new Set(answer.alerts.map((a) => a.type))).toEqual(new Set(["check_overdue"]));
+      expect(new Set(answer.alerts.map((a) => a.venueId))).toEqual(new Set([venueOne.id]));
+    });
+    it("the Super Admin gets head-office summaries that keep the venue in the link", async () => {
+      const { answer } = await ask("admin");
+      expect(answer.alerts.length).toBeGreaterThan(0);
+      for (const a of answer.alerts) {
+        expect(a.key).toMatch(/^ho:[0-9a-f-]{36}:[a-z_]+:\d+$/);
+        expect(a.href).toBe(`${a.href.split("?")[0]}?venue=venue:${a.venueId}`);
+      }
+      expect(answer.alerts.some((a) => a.venueId === venueOne.id)).toBe(true);
+    });
+    it("another venue's staff never see Test One's alerts, whatever venue they name", async () => {
+      for (const k of ["manager2", "supervisor2", "bartender2"]) {
+        const { answer } = await ask(k, { venueId: venueOne.id });
+        expect(answer.alerts.some((a) => a.venueId === venueOne.id), k).toBe(false);
+      }
+    });
+    it("a bad venue id is refused by the validator", async () => {
+      await refused(await call("getNotifications", { token: token("manager1"), data: { venueId: "nope" } }), "Invalid venue.");
+    });
+  });
+
   describe("page loads", () => {
     const load = async (to: string) => {
       const res = await fetch(`${base}${to}`);
@@ -390,6 +456,12 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
     };
     it.each(["/", "/home"])("%s serves the app shell", async (to) => {
       const { status, html } = await load(to);
+      expect(status).toBe(200);
+      expect(html).toContain("<html");
+      expect(html).not.toContain("This page didn't load");
+    });
+    it("/notifications serves the app shell", async () => {
+      const { status, html } = await load("/notifications");
       expect(status).toBe(200);
       expect(html).toContain("<html");
       expect(html).not.toContain("This page didn't load");

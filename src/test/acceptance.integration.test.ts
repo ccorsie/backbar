@@ -227,7 +227,13 @@ describe.skipIf(!url || !key || !seed || !secret)("spec B1 acceptance checks on 
     it.each(["bartender1", "viewer1"])("%s: the same rows and quantities, with no cost field", async (k) => {
       const ctx = await as(k);
       const rows = await getCatalogueAs(ctx, venueId.one);
-      const want = (await service().from("venue_ingredients").select("id, qty").eq("venue_id", venueId.one).is("removed_at", null)).data!;
+      // Paged, as above: the table holds more than PostgREST's 1000-row cap.
+      const want: { id: string; qty: number | string | null }[] = [];
+      for (let from = 0; ; from += 1000) {
+        const page = (await service().from("venue_ingredients").select("id, qty").eq("venue_id", venueId.one).is("removed_at", null).order("id").range(from, from + 999)).data ?? [];
+        want.push(...page);
+        if (page.length < 1000) break;
+      }
       expect(rows.map((r) => [r.id, r.qty]).sort()).toEqual(want.map((r) => [r.id, r.qty === null ? null : Number(r.qty)]).sort());
       for (const r of rows) for (const f of ["price", "supplier", "supplierId", "itemCode", "referencePrice"]) expect(r).not.toHaveProperty(f);
     });

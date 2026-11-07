@@ -1,6 +1,6 @@
 /**
- * Smoke test of a production build: starts .output/server/index.mjs against the back-bar-test project, runs src/test/served.smoke.test.ts over HTTP (accounts, menus, inventory and
- * purchasing per role), then stops the server.
+ * Smoke test of a production build: starts .output/server/index.mjs against the back-bar-test project, runs src/test/served.smoke.test.ts over HTTP (accounts, menus, inventory,
+ * purchasing and notifications per role), then stops the server.
  * Run it from a throwaway worktree built with test-project values, as the README describes, never from a checkout holding the live .env.
  *
  *   RBAC_TEST_URL=... RBAC_TEST_PUBLISHABLE_KEY=... RBAC_TEST_SECRET_KEY=... RBAC_TEST_PASSWORD_SEED=... bun scripts/smoke-served.ts
