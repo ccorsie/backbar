@@ -18,7 +18,9 @@ export const Route = createFileRoute("/_authenticated/home")({
 });
 
 function Home() {
-  const { isAdmin, role } = Route.useRouteContext();
+  const { role } = Route.useRouteContext();
+  // Head office (Super Admin, User Admin): every venue at a glance, with stock, requests, purchasing and compliance.
+  const isAdmin = can(role, "anyVenue");
   const s = useStore();
   const myVenue = useVenue();
   const venues = useQuery({
@@ -38,12 +40,12 @@ function Home() {
       return data;
     },
   });
-  // Every venue's stock, from the inventory records (Super Admin only; staff get their own list with the bar).
+  // Every venue's stock, from the inventory records (head office only; staff get their own list with the bar).
   const overviewFn = useServerFn(getOverview);
   const overview = useQuery({ queryKey: ["inventory", "overview", "all"], enabled: isAdmin, queryFn: () => overviewFn({ data: { scope: "all" } }) });
   const openBy = (venueId: string) => (open.data ?? []).filter((r) => r.venue_id === venueId).length;
   const openCount = open.isSuccess ? String(open.data.length) : "—";
-  // Orders for the Purchasing card: every venue's for the Super Admin, the venue's own for Venue Managers and Supervisors (the same query as the Orders page). Nobody else asks.
+  // Orders for the Purchasing card: every venue's for head office, the venue's own for Venue Managers and Supervisors (the same query as the Orders page). Nobody else asks.
   const buyer = can(role, "placeOrders");
   const ordersScope = isAdmin ? "all" : myVenue ? `venue:${myVenue.id}` : "";
   const ordersFn = useServerFn(getOrders);
@@ -124,19 +126,6 @@ function Home() {
             </table>
           )}
         </section>
-      </main>
-    );
-  }
-
-  // User Admin: head office, no venue. Recipes, accounts and compliance only; no stock, prices or purchasing.
-  if (role === "user_admin") {
-    return (
-      <main className="mx-auto max-w-6xl px-5 py-10">
-        <PageTitle title="Home" sub={roleLabel[role]} />
-        {complianceCard}
-        <div className="flex flex-wrap gap-3">
-          {([{ to: "/cocktails", label: "Cocktails" }, { to: "/wines", label: "Wines" }, { to: "/collections", label: "Collections" }, { to: "/compliance", label: "Compliance" }, { to: "/users", label: "Accounts" }] as const).map((l) => <Link key={l.to} to={l.to} className="btn">{l.label}</Link>)}
-        </div>
       </main>
     );
   }

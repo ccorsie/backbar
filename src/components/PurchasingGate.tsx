@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { can, type Role } from "@/lib/permissions";
 
-export const PURCHASING_REFUSAL = "Purchasing is for Supervisors, Venue Managers and the Super Admin.";
+export const PURCHASING_REFUSAL = "Purchasing is for Supervisors, Venue Managers and head office.";
 
 /** The purchasing pages' guard: Bartenders and Viewers get a plain refusal and nothing below it mounts, so no purchasing read is even asked for (the server refuses them too). */
 export function PurchasingGate({ role, children }: { role: Role; children: ReactNode }) {

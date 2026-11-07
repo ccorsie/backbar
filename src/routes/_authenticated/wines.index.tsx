@@ -2,18 +2,30 @@ import { CocktailImage } from "@/components/CocktailImage";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { PageTitle } from "@/components/AppNav";
+import { useViewAsVenue, ViewAsVenue } from "@/components/ViewAsVenue";
 import { meta } from "@/lib/meta";
-import { editsRecipes, money, pct, useAccess, useStore, useVenue } from "@/lib/store";
+import { editsRecipes, money, normalize, pct, useAccess, useStore, useVenue } from "@/lib/store";
 import { poursAt, pouredSummary, wineCourses, wineLocations, wineOrigin } from "@/lib/wines";
 
 export const Route = createFileRoute("/_authenticated/wines/")({
+  // Head office's "View as venue": venue:<id>, or none for the whole bar.
+  validateSearch: (q: Record<string, unknown>): { venue?: string } => (typeof q["venue"] === "string" ? { venue: q["venue"] } : {}),
   head: () => meta("Wines", "Your wine list by course: search, filter by location, rate and organise."),
   component: Index,
 });
 
+const EMPTY = normalize({ cocktails: [], ingredients: [], shelf: [], collections: [], sections: [] });
+
 function Index() {
-  const s = useStore();
+  const store = useStore();
   const access = useAccess();
+  const { role } = Route.useRouteContext();
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const view = useViewAsVenue(role, search.venue);
+  // Viewing as a venue: that venue's bar from the server (nothing while it loads), and no editing.
+  const s = view.venueId ? (view.state ?? EMPTY) : store;
+  const edits = editsRecipes(access) && !view.venueId;
   const venue = useVenue();
   const [section, setSection] = useState("");
   const [q, setQ] = useState("");
@@ -55,8 +67,9 @@ function Index() {
         <p className="panel mb-6 text-primary">Your account isn't linked to a venue yet, so there are no menus to show. Ask the Back Bar admin to add you to your venue.</p>
       )}
       <PageTitle title="Wines" sub={`${s.wines.length} wines · ${courses.length} courses · ${locations.length} locations`}>
-        {editsRecipes(access) && <Link to="/edit-wine/$id" params={{ id: "new" }} search={section ? { section } : {}} className="btn">+ New wine</Link>}
+        {edits && <Link to="/edit-wine/$id" params={{ id: "new" }} search={section ? { section } : {}} className="btn">+ New wine</Link>}
       </PageTitle>
+      <ViewAsVenue view={view} what="wines" onChange={(venue) => void navigate({ search: venue ? { venue } : {} })} />
 
       <div className="mb-6 flex flex-wrap items-center gap-2">
         <span className="label mr-1">Menus</span>

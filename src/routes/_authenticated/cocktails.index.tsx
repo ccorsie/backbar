@@ -2,17 +2,29 @@ import { CocktailImage } from "@/components/CocktailImage";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { PageTitle } from "@/components/AppNav";
+import { useViewAsVenue, ViewAsVenue } from "@/components/ViewAsVenue";
 import { meta } from "@/lib/meta";
-import { abvOf, costKnown, costOf, editsRecipes, missingFor, money, pct, setState, useAccess, useStore, useVenue } from "@/lib/store";
+import { abvOf, costKnown, costOf, editsRecipes, missingFor, money, normalize, pct, setState, useAccess, useStore, useVenue } from "@/lib/store";
 
 export const Route = createFileRoute("/_authenticated/cocktails/")({
+  // Head office's "View as venue": venue:<id>, or none for the whole bar.
+  validateSearch: (q: Record<string, unknown>): { venue?: string } => (typeof q["venue"] === "string" ? { venue: q["venue"] } : {}),
   head: () => meta("Cocktails", "Your cocktail recipe library: search, filter by what's on your shelf, rate and organise."),
   component: Index,
 });
 
+const EMPTY = normalize({ cocktails: [], ingredients: [], shelf: [], collections: [], sections: [] });
+
 function Index() {
-  const s = useStore();
+  const store = useStore();
   const access = useAccess();
+  const { role } = Route.useRouteContext();
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const view = useViewAsVenue(role, search.venue);
+  // Viewing as a venue: that venue's bar from the server (nothing while it loads), and no editing.
+  const s = view.venueId ? (view.state ?? EMPTY) : store;
+  const edits = editsRecipes(access) && !view.venueId;
   const venue = useVenue();
   const [section, setSection] = useState("");
   const [newMenu, setNewMenu] = useState("");
@@ -57,8 +69,9 @@ function Index() {
         <p className="panel mb-6 text-primary">Your account isn't linked to a venue yet, so there are no menus to show. Ask the Back Bar admin to add you to your venue.</p>
       )}
       <PageTitle title="Cocktails" sub={`${s.cocktails.length} recipes · ${makeable} you can make right now`}>
-        {editsRecipes(access) && <Link to="/edit/$id" params={{ id: "new" }} search={section ? { section } : {}} className="btn">+ New cocktail</Link>}
+        {edits && <Link to="/edit/$id" params={{ id: "new" }} search={section ? { section } : {}} className="btn">+ New cocktail</Link>}
       </PageTitle>
+      <ViewAsVenue view={view} what="menus and recipes" onChange={(venue) => void navigate({ search: venue ? { venue } : {} })} />
 
       <div className="mb-6 flex flex-wrap items-center gap-2">
         <span className="label mr-1">Menus</span>
@@ -68,13 +81,13 @@ function Index() {
             {m} ({s.cocktails.filter((c) => c.section === m).length})
           </button>
         ))}
-        {editsRecipes(access) && (
+        {edits && (
           <form className="flex gap-1" onSubmit={(e) => { e.preventDefault(); const n = newMenu.trim(); if (!n || s.sections.includes(n)) return; setState((st) => ({ sections: [...st.sections, n] })); setSection(n); setNewMenu(""); }}>
             <input className="field py-1 text-xs" placeholder="New menu…" value={newMenu} onChange={(e) => setNewMenu(e.target.value)} />
             <button className="chip" disabled={!newMenu.trim()}>+ Add</button>
           </form>
         )}
-        {editsRecipes(access) && section && s.cocktails.every((c) => c.section !== section) && s.wines.every((w) => w.section !== section) && (
+        {edits && section && s.cocktails.every((c) => c.section !== section) && s.wines.every((w) => w.section !== section) && (
           <button className="chip" onClick={() => { setState((st) => ({ sections: st.sections.filter((x) => x !== section) })); setSection(""); }}>Delete empty menu</button>
         )}
       </div>

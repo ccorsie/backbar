@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { PageTitle } from "@/components/AppNav";
@@ -66,6 +66,12 @@ function Ingredients() {
   const recs = isAdmin ? recommendations(s).slice(0, 5) : [];
   const shelfValue = s.ingredients.filter((i) => s.shelf.includes(i.name)).reduce((t, i) => t + (i.price ?? 0), 0);
 
+  // A User Admin (head office) never edits the catalogue: say where its work is instead of "not linked to a venue".
+  if (!isAdmin && can(role, "anyVenue")) return (
+    <main className="mx-auto max-w-3xl px-5 py-10">
+      <p className="text-muted-foreground">Ingredients is the catalogue (prices, suppliers and item codes), kept by the Super Admin and each venue's Venue Manager. See <Link to="/stock" className="text-primary underline">Stock</Link> for any venue's items, counts and prices, and <Link to="/suppliers" className="text-primary underline">Suppliers</Link> for the supplier list.</p>
+    </main>
+  );
   if (!scope) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Your account isn't linked to a venue yet. Ask the admin to add you.</p></main>;
   const label = isAdmin ? scopeLabel(scope, orgs, venues) : myVenue?.name ?? "Your venue";
   const sub = isAdmin ? `${label} · ${s.shelf.length} on your shelf · worth about ${money(shelfValue, s)}` : label;
@@ -75,7 +81,7 @@ function Ingredients() {
         {isAdmin && <VenuePicker value={scope} onChange={choose} orgs={orgs} venues={venues} loading={pickerQ.isLoading} />}
       </PageTitle>
       {isAdmin && pickerQ.isError && <p className="panel mb-6 text-destructive">Couldn't load the venue list. {(pickerQ.error as Error).message} <button className="underline" onClick={() => void pickerQ.refetch()}>Try again</button></p>}
-      <PendingRequests key={scopeParam(scope)} scope={scope} canReview={can(role, "reviewRequests")} />
+      <PendingRequests key={scopeParam(scope)} scope={scope} canReview={can(role, "reviewStockItems")} />
 
       {recs.length > 0 && (
         <section className="panel mb-6">
@@ -277,7 +283,7 @@ function VenueCatalogue({ venueId, organisationId, venueName, menus, menusState,
   const s = useStore();
   const qc = useQueryClient();
   const catalogueFn = useServerFn(getCatalogue), restoreFn = useServerFn(restoreVenueIngredient);
-  const showCosts = can(role, "seeCosts"), editor = can(role, "editCatalogue"), approver = can(role, "reviewRequests");
+  const showCosts = can(role, "seeCosts"), editor = can(role, "editCatalogue"), approver = can(role, "reviewStockItems");
   const catalogue = useQuery({ queryKey: ["inventory", "catalogue", venueId], queryFn: () => catalogueFn({ data: { venueId } }) });
   // The brand's suppliers, for the Supplier dropdown and to mark an archived one. The same query as New order: staff get their own brand's, the Super Admin asks for this venue's brand.
   const suppliersFn = useServerFn(getSuppliers);

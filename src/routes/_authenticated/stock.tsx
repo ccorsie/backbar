@@ -32,28 +32,30 @@ const SHOW = 200;
 const rowValue = (r: CatalogueRow) => stockValue({ qty: r.qty, unit: r.unit ?? undefined }, r.price ?? r.referencePrice);
 
 function Stock() {
-  const { isAdmin, role } = Route.useRouteContext();
+  const { role } = Route.useRouteContext();
+  // Head office (Super Admin, User Admin) has no venue: it works at any venue through the dropdown.
+  const headOffice = can(role, "anyVenue");
   const myVenue = useVenue();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const requested = parseScope(search.venue);
   // Staff see their own venue only; the server limits them to it whatever is asked.
-  const scope: VenueScope | null = isAdmin ? requested : myVenue ? { kind: "venue", id: myVenue.id } : null;
+  const scope: VenueScope | null = headOffice ? requested : myVenue ? { kind: "venue", id: myVenue.id } : null;
   const choose = (s: VenueScope) => void navigate({ search: { venue: scopeParam(s) } });
 
-  const { q: pickerQ, orgs, venues } = usePickerData(isAdmin);
+  const { q: pickerQ, orgs, venues } = usePickerData(headOffice);
 
   if (!scope) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Your account isn't linked to a venue yet. Ask the admin to add you.</p></main>;
-  const label = isAdmin ? scopeLabel(scope, orgs, venues) : myVenue?.name ?? "Your venue";
+  const label = headOffice ? scopeLabel(scope, orgs, venues) : myVenue?.name ?? "Your venue";
   return (
     <main className="mx-auto max-w-6xl px-5 py-10">
       <PageTitle title="Stock" sub={label}>
-        {isAdmin && <VenuePicker value={scope} onChange={choose} orgs={orgs} venues={venues} loading={pickerQ.isLoading} />}
+        {headOffice && <VenuePicker value={scope} onChange={choose} orgs={orgs} venues={venues} loading={pickerQ.isLoading} />}
       </PageTitle>
-      {isAdmin && pickerQ.isError && <p className="panel mb-6 text-destructive">Couldn't load the venue list. {(pickerQ.error as Error).message} <button className="underline" onClick={() => void pickerQ.refetch()}>Try again</button></p>}
-      <PendingRequests key={scopeParam(scope)} scope={scope} canReview={can(role, "reviewRequests")} />
+      {headOffice && pickerQ.isError && <p className="panel mb-6 text-destructive">Couldn't load the venue list. {(pickerQ.error as Error).message} <button className="underline" onClick={() => void pickerQ.refetch()}>Try again</button></p>}
+      <PendingRequests key={scopeParam(scope)} scope={scope} canReview={can(role, "reviewStockItems")} />
       {scope.kind === "venue"
-        ? <VenueStockTable venueId={scope.id} venueName={isAdmin ? venues.find((v) => v.id === scope.id)?.name ?? "this venue" : myVenue?.name ?? "your venue"} />
+        ? <VenueStockTable venueId={scope.id} venueName={headOffice ? venues.find((v) => v.id === scope.id)?.name ?? "this venue" : myVenue?.name ?? "your venue"} />
         : <Overview scope={scope} onPick={choose} />}
     </main>
   );
@@ -63,7 +65,7 @@ function Stock() {
 function Overview({ scope, onPick }: { scope: VenueScope; onPick: (s: VenueScope) => void }) {
   const { role } = Route.useRouteContext();
   const s = useStore();
-  const showCosts = can(role, "seeCosts");
+  const showCosts = can(role, "seeStockPrices");
   const overviewFn = useServerFn(getOverview);
   const q = useQuery({ queryKey: ["inventory", "overview", scopeParam(scope)], queryFn: () => overviewFn({ data: { scope: scopeParam(scope) } }) });
   const [text, setText] = useState("");
@@ -142,16 +144,17 @@ function Overview({ scope, onPick }: { scope: VenueScope; onPick: (s: VenueScope
 
 // ---- One venue ----
 function VenueStockTable({ venueId, venueName }: { venueId: string; venueName: string }) {
-  const { role, user, isAdmin } = Route.useRouteContext();
+  const { role, user } = Route.useRouteContext();
   const s = useStore();
   const qc = useQueryClient();
-  const showCosts = can(role, "seeCosts"), editor = can(role, "editStock"), approver = can(role, "reviewRequests"), buyer = can(role, "placeOrders");
-  // The basket sends a request from the person's own venue, so it's for venue staff only (not the Super Admin, who has none).
-  const basket = !isAdmin && can(role, "submitRequests");
+  const showCosts = can(role, "seeStockPrices"), editor = can(role, "editStock"), approver = can(role, "reviewStockItems"), buyer = can(role, "placeOrders");
+  // The basket: staff send for their own venue; head office keeps one basket per venue and sends it for this one.
+  const headOffice = can(role, "anyVenue");
+  const basket = can(role, "submitRequests");
   const navigate = Route.useNavigate();
   const toBasket = (r: CatalogueRowV) => {
-    const n = addToSavedBasket(user.id, "ingredient", r.name);
-    toast.success(`${r.name} added to basket`, { description: n > 1 ? `${n} in your basket.` : undefined, action: { label: "View basket", onClick: () => void navigate({ to: "/basket" }) } });
+    const n = addToSavedBasket(user.id, "ingredient", r.name, headOffice ? venueId : undefined);
+    toast.success(`${r.name} added to basket`, { description: n > 1 ? `${n} in your basket${headOffice ? ` for ${venueName}` : ""}.` : headOffice ? `For ${venueName}.` : undefined, action: { label: "View basket", onClick: () => void navigate({ to: "/basket", search: headOffice ? { venue: `venue:${venueId}` } : {} }) } });
   };
   const catalogueFn = useServerFn(getCatalogue), adjustFn = useServerFn(adjustStock), minimumFn = useServerFn(setStockMinimum), parFn = useServerFn(setStockPar), onOrderFn = useServerFn(getOnOrder);
   const key = ["inventory", "catalogue", venueId];
@@ -240,11 +243,12 @@ function VenueStockTable({ venueId, venueName }: { venueId: string; venueName: s
     <>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">{!catalogue.data ? "" : asOf ? `Counted ${asOf}` : "Item list only, not counted yet"}{showCosts && catalogue.data && total > 0 && ` · worth ${money(total, s)}${unpriced ? ` (${unpriced} counted without a price)` : ""}`}</p>
-        <button className="btn" onClick={() => setDialog({ existing: null })}>{approver ? "Add item" : "Request item"}</button>
+        {/* A User Admin counts stock but never adds catalogue items: the Super Admin or the venue adds them. */}
+        {(approver || !headOffice) && <button className="btn" onClick={() => setDialog({ existing: null })}>{approver ? "Add item" : "Request item"}</button>}
       </div>
       {catalogue.isLoading && <p className="panel text-muted-foreground">Loading stock…</p>}
       {catalogue.isError && <p className="panel text-destructive">Couldn't load this venue's stock. {(catalogue.error as Error).message} <button className="underline" onClick={() => void catalogue.refetch()}>Try again</button></p>}
-      {catalogue.data && rows.length === 0 && <p className="panel text-muted-foreground">{venueName} doesn't have a stock list yet.{approver ? " Add the first item above." : " Request an item above."}</p>}
+      {catalogue.data && rows.length === 0 && <p className="panel text-muted-foreground">{venueName} doesn't have a stock list yet.{approver ? " Add the first item above." : headOffice ? " The Super Admin or the venue's Venue Manager adds items." : " Request an item above."}</p>}
       {rows.length > 0 && <>
         <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
           {STOCK_STATUSES.map((st) => (

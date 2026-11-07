@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const context = vi.hoisted(() => ({ role: "supervisor", isAdmin: false }));
 const navigate = vi.hoisted(() => vi.fn());
+const search = vi.hoisted(() => ({ value: { supplier: "s1" } as Record<string, string> }));
 const fns = vi.hoisted(() => ({
   getOrder: vi.fn(), getSuggestions: vi.fn(), getOnOrder: vi.fn(), getSuppliers: vi.fn(), getVenueSuppliers: vi.fn(),
   setOrderLines: vi.fn(), sendPurchaseOrder: vi.fn(), cancelPurchaseOrder: vi.fn(), closePurchaseOrder: vi.fn(), receivePurchaseOrder: vi.fn(), createPurchaseOrder: vi.fn(),
@@ -14,10 +15,15 @@ const fns = vi.hoisted(() => ({
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (f: unknown) => f }));
 vi.mock("@/lib/purchasing.functions", () => fns);
-vi.mock("@/lib/store", async (real) => ({ ...(await real<typeof import("@/lib/store")>()), useVenue: () => ({ id: "v1", name: "Test One" }) }));
+vi.mock("@/lib/store", async (real) => ({ ...(await real<typeof import("@/lib/store")>()), useVenue: () => (context.role === "user_admin" || context.role === "admin" ? null : { id: "v1", name: "Test One" }) }));
+// Head office's venue list (the dropdown's data); the dropdown itself is a stub.
+vi.mock("@/components/VenuePicker", () => ({
+  usePickerData: () => ({ q: { isLoading: false, isError: false, data: {} }, orgs: [{ id: "org", name: "Test Org" }], venues: [{ id: "v1", name: "Test One", organisationId: "org" }, { id: "22222222-2222-4222-8222-222222222222", name: "Test Two", organisationId: "org" }] }),
+  VenuePicker: () => <button>Venue picker</button>,
+}));
 vi.mock("@tanstack/react-router", async (real) => ({
   ...(await real<typeof import("@tanstack/react-router")>()),
-  createFileRoute: () => (opts: object) => ({ ...opts, useRouteContext: () => context, useParams: () => ({ id: "o1" }), useSearch: () => ({ supplier: "s1" }), useNavigate: () => navigate }),
+  createFileRoute: () => (opts: object) => ({ ...opts, useRouteContext: () => context, useParams: () => ({ id: "o1" }), useSearch: () => search.value, useNavigate: () => navigate }),
   Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
 }));
 
@@ -39,6 +45,8 @@ const detail = () => ({
 beforeEach(() => {
   for (const f of Object.values(fns)) f.mockReset();
   navigate.mockReset();
+  context.role = "supervisor";
+  search.value = { supplier: "s1" };
   stored = 3;
   fns.getOrder.mockImplementation(async () => detail());
   fns.getSuggestions.mockResolvedValue({ items: [item], lines: [] });
@@ -136,5 +144,26 @@ describe("a supplier with none of the venue's items", () => {
     show(NewRoute);
     expect(await screen.findByText("This supplier has no items on this venue's list. Link them on the Ingredients page.")).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Find an item to add" })).not.toBeInTheDocument();
+  });
+});
+
+// "Order now" from Requests opens New order for the request's venue and the item's supplier: the draft starts with the approved lines, linked to their request lines.
+describe("Order now prefill", () => {
+  const approved = { ...item, inStock: 1, onOrder: 0, qty: 3, suggested: 0, requested: 3, requestedBy: ["bar@test"], requestLines: [{ id: "rl1", qty: 3, requesterEmail: "bar@test" }] };
+  it.each(["user_admin", "admin"])("%s gets the chosen venue's draft with the approved lines in, and Mark as sent sends them linked", async (role) => {
+    context.role = role;
+    search.value = { venue: "venue:22222222-2222-4222-8222-222222222222", supplier: "s1" };
+    fns.getSuggestions.mockResolvedValue({ items: [item], lines: [approved] });
+    fns.createPurchaseOrder.mockResolvedValue("new2");
+    fns.setOrderLines.mockResolvedValue(2);
+    fns.sendPurchaseOrder.mockResolvedValue(3);
+    show(NewRoute);
+    expect(await screen.findByRole("spinbutton", { name: "Quantity of Gin" })).toHaveValue(3);
+    expect(fns.getSuggestions).toHaveBeenCalledWith({ data: { venueId: "22222222-2222-4222-8222-222222222222", supplierId: "s1" } });
+    expect(fns.getSuppliers).toHaveBeenCalledWith({ data: { organisationId: "org", venueId: "22222222-2222-4222-8222-222222222222" } });
+    fireEvent.click(screen.getByRole("button", { name: "Mark as sent" }));
+    await waitFor(() => expect(fns.sendPurchaseOrder).toHaveBeenCalledWith({ data: { orderId: "new2", version: 2 } }));
+    expect(fns.createPurchaseOrder).toHaveBeenCalledWith({ data: { venueId: "22222222-2222-4222-8222-222222222222", supplierId: "s1" } });
+    expect(fns.setOrderLines.mock.calls[0]![0].data).toEqual({ orderId: "new2", version: 1, lines: [{ venueIngredientId: "vi1", qty: 3, requestLineIds: ["rl1"] }] });
   });
 });

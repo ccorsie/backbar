@@ -31,45 +31,47 @@ const ACCOUNT_FIELDS = [["account_number", "Account number"], ["contact", "Conta
 type Fields = Record<string, string>;
 
 function SuppliersPage() {
-  const { isAdmin, role } = Route.useRouteContext();
+  const { role } = Route.useRouteContext();
+  // Head office (Super Admin, User Admin) has no venue: it works at any venue through the dropdown.
+  const headOffice = can(role, "anyVenue");
   const myVenue = useVenue();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const { q: pickerQ, orgs, venues } = usePickerData(isAdmin);
-  const scope: VenueScope | null = isAdmin ? parseScope(search.venue) : myVenue ? { kind: "venue", id: myVenue.id } : null;
+  const { q: pickerQ, orgs, venues } = usePickerData(headOffice);
+  const scope: VenueScope | null = headOffice ? parseScope(search.venue) : myVenue ? { kind: "venue", id: myVenue.id } : null;
   // The brand and venue in view: a venue scope gives both (with its item counts and account details); a brand scope gives the brand; All Venues lists every brand's suppliers.
   const venueId = scope?.kind === "venue" ? scope.id : null;
-  const orgId = isAdmin ? (scope?.kind === "org" ? scope.id : venues.find((v) => v.id === venueId)?.organisationId ?? null) : null;
+  const orgId = headOffice ? (scope?.kind === "org" ? scope.id : venues.find((v) => v.id === venueId)?.organisationId ?? null) : null;
   const suppliersFn = useServerFn(getSuppliers), accountsFn = useServerFn(getVenueSuppliers);
-  const waitingForVenue = isAdmin && !!venueId && !pickerQ.data;
+  const waitingForVenue = headOffice && !!venueId && !pickerQ.data;
   const suppliersQ = useQuery({
-    queryKey: ["purchasing", "suppliers", orgId ?? (isAdmin ? "all" : "own"), venueId], enabled: !!scope && !waitingForVenue,
+    queryKey: ["purchasing", "suppliers", orgId ?? (headOffice ? "all" : "own"), venueId], enabled: !!scope && !waitingForVenue,
     queryFn: () => suppliersFn({ data: { ...(orgId ? { organisationId: orgId } : {}), ...(venueId ? { venueId } : {}) } }),
   });
   const accountsQ = useQuery({ queryKey: ["purchasing", "venueSuppliers", venueId], enabled: !!venueId, queryFn: () => accountsFn({ data: { venueId: venueId! } }) });
   const [adding, setAdding] = useState(false);
 
   if (!scope) return <NoVenue />;
-  const label = isAdmin ? scopeLabel(scope, orgs, venues) : myVenue?.name ?? "Your venue";
+  const label = headOffice ? scopeLabel(scope, orgs, venues) : myVenue?.name ?? "Your venue";
   const rows = suppliersQ.data ?? [];
-  const byOrg = isAdmin && !orgId ? orgs.map((o) => ({ org: o, rows: rows.filter((r) => r.organisationId === o.id) })).filter((g) => g.rows.length) : [{ org: null, rows }];
+  const byOrg = headOffice && !orgId ? orgs.map((o) => ({ org: o, rows: rows.filter((r) => r.organisationId === o.id) })).filter((g) => g.rows.length) : [{ org: null, rows }];
   return (
     <main className="mx-auto max-w-5xl px-4 py-10 sm:px-5">
       <PageTitle title="Suppliers" sub={label}>
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-          {isAdmin && <VenuePicker value={scope} onChange={(v) => void navigate({ search: { venue: scopeParam(v) } })} orgs={orgs} venues={venues} loading={pickerQ.isLoading} />}
+          {headOffice && <VenuePicker value={scope} onChange={(v) => void navigate({ search: { venue: scopeParam(v) } })} orgs={orgs} venues={venues} loading={pickerQ.isLoading} />}
           {can(role, "manageSuppliers") && orgId && !adding && <button className="btn" onClick={() => setAdding(true)}>Add supplier</button>}
         </div>
       </PageTitle>
-      {isAdmin && pickerQ.isError && <p className="panel mb-6 text-destructive">Couldn't load the venue list. {(pickerQ.error as Error).message} <button className="underline" onClick={() => void pickerQ.refetch()}>Try again</button></p>}
-      {isAdmin && !orgId && scope.kind === "all" && <p className="mb-4 text-sm text-muted-foreground">Choose a brand to add a supplier, or a venue to see its account details and how many of its items each supplier supplies.</p>}
-      {!isAdmin && <p className="mb-4 text-sm text-muted-foreground">{can(role, "editVenueSupplier") ? "The Super Admin keeps the supplier list. Fill in your venue's account details with each supplier." : "The Super Admin keeps the supplier list and your Venue Manager keeps the account details."}</p>}
+      {headOffice && pickerQ.isError && <p className="panel mb-6 text-destructive">Couldn't load the venue list. {(pickerQ.error as Error).message} <button className="underline" onClick={() => void pickerQ.refetch()}>Try again</button></p>}
+      {headOffice && !orgId && scope.kind === "all" && <p className="mb-4 text-sm text-muted-foreground">Choose a brand to add a supplier, or a venue to see its account details and how many of its items each supplier supplies.</p>}
+      {!headOffice && <p className="mb-4 text-sm text-muted-foreground">{can(role, "editVenueSupplier") ? "Head office keeps the supplier list. Fill in your venue's account details with each supplier." : "Head office keeps the supplier list and your Venue Manager keeps the account details."}</p>}
       {adding && orgId && <SupplierForm orgId={orgId} onClose={() => setAdding(false)} />}
 
       {(suppliersQ.isLoading || waitingForVenue) && <p className="panel text-muted-foreground">Loading suppliers…</p>}
       {suppliersQ.isError && <p className="panel text-destructive">Couldn't load suppliers. {(suppliersQ.error as Error).message} <button className="underline" onClick={() => void suppliersQ.refetch()}>Try again</button></p>}
       {accountsQ.isError && <p className="panel mb-4 text-destructive">Couldn't load the account details. {(accountsQ.error as Error).message} <button className="underline" onClick={() => void accountsQ.refetch()}>Try again</button></p>}
-      {suppliersQ.data && rows.length === 0 && <p className="panel text-muted-foreground">No suppliers yet.{can(role, "manageSuppliers") ? " Add the first one above." : " The Super Admin adds them."}</p>}
+      {suppliersQ.data && rows.length === 0 && <p className="panel text-muted-foreground">No suppliers yet.{can(role, "manageSuppliers") ? " Add the first one above." : " Head office adds them."}</p>}
       <div className="space-y-8">
         {byOrg.map((g) => (
           <section key={g.org?.id ?? "one"} className="space-y-3">

@@ -26,10 +26,11 @@ function Order() {
 
 function OrderPage() {
   const { id } = Route.useParams();
-  const { isAdmin } = Route.useRouteContext();
+  const { role } = Route.useRouteContext();
+  const headOffice = can(role, "anyVenue");
   const orderFn = useServerFn(getOrder);
   const q = useQuery({ queryKey: ["purchasing", "order", id], queryFn: () => orderFn({ data: { orderId: id } }) });
-  const back = <Link to="/orders" search={isAdmin && q.data ? { venue: `venue:${q.data.order.venueId}` } : {}} className="text-sm text-muted-foreground hover:text-primary print:hidden">← Orders</Link>;
+  const back = <Link to="/orders" search={headOffice && q.data ? { venue: `venue:${q.data.order.venueId}` } : {}} className="text-sm text-muted-foreground hover:text-primary print:hidden">← Orders</Link>;
 
   if (q.isLoading) return <main className="mx-auto max-w-5xl px-4 py-10 sm:px-5">{back}<p className="panel mt-6 text-muted-foreground">Loading order…</p></main>;
   if (q.isError) return <main className="mx-auto max-w-5xl px-4 py-10 sm:px-5">{back}<p className="panel mt-6 text-destructive">Couldn't load this order. {(q.error as Error).message} <button className="underline" onClick={() => void q.refetch()}>Try again</button></p></main>;
@@ -42,7 +43,7 @@ function OrderView({ detail }: { detail: OrderDetail }) {
   const { role } = Route.useRouteContext();
   const s = useStore();
   const qc = useQueryClient();
-  const showCosts = can(role, "seeCosts");
+  const showCosts = can(role, "seeStockPrices");
   const { order } = detail;
   const linesFn = useServerFn(setOrderLines), sendFn = useServerFn(sendPurchaseOrder), cancelFn = useServerFn(cancelPurchaseOrder), closeFn = useServerFn(closePurchaseOrder), suppliersFn = useServerFn(getSuppliers);
   // The supplier's own phone, email and website (the order carries only its name).

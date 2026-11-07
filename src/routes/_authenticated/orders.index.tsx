@@ -33,13 +33,15 @@ function Orders() {
 }
 
 function OrdersPage() {
-  const { isAdmin, role } = Route.useRouteContext();
+  const { role } = Route.useRouteContext();
+  // Head office (Super Admin, User Admin) has no venue: it works at any venue through the dropdown.
+  const headOffice = can(role, "anyVenue");
   const myVenue = useVenue();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const { q: pickerQ, orgs, venues } = usePickerData(isAdmin);
-  const scope: VenueScope | null = isAdmin ? parseScope(search.venue) : myVenue ? { kind: "venue", id: myVenue.id } : null;
-  const showCosts = can(role, "seeCosts");
+  const { q: pickerQ, orgs, venues } = usePickerData(headOffice);
+  const scope: VenueScope | null = headOffice ? parseScope(search.venue) : myVenue ? { kind: "venue", id: myVenue.id } : null;
+  const showCosts = can(role, "seeStockPrices");
   const s = useStore();
   const ordersFn = useServerFn(getOrders), spendFn = useServerFn(getSpend);
   const param = scope ? scopeParam(scope) : "";
@@ -54,16 +56,16 @@ function OrdersPage() {
 
   if (!scope) return <NoVenue />;
   const shown = (orders.data ?? []).filter((o) => (!search.status || o.status === search.status) && (!search.supplier || o.supplierId === search.supplier));
-  const label = isAdmin ? scopeLabel(scope, orgs, venues) : myVenue?.name ?? "Your venue";
+  const label = headOffice ? scopeLabel(scope, orgs, venues) : myVenue?.name ?? "Your venue";
   return (
     <main className="mx-auto max-w-6xl px-4 py-10 sm:px-5">
       <PageTitle title="Orders" sub={label}>
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-          {isAdmin && <VenuePicker value={scope} onChange={(v) => setSearch({ venue: scopeParam(v), supplier: undefined })} orgs={orgs} venues={venues} loading={pickerQ.isLoading} />}
-          <Link to="/orders/new" search={isAdmin && scope.kind === "venue" ? { venue: scope.id } : {}} className="btn">New order</Link>
+          {headOffice && <VenuePicker value={scope} onChange={(v) => setSearch({ venue: scopeParam(v), supplier: undefined })} orgs={orgs} venues={venues} loading={pickerQ.isLoading} />}
+          <Link to="/orders/new" search={headOffice && scope.kind === "venue" ? { venue: scope.id } : {}} className="btn">New order</Link>
         </div>
       </PageTitle>
-      {isAdmin && pickerQ.isError && <p className="panel mb-6 text-destructive">Couldn't load the venue list. {(pickerQ.error as Error).message} <button className="underline" onClick={() => void pickerQ.refetch()}>Try again</button></p>}
+      {headOffice && pickerQ.isError && <p className="panel mb-6 text-destructive">Couldn't load the venue list. {(pickerQ.error as Error).message} <button className="underline" onClick={() => void pickerQ.refetch()}>Try again</button></p>}
 
       {showCosts && (
         <section className="panel mb-6 overflow-x-auto">

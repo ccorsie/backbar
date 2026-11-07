@@ -16,7 +16,7 @@ import { can } from "@/lib/permissions";
 
 export const Route = createFileRoute("/_authenticated/orders/new")({
   head: () => meta("New order", "Build an order for one supplier from what's low and what's been requested."),
-  // venue (Super Admin only): the one venue the order is for, as on Stock. supplier: the chosen supplier.
+  // venue (head office only): the one venue the order is for, as on Stock. supplier: the chosen supplier. "Order now" on Requests opens this page with both.
   validateSearch: (q: Record<string, unknown>): { venue?: string; supplier?: string } => ({
     ...(typeof q["venue"] === "string" ? { venue: q["venue"] } : {}),
     ...(typeof q["supplier"] === "string" ? { supplier: q["supplier"] } : {}),
@@ -30,23 +30,25 @@ function NewOrder() {
 }
 
 function NewOrderPage() {
-  const { isAdmin, role } = Route.useRouteContext();
+  const { role } = Route.useRouteContext();
+  // Head office (Super Admin, User Admin) has no venue: it works at any venue through the dropdown.
+  const headOffice = can(role, "anyVenue");
   const myVenue = useVenue();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const { q: pickerQ, orgs, venues } = usePickerData(isAdmin);
-  // A bare venue id (from the Orders page) means that venue; the Super Admin must pick a single venue before ordering.
+  const { q: pickerQ, orgs, venues } = usePickerData(headOffice);
+  // A bare venue id (from the Orders page) means that venue; head office must pick a single venue before ordering.
   const requested = parseScope(search.venue);
-  const scope: VenueScope | null = isAdmin ? requested : myVenue ? { kind: "venue", id: myVenue.id } : null;
+  const scope: VenueScope | null = headOffice ? requested : myVenue ? { kind: "venue", id: myVenue.id } : null;
   const venueId = scope?.kind === "venue" ? scope.id : null;
-  const venue = isAdmin ? venues.find((v) => v.id === venueId) : myVenue ? { id: myVenue.id, name: myVenue.name, organisationId: null } : undefined;
+  const venue = headOffice ? venues.find((v) => v.id === venueId) : myVenue ? { id: myVenue.id, name: myVenue.name, organisationId: null } : undefined;
   const venueName = venue?.name ?? "";
 
   const suppliersFn = useServerFn(getSuppliers), venueSuppliersFn = useServerFn(getVenueSuppliers);
-  // Staff always get their own brand's suppliers; the Super Admin asks for the chosen venue's brand.
-  const orgId = isAdmin ? venue?.organisationId ?? null : null;
+  // Staff always get their own brand's suppliers; head office asks for the chosen venue's brand.
+  const orgId = headOffice ? venue?.organisationId ?? null : null;
   const suppliersQ = useQuery({
-    queryKey: ["purchasing", "suppliers", orgId ?? "own", venueId], enabled: !!venueId && (!isAdmin || !!orgId),
+    queryKey: ["purchasing", "suppliers", orgId ?? "own", venueId], enabled: !!venueId && (!headOffice || !!orgId),
     queryFn: () => suppliersFn({ data: { ...(orgId ? { organisationId: orgId } : {}), venueId: venueId! } }),
   });
   const accountsQ = useQuery({ queryKey: ["purchasing", "venueSuppliers", venueId], enabled: !!venueId, queryFn: () => venueSuppliersFn({ data: { venueId: venueId! } }) });
@@ -60,21 +62,21 @@ function NewOrderPage() {
   return (
     <main className="mx-auto max-w-5xl px-4 py-10 sm:px-5">
       <div className="print:hidden">
-        <Link to="/orders" search={isAdmin && venueId ? { venue: `venue:${venueId}` } : {}} className="text-sm text-muted-foreground hover:text-primary">← Orders</Link>
-        <PageTitle title="New order" sub={venueName || (isAdmin ? "Choose a venue" : "Your venue")}>
-          {isAdmin && <VenuePicker value={scope} onChange={(v) => pick({ venue: scopeParam(v), supplier: undefined })} orgs={orgs} venues={venues} loading={pickerQ.isLoading} />}
+        <Link to="/orders" search={headOffice && venueId ? { venue: `venue:${venueId}` } : {}} className="text-sm text-muted-foreground hover:text-primary">← Orders</Link>
+        <PageTitle title="New order" sub={venueName || (headOffice ? "Choose a venue" : "Your venue")}>
+          {headOffice && <VenuePicker value={scope} onChange={(v) => pick({ venue: scopeParam(v), supplier: undefined })} orgs={orgs} venues={venues} loading={pickerQ.isLoading} />}
         </PageTitle>
-        {isAdmin && pickerQ.isError && <p className="panel mb-6 text-destructive">Couldn't load the venue list. {(pickerQ.error as Error).message} <button className="underline" onClick={() => void pickerQ.refetch()}>Try again</button></p>}
+        {headOffice && pickerQ.isError && <p className="panel mb-6 text-destructive">Couldn't load the venue list. {(pickerQ.error as Error).message} <button className="underline" onClick={() => void pickerQ.refetch()}>Try again</button></p>}
         {!venueId && <p className="panel text-muted-foreground">Choose a single venue above: an order is for one venue.</p>}
-        {venueId && isAdmin && pickerQ.data && !venue && <p className="panel text-destructive">That venue isn't on the list. Choose another above.</p>}
+        {venueId && headOffice && pickerQ.data && !venue && <p className="panel text-destructive">That venue isn't on the list. Choose another above.</p>}
       </div>
-        {venueId && (!isAdmin || venue) && (
+        {venueId && (!headOffice || venue) && (
           <>
             <label className="mb-6 block print:hidden">
               <span className="label">Supplier</span>
               {suppliersQ.isLoading && <p className="text-sm text-muted-foreground">Loading suppliers…</p>}
               {suppliersQ.isError && <p className="text-sm text-destructive">Couldn't load suppliers. {(suppliersQ.error as Error).message} <button className="underline" onClick={() => void suppliersQ.refetch()}>Try again</button></p>}
-              {suppliersQ.data && active.length === 0 && <p className="text-sm text-muted-foreground">No suppliers yet. The Super Admin adds them on the Suppliers page.</p>}
+              {suppliersQ.data && active.length === 0 && <p className="text-sm text-muted-foreground">No suppliers yet. Head office adds them on the Suppliers page.</p>}
               {active.length > 0 && (
                 <select className="field mt-1 block w-full max-w-md" value={supplier?.id ?? ""} onChange={(e) => pick({ supplier: e.target.value || undefined })}>
                   <option value="">Choose a supplier…</option>
@@ -82,7 +84,7 @@ function NewOrderPage() {
                 </select>
               )}
             </label>
-            {supplier && <Draft key={`${venueId}:${supplier.id}`} venueId={venueId} venueName={venueName} supplier={supplier} account={account} showCosts={can(role, "seeCosts")} />}
+            {supplier && <Draft key={`${venueId}:${supplier.id}`} venueId={venueId} venueName={venueName} supplier={supplier} account={account} showCosts={can(role, "seeStockPrices")} />}
           </>
         )}
     </main>

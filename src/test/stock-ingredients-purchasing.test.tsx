@@ -5,7 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Stock's Par and On order, and Ingredients' Supplier dropdown, per role, with the server functions mocked.
 
-const context = vi.hoisted(() => ({ role: "supervisor", isAdmin: false }));
+const context = vi.hoisted(() => ({ role: "supervisor", isAdmin: false, user: { id: "u1" } }));
+const search = vi.hoisted(() => ({ value: {} as Record<string, string> }));
+const V1 = "11111111-1111-4111-8111-111111111111";
 const inv = vi.hoisted(() => ({
   getCatalogue: vi.fn(), getOverview: vi.fn(), adjustStock: vi.fn(), setStockMinimum: vi.fn(),
   addLibraryIngredients: vi.fn(), removeVenueIngredient: vi.fn(), renameImpact: vi.fn(), renameIngredient: vi.fn(), restoreVenueIngredient: vi.fn(), updateIngredient: vi.fn(), updateVenueIngredient: vi.fn(),
@@ -19,10 +21,11 @@ vi.mock("@/lib/live", () => ({ announceBarChange: vi.fn() }));
 vi.mock("@/components/PendingRequests", () => ({ PendingRequests: () => null }));
 vi.mock("@/components/StockHistory", () => ({ StockHistory: () => null }));
 vi.mock("@/components/RequestItemDialog", () => ({ RequestItemDialog: () => null }));
-vi.mock("@/lib/store", async (real) => ({ ...(await real<typeof import("@/lib/store")>()), useVenue: () => ({ id: "v1", name: "Test One" }), loadBar: vi.fn() }));
+vi.mock("@/lib/store", async (real) => ({ ...(await real<typeof import("@/lib/store")>()), useVenue: () => (context.role === "user_admin" ? null : { id: "v1", name: "Test One" }), loadBar: vi.fn() }));
+vi.mock("@/components/VenuePicker", () => ({ usePickerData: () => ({ q: { isLoading: false, isError: false }, orgs: [], venues: [{ id: "11111111-1111-4111-8111-111111111111", name: "Test Two", organisationId: "o" }] }), VenuePicker: () => <button>Venue picker</button> }));
 vi.mock("@tanstack/react-router", async (real) => ({
   ...(await real<typeof import("@tanstack/react-router")>()),
-  createFileRoute: () => (opts: object) => ({ ...opts, useRouteContext: () => context, useSearch: () => ({}), useNavigate: () => vi.fn() }),
+  createFileRoute: () => (opts: object) => ({ ...opts, useRouteContext: () => context, useSearch: () => search.value, useNavigate: () => vi.fn() }),
   Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
 }));
 
@@ -43,6 +46,8 @@ const costs = { price: 10, supplierId: "s-old", supplier: "Old Co", itemCode: "G
 beforeEach(() => {
   for (const f of [...Object.values(inv), ...Object.values(pur)]) f.mockReset();
   context.isAdmin = false;
+  search.value = {};
+  localStorage.clear();
   pur.getOnOrder.mockResolvedValue({ vi1: 3 });
   pur.setStockPar.mockResolvedValue(undefined);
   pur.setItemSupplier.mockResolvedValue(undefined);
@@ -85,6 +90,37 @@ describe("Stock", () => {
     fireEvent.change(par, { target: { value: "1" } });
     fireEvent.blur(par, { target: { value: "1" } });
     expect(await screen.findByRole("alert")).toHaveTextContent("Par cannot be below the minimum.");
+  });
+
+  // Head office (6 Nov 2026): a User Admin counts stock, sets minimums and pars at the venue it chooses, sees prices and what's on order, and adds to that venue's basket;
+  // it never adds catalogue items.
+  it("a User Admin updates quantity, minimum and par at a chosen venue, with prices", async () => {
+    context.role = "user_admin";
+    search.value = { venue: `venue:${V1}` };
+    inv.getCatalogue.mockResolvedValue([row({ venueId: V1, ...costs })]);
+    inv.adjustStock.mockResolvedValue(4);
+    inv.setStockMinimum.mockResolvedValue(undefined);
+    show(StockRoute);
+    expect(screen.getByRole("button", { name: "Venue picker" })).toBeInTheDocument();
+    const qty = await screen.findByRole("spinbutton", { name: "Quantity for Gin" });
+    expect(inv.getCatalogue).toHaveBeenCalledWith({ data: { venueId: V1 } });
+    expect(screen.getByRole("columnheader", { name: "Value" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "On order" })).toBeInTheDocument();
+    fireEvent.change(qty, { target: { value: "4" } });
+    fireEvent.blur(qty, { target: { value: "4" } });
+    await waitFor(() => expect(inv.adjustStock).toHaveBeenCalledWith({ data: { venueIngredientId: "vi1", qty: 4, reason: "count", expected: 1, checkExpected: true } }));
+    const min = screen.getByRole("spinbutton", { name: "Minimum for Gin" });
+    fireEvent.change(min, { target: { value: "3" } });
+    fireEvent.blur(min, { target: { value: "3" } });
+    await waitFor(() => expect(inv.setStockMinimum).toHaveBeenCalledWith({ data: { venueIngredientId: "vi1", min: 3 } }));
+    const par = screen.getByRole("spinbutton", { name: "Par for Gin" });
+    fireEvent.change(par, { target: { value: "9" } });
+    fireEvent.blur(par, { target: { value: "9" } });
+    await waitFor(() => expect(pur.setStockPar).toHaveBeenCalledWith({ data: { venueIngredientId: "vi1", par: 9 } }));
+    expect(screen.queryByRole("button", { name: "Add item" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Request item" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add Gin to basket" }));
+    expect(JSON.parse(localStorage.getItem(`backbar-basket-u1-${V1}`)!).lines).toEqual([{ kind: "ingredient", id: "Gin", qty: 1 }]);
   });
 
   for (const role of ["bartender", "viewer"] as const) {

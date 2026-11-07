@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useMemo, useState } from "react";
@@ -15,12 +15,12 @@ import { parseScope, scopeParam, type VenueScope } from "@/lib/inventory";
 import { scopeLabel } from "@/lib/venue-picker";
 import { useVenue } from "@/lib/store";
 import { getRequestLines, reviewRequestLine } from "@/lib/purchasing.functions";
-import { groupRequests, requestLineStatusLabel, reviewQuantity } from "@/lib/purchasing";
+import { groupRequests, orderNow, requestLineStatusLabel, reviewQuantity } from "@/lib/purchasing";
 import type { RequestLine } from "@/lib/purchasing.server";
 
 export const Route = createFileRoute("/_authenticated/requests")({
   head: () => meta("Venue requests", "Supply requests sent in by each venue, with their status."),
-  // The Super Admin's venue scope, the same address parameter as Stock and Orders: all, org:<id> or venue:<id>.
+  // Head office's venue scope, the same address parameter as Stock and Orders: all, org:<id> or venue:<id>.
   validateSearch: (q: Record<string, unknown>): { venue?: string } => (typeof q["venue"] === "string" ? { venue: q["venue"] } : {}),
   component: Requests,
 });
@@ -28,8 +28,8 @@ export const Route = createFileRoute("/_authenticated/requests")({
 const kindLabel = (k: RequestItem["kind"]) => (k === "cocktail" ? "Cocktail" : k === "wine" ? "Wine" : "Bottle / mixer");
 const stamp = (iso: string) => new Date(iso).toLocaleString("en-GB");
 
-/** Supervisors and above get the request lines (their venue's queue; the Super Admin's is read-only, every venue). Bartenders and Viewers keep the plain list of what was sent:
- *  the server refuses them request lines. */
+/** Supervisors and above get the request lines (their venue's queue; head office's is every venue's, through the venue dropdown). Bartenders and Viewers keep the plain list
+ *  of what was sent: the server refuses them request lines. */
 function Requests() {
   const { role } = Route.useRouteContext();
   return can(role, "placeOrders") ? <RequestQueue /> : <OurRequests />;
@@ -51,17 +51,17 @@ function useFilters() {
   return { keep, controls };
 }
 
-// ---- Venue Manager and Supervisor (own venue, review each line); Super Admin (every venue, read-only) ----
+// ---- Venue Manager and Supervisor (own venue); head office, Super Admin and User Admin (every venue, through the dropdown). Each reviews line by line. ----
 function RequestQueue() {
-  const { isAdmin, role } = Route.useRouteContext();
+  const { role } = Route.useRouteContext();
+  const headOffice = can(role, "anyVenue");
   const myVenue = useVenue();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const { q: pickerQ, orgs, venues } = usePickerData(isAdmin);
-  const scope: VenueScope | null = isAdmin ? parseScope(search.venue) : myVenue ? { kind: "venue", id: myVenue.id } : null;
+  const { q: pickerQ, orgs, venues } = usePickerData(headOffice);
+  const scope: VenueScope | null = headOffice ? parseScope(search.venue) : myVenue ? { kind: "venue", id: myVenue.id } : null;
   const param = scope ? scopeParam(scope) : "";
-  // The database refuses the Super Admin's reviews, so the page doesn't offer them.
-  const reviewer = !isAdmin && can(role, "reviewRequests");
+  const reviewer = can(role, "reviewRequests");
   const linesFn = useServerFn(getRequestLines);
   // Under ["venue_requests"] so live updates refresh it.
   const lines = useQuery({ queryKey: ["venue_requests", "lines", param], enabled: !!scope, queryFn: () => linesFn({ data: { scope: param } }) });
@@ -71,13 +71,13 @@ function RequestQueue() {
 
   if (!scope) return <NoVenue />;
   const list = requests.filter((r) => keep(r.request));
-  const label = isAdmin ? scopeLabel(scope, orgs, venues) : myVenue?.name ?? "Your venue";
+  const label = headOffice ? scopeLabel(scope, orgs, venues) : myVenue?.name ?? "Your venue";
   return (
     <main className="mx-auto max-w-5xl px-5 py-10">
-      <PageTitle title={isAdmin ? "Venue requests" : "Our requests"} sub={isAdmin ? `${label} · what each venue's staff have asked for. Each venue reviews its own.` : `${label} · approve, amend or reject each line. Approved lines go on the next order to their supplier.`}>
-        {isAdmin && <VenuePicker value={scope} onChange={(v) => void navigate({ search: { venue: scopeParam(v) } })} orgs={orgs} venues={venues} loading={pickerQ.isLoading} />}
+      <PageTitle title={headOffice ? "Venue requests" : "Our requests"} sub={headOffice ? `${label} · what each venue's staff have asked for. Approve, amend or reject each line, then order what's approved.` : `${label} · approve, amend or reject each line. Approved lines go on the next order to their supplier.`}>
+        {headOffice && <VenuePicker value={scope} onChange={(v) => void navigate({ search: { venue: scopeParam(v) } })} orgs={orgs} venues={venues} loading={pickerQ.isLoading} />}
       </PageTitle>
-      {isAdmin && pickerQ.isError && <p className="panel mb-6 text-destructive">Couldn't load the venue list. {(pickerQ.error as Error).message} <button className="underline" onClick={() => void pickerQ.refetch()}>Try again</button></p>}
+      {headOffice && pickerQ.isError && <p className="panel mb-6 text-destructive">Couldn't load the venue list. {(pickerQ.error as Error).message} <button className="underline" onClick={() => void pickerQ.refetch()}>Try again</button></p>}
       <div className="panel mb-6 grid gap-3 sm:grid-cols-3">{controls}</div>
       {lines.isLoading && <p className="text-muted-foreground">Loading…</p>}
       {lines.isError && <p className="panel text-destructive">Couldn't load requests. {(lines.error as Error).message} <button className="underline" onClick={() => void lines.refetch()}>Try again</button></p>}
@@ -105,6 +105,7 @@ function RequestQueue() {
                     <tbody>{r.lines.map((l) => <LineRow key={l.id} line={l} review={reviewer && st !== "cancelled"} />)}</tbody>
                   </table>
                   {r.request.notes && <p className="mt-3 whitespace-pre-wrap text-sm"><span className="label">Notes: </span>{r.request.notes}</p>}
+                  {st !== "cancelled" && <OrderNow venueId={r.venueId} lines={r.lines} />}
                 </div>
               )}
             </li>
@@ -112,6 +113,37 @@ function RequestQueue() {
         })}
       </ul>
     </main>
+  );
+}
+
+/** After approving: one "Order now" per supplier of the request's approved lines not yet on an order. It opens New order for that venue and supplier, where the draft starts
+ *  with every approved line for that supplier (linked to its request lines) plus anything below par, to check and Mark as sent. An item with no active supplier can't be ordered:
+ *  say so, and point to where a supplier is linked (Ingredients: the Super Admin and Venue Managers). */
+function OrderNow({ venueId, lines }: { venueId: string; lines: RequestLine[] }) {
+  const { role } = Route.useRouteContext();
+  const { suppliers, noSupplier } = orderNow(lines);
+  if (!can(role, "placeOrders") || (!suppliers.length && !noSupplier.length)) return null;
+  const linker = can(role, "editCatalogue");
+  return (
+    <div className="mt-4 space-y-2 border-t border-border pt-4">
+      {suppliers.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {suppliers.map((g) => (
+            <Link key={g.supplierId} to="/orders/new" search={{ venue: `venue:${venueId}`, supplier: g.supplierId }} className="btn py-1">
+              Order now from {g.supplierName} ({g.lines.length} line{g.lines.length === 1 ? "" : "s"})
+            </Link>
+          ))}
+        </div>
+      )}
+      {noSupplier.length > 0 && (
+        <p className="text-sm text-muted-foreground">
+          {noSupplier.map((l) => (l.archived ? `${l.name}'s supplier is archived` : `${l.name} has no supplier yet`)).join("; ")}, so {noSupplier.length === 1 ? "it" : "they"} can't be ordered.{" "}
+          {linker
+            ? <Link to="/ingredients" search={can(role, "anyVenue") ? { venue: `venue:${venueId}` } : {}} className="text-primary underline">Link a supplier on Ingredients</Link>
+            : "Ask the Super Admin or the venue's Venue Manager to link one on Ingredients."}
+        </p>
+      )}
+    </div>
   );
 }
 

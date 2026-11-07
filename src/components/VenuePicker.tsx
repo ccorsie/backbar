@@ -7,7 +7,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { scopeParam, type VenueScope } from "@/lib/inventory";
 import { filterPicker, pickerGroups, scopeLabel, type PickerOrg, type PickerVenue } from "@/lib/venue-picker";
 
-/** The Super Admin's venue dropdown: All Venues, then each brand with an "all" option and its venues, with a type-to-find box. The caller keeps the choice in the page address. */
+/** Head office's venue dropdown (Super Admin, User Admin): All Venues, then each brand with an "all" option and its venues, with a type-to-find box. The caller keeps the choice in the page address. */
 export function VenuePicker({ value, onChange, orgs, venues, loading }: { value: VenueScope; onChange: (scope: VenueScope) => void; orgs: readonly PickerOrg[]; venues: readonly PickerVenue[]; loading?: boolean }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
@@ -48,7 +48,7 @@ export function VenuePicker({ value, onChange, orgs, venues, loading }: { value:
   );
 }
 
-/** The Super Admin's venues and brands for the picker (same query and cache key as the Stock page). Only runs when enabled. */
+/** Head office's venues and brands for the picker (same query and cache key as the Stock page). Only runs when enabled. */
 export function usePickerData(enabled: boolean) {
   const q = useQuery({
     queryKey: ["picker", "venues"], enabled,

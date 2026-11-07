@@ -1,30 +1,74 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PageTitle } from "@/components/AppNav";
+import { usePickerData, VenuePicker } from "@/components/VenuePicker";
 import { meta } from "@/lib/meta";
-import { useStore, useVenue } from "@/lib/store";
-import { submitRequest } from "@/lib/venues.functions";
+import { normalize, useStore, useVenue, type State } from "@/lib/store";
+import { getVenueBar, submitRequest } from "@/lib/venues.functions";
 import type { BasketLine } from "@/lib/venue";
 import { addLine, basketKey } from "@/lib/basket";
 import { announceBarChange } from "@/lib/live";
 import { can } from "@/lib/permissions";
+import { parseScope, scopeParam } from "@/lib/inventory";
 import { wineLabel } from "@/lib/wines";
 
 export const Route = createFileRoute("/_authenticated/basket")({
   head: () => meta("Basket", "Build a supply request for your venue and send it to the admin."),
+  // Head office's chosen venue, the same address parameter as Stock: venue:<id>.
+  validateSearch: (q: Record<string, unknown>): { venue?: string } => (typeof q["venue"] === "string" ? { venue: q["venue"] } : {}),
   component: Basket,
 });
 
 const newKey = () => crypto.randomUUID();
+const note = (text: string) => <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">{text}</p></main>;
 
 function Basket() {
-  const { user, isAdmin, role } = Route.useRouteContext();
+  const { role } = Route.useRouteContext();
+  if (!can(role, "submitRequests")) return note("Your role can view menus but can't submit requests.");
+  return can(role, "anyVenue") ? <HeadOfficeBasket /> : <StaffBasket />;
+}
+
+/** Staff: their own venue's basket, from the bar they already have. */
+function StaffBasket() {
   const s = useStore();
   const venue = useVenue();
+  if (!venue) return note("Your account isn't linked to a venue yet. Ask the admin to add you.");
+  return <BasketView state={s} venueName={venue.name} />;
+}
+
+/** Head office has no venue: it picks one and sends the request on its behalf (recorded under the sender's email, the same approval flow). The lists are exactly what that
+ *  venue's staff can ask for, from the server (getVenueBar with the venue); the basket is kept per venue. */
+function HeadOfficeBasket() {
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const { q: pickerQ, orgs, venues } = usePickerData(true);
+  const scope = parseScope(search.venue);
+  const venueId = scope.kind === "venue" ? scope.id : null;
+  const barFn = useServerFn(getVenueBar);
+  const bar = useQuery({ queryKey: ["venueView", venueId], enabled: !!venueId, queryFn: () => barFn({ data: { venueId: venueId! } }) });
+  const name = bar.data?.venue?.name ?? venues.find((v) => v.id === venueId)?.name ?? "";
+  return (
+    <>
+      <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-5 pt-10">
+        <p className="text-sm text-muted-foreground">Send a supply request on a venue's behalf. It goes to that venue's queue under your email.</p>
+        <VenuePicker value={scope} onChange={(v) => void navigate({ search: { venue: scopeParam(v) } })} orgs={orgs} venues={venues} loading={pickerQ.isLoading} />
+      </div>
+      {!venueId ? note("Choose a single venue above: a request is for one venue.")
+        : bar.isLoading ? note("Loading the venue's menus…")
+        : bar.isError ? <main className="mx-auto max-w-3xl px-5 py-10"><p className="panel text-destructive">Couldn't load this venue. {(bar.error as Error).message} <button className="underline" onClick={() => void bar.refetch()}>Try again</button></p></main>
+        : bar.data?.state ? <BasketView key={venueId} state={normalize(bar.data.state)} venueName={name} venueId={venueId} />
+        : note("That venue wasn't found. Choose another.")}
+    </>
+  );
+}
+
+function BasketView({ state: s, venueName, venueId }: { state: State; venueName: string; venueId?: string }) {
+  const { user } = Route.useRouteContext();
   const send = useServerFn(submitRequest);
-  const storeKey = basketKey(user.id);
+  const storeKey = basketKey(user.id, venueId);
   const [lines, setLines] = useState<BasketLine[]>([]);
   const [notes, setNotes] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -36,11 +80,7 @@ function Basket() {
     try { const d = JSON.parse(localStorage.getItem(storeKey) || "{}"); setLines(d.lines ?? []); setNotes(d.notes ?? ""); if (d.key) key.current = d.key; } catch {}
     setLoaded(true);
   }, [storeKey]);
-  useEffect(() => { if (loaded) localStorage.setItem(storeKey, JSON.stringify({ lines, notes, key: key.current })); }, [lines, notes, loaded, storeKey]);
-
-  if (isAdmin) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Baskets are for venue accounts. See <Link to="/requests" className="text-primary underline">Venue requests</Link>.</p></main>;
-  if (!venue) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Your account isn't linked to a venue yet. Ask the admin to add you.</p></main>;
-  if (!can(role, "submitRequests")) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Your role can view menus but can't submit requests.</p></main>;
+  useEffect(() => { if (loaded) try { localStorage.setItem(storeKey, JSON.stringify({ lines, notes, key: key.current })); } catch {} }, [lines, notes, loaded, storeKey]);
 
   const add = (kind: BasketLine["kind"], id: string) => { setDone(null); setLines((ls) => addLine(ls, kind, id)); };
   const setQty = (l: BasketLine, qty: number) => setLines((ls) => ls.map((x) => x === l ? { ...x, qty: Math.max(1, Math.min(999, qty || 1)) } : x));
@@ -54,25 +94,25 @@ function Basket() {
     if (sending || !lines.length) return;
     setSending(true);
     try {
-      await send({ data: { lines, notes, clientKey: key.current } });
+      await send({ data: { lines, notes, clientKey: key.current, ...(venueId ? { venueId } : {}) } });
       // Only clear once the request is safely saved.
       key.current = newKey();
       setLines([]); setNotes("");
       setDone(new Date().toLocaleString());
       void announceBarChange();
-      toast.success("Request sent to the admin");
+      toast.success(venueId ? `Request sent for ${venueName}` : "Request sent to the admin");
     } catch (e) { toast.error("Request not sent — your basket is kept", { description: (e as Error).message }); }
     finally { setSending(false); }
   };
 
   return (
     <main className="mx-auto max-w-4xl px-5 py-10">
-      <PageTitle title="Basket" sub={`Supply request for ${venue.name}. Nothing is paid here — the admin receives your list.`}>
+      <PageTitle title="Basket" sub={`Supply request for ${venueName}. Nothing is paid here — ${venueId ? "the venue's reviewers and head office see it in Venue requests." : "the admin receives your list."}`}>
         <span className="chip">{done ? "Submitted" : lines.length ? "Draft" : "Empty"}</span>
       </PageTitle>
-      {done && <div className="panel mb-6 border-primary"><p className="font-display text-xl text-primary">Request submitted</p><p className="text-sm text-muted-foreground">Sent {done}. Track it on <Link to="/requests" className="underline">Requests</Link>.</p></div>}
+      {done && <div className="panel mb-6 border-primary"><p className="font-display text-xl text-primary">Request submitted</p><p className="text-sm text-muted-foreground">Sent {done}. Track it on <Link to="/requests" search={venueId ? { venue: `venue:${venueId}` } : {}} className="underline">Requests</Link>.</p></div>}
       <section className="panel mb-6">
-        <h2 className="font-display text-2xl">Your basket {lines.length > 0 && <span className="text-base text-muted-foreground">· draft, not sent yet</span>}</h2>
+        <h2 className="font-display text-2xl">{venueId ? `Basket for ${venueName}` : "Your basket"} {lines.length > 0 && <span className="text-base text-muted-foreground">· draft, not sent yet</span>}</h2>
         {lines.length === 0 ? <p className="mt-2 text-muted-foreground">Add drinks or bottles from below.</p> : (
           <ul className="mt-3 divide-y divide-border">
             {lines.map((l) => (
@@ -95,21 +135,21 @@ function Basket() {
       </section>
       <div className="grid gap-6 md:grid-cols-2">
         <section className="panel">
-          <h2 className="font-display text-2xl">Drinks on your menu</h2>
+          <h2 className="font-display text-2xl">{venueId ? `Drinks on ${venueName}'s menu` : "Drinks on your menu"}</h2>
           <ul className="mt-3 divide-y divide-border">
-            {s.cocktails.map((c) => <li key={c.id} className="flex items-center justify-between py-2"><span>{c.name} <span className="text-xs text-muted-foreground">{c.section}</span></span><button className="chip" onClick={() => add("cocktail", c.id)}>+ Add</button></li>)}
+            {s.cocktails.map((c) => <li key={c.id} className="flex items-center justify-between py-2"><span>{c.name} <span className="text-xs text-muted-foreground">{c.section}</span></span><button className="chip" aria-label={`Add ${c.name}`} onClick={() => add("cocktail", c.id)}>+ Add</button></li>)}
           </ul>
         </section>
         <section className="panel">
           <h2 className="font-display text-2xl">Bottles & mixers</h2>
           <ul className="mt-3 divide-y divide-border">
-            {s.ingredients.map((i) => <li key={i.name} className="flex items-center justify-between py-2"><span>{i.name} <span className="text-xs text-muted-foreground">{i.category}</span></span><button className="chip" onClick={() => add("ingredient", i.name)}>+ Add</button></li>)}
+            {s.ingredients.map((i) => <li key={i.name} className="flex items-center justify-between py-2"><span>{i.name} <span className="text-xs text-muted-foreground">{i.category}</span></span><button className="chip" aria-label={`Add ${i.name}`} onClick={() => add("ingredient", i.name)}>+ Add</button></li>)}
           </ul>
         </section>
         {s.wines.length > 0 && <section className="panel">
           <h2 className="font-display text-2xl">Wines</h2>
           <ul className="mt-3 divide-y divide-border">
-            {s.wines.map((w) => <li key={w.id} className="flex items-center justify-between py-2"><span>{wineLabel(w)} <span className="text-xs text-muted-foreground">{w.section}</span></span><button className="chip" onClick={() => add("wine", w.id)}>+ Add</button></li>)}
+            {s.wines.map((w) => <li key={w.id} className="flex items-center justify-between py-2"><span>{wineLabel(w)} <span className="text-xs text-muted-foreground">{w.section}</span></span><button className="chip" aria-label={`Add ${wineLabel(w)}`} onClick={() => add("wine", w.id)}>+ Add</button></li>)}
           </ul>
         </section>}
       </div>
