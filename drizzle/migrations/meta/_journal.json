@@ -225,6 +225,13 @@
       "when": 1793700024000,
       "tag": "0033_head_office",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1793700025000,
+      "tag": "0034_order_expected_date",
+      "breakpoints": true
     }
   ]
 }
