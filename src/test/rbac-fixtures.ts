@@ -84,12 +84,14 @@ export const SEED_INGREDIENTS: SeedIngredient[] = [
   { org: "a", name: "Inv Gin", category: "Spirit", abv: 40, refPrice: 5.55 },
   { org: "a", name: "Inv Rum", category: "Spirit", abv: 37.5, refPrice: 4.44 },
   { org: "a", name: "Inv Counter", category: "Spirit", abv: 40, refPrice: 3.33 },
+  { org: "a", name: "Inv Low", category: "Spirit", abv: 40, refPrice: 2.22 },
   { org: "b", name: "Inv Tequila", category: "Spirit", abv: 38, refPrice: 6.66 },
 ];
 export const SEED_HOLDINGS: SeedHolding[] = [
   { venue: "one", ingredient: "Inv Gin", qty: 5, min: 2, unit: "700ml", price: 7.77, itemCode: "INV-001" },
   { venue: "one", ingredient: "Inv Rum", qty: null, min: null, unit: "700ml", price: 1.23, itemCode: "INV-004" },
   { venue: "one", ingredient: "Inv Counter", qty: 0, min: null, unit: "700ml", price: 2.34, itemCode: "INV-005" },
+  { venue: "one", ingredient: "Inv Low", qty: 1, min: 3, unit: "700ml", price: 3.21, itemCode: "INV-006" },
   { venue: "three", ingredient: "Inv Gin", qty: 9, min: null, unit: "700ml", price: 8.88, itemCode: "INV-003" },
   { venue: "two", ingredient: "Inv Tequila", qty: 4, min: null, unit: "700ml", price: 9.19, itemCode: "INV-002" },
 ];
@@ -119,3 +121,15 @@ export const SEED_VENUE_SUPPLIERS = [{ venue: "one" as TestVenue, supplier: "a1"
 export const seedSupplierKey = (venue: TestVenue, ingredient: string) => (venueOrg[venue] === "b" ? "b1" : ingredient === "Inv Counter" ? "a2" : "a1");
 /** Supplier names and account details. None may reach Bartender or Viewer. */
 export const PURCHASING_MARKERS = ["Pur Supplier", "PUR-ACC", "Pur Contact"];
+
+// Notifications (Plan D, Task 4): alert rows at Test One only, never Test Two. The low item is Inv Low in SEED_HOLDINGS (counted, qty 1 below minimum 3).
+// The others are made by the seed with the service key: a daily check never done, a daily reading check with a failed reading today, an order sent with an expected date
+// in the past (send refuses past dates, so only the service key can make one) and a pending request line on the seed request. All safe to re-run.
+export const NTF_SEED = {
+  overdueCheck: "ntf seed overdue check",
+  failedCheck: "ntf seed failed reading",
+  lateOrderNotes: "ntf seed late order",
+  lateOrderDate: "2026-01-05",
+  pendingLine: "ntf seed waiting request",
+  lowItem: "Inv Low",
+};

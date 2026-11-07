@@ -207,7 +207,14 @@ describe.skipIf(!url || !key || !seed || !secret)("spec B1 acceptance checks on 
     it.each(["admin", "manager1", "supervisor1"])("%s: every field of Test One's catalogue matches the database, costs included", async (k) => {
       const ctx = await as(k);
       const rows = await getCatalogueAs(ctx, venueId.one);
-      const db = (await service().from("venue_ingredients").select("id, qty, min_qty, unit, product, bottle_ml, removed_at, ingredients(name), venue_ingredient_costs(price, supplier_id, item_code, suppliers(name))").eq("venue_id", venueId.one)).data as unknown as { id: string; qty: number | null; min_qty: number | null; unit: string | null; product: string | null; bottle_ml: number | null; removed_at: string | null; ingredients: { name: string }; venue_ingredient_costs: { price: number | null; supplier_id: string | null; item_code: string | null; suppliers: { name: string } | null } | null }[];
+      // Paged: Test One holds more than PostgREST's 1000-row default cap (tests leave "req ..." items behind).
+      const dbRows: unknown[] = [];
+      for (let from = 0; ; from += 1000) {
+        const page = (await service().from("venue_ingredients").select("id, qty, min_qty, unit, product, bottle_ml, removed_at, ingredients(name), venue_ingredient_costs(price, supplier_id, item_code, suppliers(name))").eq("venue_id", venueId.one).order("id").range(from, from + 999)).data ?? [];
+        dbRows.push(...page);
+        if (page.length < 1000) break;
+      }
+      const db = dbRows as unknown as { id: string; qty: number | null; min_qty: number | null; unit: string | null; product: string | null; bottle_ml: number | null; removed_at: string | null; ingredients: { name: string }; venue_ingredient_costs: { price: number | null; supplier_id: string | null; item_code: string | null; suppliers: { name: string } | null } | null }[];
       expect(rows.map((r) => r.id).sort()).toEqual(db.map((r) => r.id).sort());
       const n = (x: number | string | null) => (x === null ? null : Number(x));
       for (const r of rows) {

@@ -2,7 +2,10 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { isTestProjectUrl, orgNames, SEED_SUPPLIERS, testAccounts, testPassword, venueNames, venueOrg, type TestVenue } from "./rbac-fixtures";
+import { DENIED_MESSAGE } from "@/lib/inventory";
+import { getNotificationsAs, markNotificationsSeenAs, type NotificationsHooks } from "@/lib/notifications.server";
+import type { AuthContext } from "@/lib/users.server";
+import { INVENTORY_COST_MARKERS, isTestProjectUrl, NTF_SEED, orgNames, PURCHASING_MARKERS, SEED_SUPPLIERS, testAccounts, testPassword, venueNames, venueOrg, type TestVenue } from "./rbac-fixtures";
 
 // Opt-in: runs against the disposable back-bar-test project seeded by scripts/seed-rbac-test.ts. Only that project is allowed.
 // Notifications (Plan D, migration 0034): the expected delivery date on an order, set only when the order is sent.
@@ -11,6 +14,20 @@ const key = process.env["RBAC_TEST_PUBLISHABLE_KEY"];
 const seed = process.env["RBAC_TEST_PASSWORD_SEED"];
 const secret = process.env["RBAC_TEST_SECRET_KEY"];
 if (url && !isTestProjectUrl(url)) throw new Error("Refusing to run notification tests against anything but the back-bar-test project.");
+
+// One sign-in per account for the whole file (the auth rate limit is tight): the three groups below share these sessions.
+type Session = { client: SupabaseClient; id: string };
+let signedIn: Promise<Map<string, Session>> | null = null;
+const signInAll = () => (signedIn ??= (async () => {
+  const out = new Map<string, Session>();
+  for (const a of testAccounts) {
+    const client = createClient(url!, key!, { auth: { persistSession: false, autoRefreshToken: false } });
+    const { data, error } = await client.auth.signInWithPassword({ email: a.email, password: testPassword(seed!, a.email) });
+    if (error) throw new Error(`Sign-in failed for ${a.key}: ${error.message}. Run scripts/seed-rbac-test.ts first.`);
+    out.set(a.key, { client, id: data.user!.id });
+  }
+  return out;
+})());
 
 type Result = { data: unknown; error: { code?: string; message?: string } | null };
 const RLS = "42501";
@@ -53,12 +70,7 @@ describe.skipIf(!url || !key || !seed || !secret)("order expected date on the te
   const row = async (id: string) => must(await service().from("purchase_orders").select("status, expected_date, version").eq("id", id).single(), "order");
 
   beforeAll(async () => {
-    for (const a of testAccounts) {
-      const c = anon();
-      const { error } = await c.auth.signInWithPassword({ email: a.email, password: testPassword(seed!, a.email) });
-      if (error) throw new Error(`Sign-in failed for ${a.key}: ${error.message}. Run scripts/seed-rbac-test.ts first.`);
-      clients.set(a.key, c);
-    }
+    for (const [k, v] of await signInAll()) clients.set(k, v.client);
     const svc = service();
     const orgs: Record<string, string> = {};
     for (const v of ["one", "two", "three"] as const) {
@@ -155,13 +167,7 @@ describe.skipIf(!url || !key || !seed || !secret)("notification seen keys on the
   const writers = ["admin", "useradmin", "manager1", "supervisor1", "bartender1", "supervisor2"];
 
   beforeAll(async () => {
-    for (const a of testAccounts) {
-      const c = anon();
-      const { data, error } = await c.auth.signInWithPassword({ email: a.email, password: testPassword(seed!, a.email) });
-      if (error) throw new Error(`Sign-in failed for ${a.key}: ${error.message}. Run scripts/seed-rbac-test.ts first.`);
-      clients.set(a.key, c);
-      ids.set(a.key, data.user!.id);
-    }
+    for (const [k, v] of await signInAll()) { clients.set(k, v.client); ids.set(k, v.id); }
     // Start clean: the table is service-only for writes, and these accounts are the test accounts.
     const r = await service().from("notification_seen").delete().in("user_id", [...ids.values()]);
     if (r.error) throw new Error(r.error.message);
@@ -256,5 +262,179 @@ describe.skipIf(!url || !key || !seed || !secret)("notification seen keys on the
     const t = await a.from("notification_seen").select("user_id");
     if (t.error) expect(["42501", "PGRST205"]).toContain(t.error.code);
     else expect(t.data).toEqual([]);
+  });
+});
+
+// The server layer (notifications.server.ts) per role with each role's real session, on the rows scripts/seed-rbac-test.ts puts at Test One:
+// an overdue check, a failed reading, a low item, a late order and a waiting request line. Test Two is never seeded; head office sees Test One's summaries.
+describe.skipIf(!url || !key || !seed || !secret)("notifications server layer on the test project", () => {
+  const anon = () => createClient(url!, key!, { auth: { persistSession: false, autoRefreshToken: false } });
+  const service = () => createClient(url!, secret!, { auth: { persistSession: false, autoRefreshToken: false } });
+  const clients = new Map<string, SupabaseClient>();
+  const userId = new Map<string, string>();
+  const venueId = {} as Record<TestVenue, string>;
+  let lateOrderLabel = "";
+  // Built exactly as requireSupabaseAuth builds it: the caller's token on a publishable-key client, verified with getClaims.
+  const as = async (k: string): Promise<AuthContext> => {
+    const token = (await clients.get(k)!.auth.getSession()).data.session!.access_token;
+    const supabase = createClient(url!, key!, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false, autoRefreshToken: false } });
+    const { data, error } = await supabase.auth.getClaims(token);
+    if (error || !data?.claims) throw new Error(`Invalid token: ${error?.message}`);
+    return { supabase, userId: data.claims.sub, claims: data.claims };
+  };
+  const get = async (k: string, venue?: string, hooks?: NotificationsHooks) => getNotificationsAs(await as(k), venue, hooks);
+  const types = (r: { alerts: { type: string }[] }) => r.alerts.map((a) => a.type).sort();
+  const titles = (r: { alerts: { title: string }[] }) => r.alerts.map((a) => a.title);
+  const ALL_TYPES = ["check_failed", "check_overdue", "low_stock", "order_late", "request_waiting"];
+  const alertKeys = ["href", "key", "severity", "since", "title", "type", "venueId", "venueName"];
+
+  const must = <T,>(r: { data: T; error: { message: string } | null }, what: string): NonNullable<T> => {
+    if (r.error) throw new Error(`${what}: ${r.error.message}`);
+    if (r.data == null) throw new Error(`${what}: no row`);
+    return r.data;
+  };
+
+  beforeAll(async () => {
+    for (const [k, v] of await signInAll()) { clients.set(k, v.client); userId.set(k, v.id); }
+    const svc = service();
+    for (const v of ["one", "two", "three"] as const) venueId[v] = must(await svc.from("venues").select("id").eq("name", venueNames[v]).single(), "venue").id;
+    // The failed reading is for today's period: add one if the seed ran on an earlier day (entries are append-only, so this only ever adds).
+    const failed = must(await svc.from("compliance_checks").select("id").eq("venue_id", venueId.one).eq("name", NTF_SEED.failedCheck).single(), "Seed check missing. Run scripts/seed-rbac-test.ts first");
+    const today = londonDate(0);
+    const have = must(await svc.from("compliance_entries").select("id").eq("check_id", failed.id).eq("period_start", today).limit(5), "entries");
+    if (!have.length) must(await svc.from("compliance_entries").insert({ check_id: failed.id, venue_id: venueId.one, period_start: today, reading: 9, result: "failed", note: "Test: too warm", done_by_email: "test" }).select("id").single(), "failed entry");
+    const late = must(await svc.from("purchase_orders").select("id").eq("venue_id", venueId.one).eq("notes", NTF_SEED.lateOrderNotes).single(), "Seed late order missing. Run scripts/seed-rbac-test.ts first");
+    lateOrderLabel = late.id.slice(0, 8);
+    const r = await svc.from("notification_seen").delete().in("user_id", [...userId.values()]);
+    if (r.error) throw new Error(r.error.message);
+  }, 120_000);
+
+  it.each(["manager1", "supervisor1"])("%s gets all five alerts at their own venue", async (k) => {
+    const r = await get(k);
+    expect(r.partial).toBe(false);
+    for (const a of r.alerts) expect(a.venueId).toBe(venueId.one);
+    for (const a of r.alerts) expect(a.venueName).toBe(venueNames.one);
+    // Other tests also make low items, orders and requests at Test One, so check the seeded ones are there rather than the exact set.
+    expect(new Set(types(r))).toEqual(new Set(ALL_TYPES));
+    expect(titles(r)).toEqual(expect.arrayContaining([
+      `${NTF_SEED.overdueCheck} is overdue`,
+      `${NTF_SEED.failedCheck} failed`,
+      `${NTF_SEED.lowItem} is running low (1 left, minimum 3)`,
+      `Order ${lateOrderLabel} is late (expected ${NTF_SEED.lateOrderDate})`,
+      `${NTF_SEED.pendingLine} is waiting for review`,
+    ]));
+    const sev = (t: string) => r.alerts.find((a) => a.type === t)!.severity;
+    expect([sev("check_overdue"), sev("check_failed"), sev("order_late"), sev("low_stock"), sev("request_waiting")]).toEqual(["red", "red", "red", "amber", "amber"]);
+    expect(r.alerts.find((a) => a.type === "order_late" && a.title.includes(lateOrderLabel))!.href).toMatch(/^\/orders\/[0-9a-f-]{36}$/);
+  });
+
+  it("a Venue Manager sending another venue's id gets their own venue's alerts", async () => {
+    const own = await get("manager1");
+    const sent = await get("manager1", venueId.two);
+    expect(sent).toEqual(own);
+    expect(sent.alerts.length).toBeGreaterThan(0);
+    expect(await get("supervisor1", venueId.three)).toEqual(await get("supervisor1"));
+  });
+
+  it("a Bartender gets overdue checks only, and the other reads are never issued", async () => {
+    const reads: string[] = [];
+    const r = await get("bartender1", undefined, { beforeRead: (s) => { reads.push(s); } });
+    expect(reads.sort()).toEqual(["compliance", "seen", "venues"]);
+    expect(r.partial).toBe(false);
+    expect(new Set(types(r))).toEqual(new Set(["check_overdue"]));
+    expect(titles(r)).toContain(`${NTF_SEED.overdueCheck} is overdue`);
+    expect(titles(r).join("|")).not.toMatch(/running low|is late|waiting for review/);
+    expect(titles(r)).not.toContain(`${NTF_SEED.failedCheck} failed`); // a failed check is not a Bartender alert
+    expect((await get("bartender1", venueId.two)).alerts).toEqual(r.alerts);
+  });
+
+  it("a Viewer gets nothing and no read is issued", async () => {
+    const reads: string[] = [];
+    const r = await get("viewer1", undefined, { beforeRead: (s) => { reads.push(s); } });
+    expect(r).toEqual({ alerts: [], seen: [], partial: false });
+    expect(reads).toEqual([]);
+    expect(await get("viewer2", venueId.one)).toEqual({ alerts: [], seen: [], partial: false });
+  });
+
+  it.each(["manager2", "supervisor2", "bartender2"])("%s at Test Two (another brand) sees none of Test One's alerts", async (k) => {
+    for (const venue of [undefined, venueId.one]) {
+      const r = await get(k, venue);
+      expect(r.partial).toBe(false);
+      for (const a of r.alerts) expect(a.venueId).toBe(venueId.two);
+      expect(titles(r).join("|")).not.toContain("ntf seed");
+      expect(titles(r).join("|")).not.toContain(NTF_SEED.lowItem);
+    }
+  });
+
+  it.each(["admin", "useradmin"])("head office (%s) gets one summary per venue and type, and can narrow to one venue", async (k) => {
+    const all = await get(k);
+    expect(all.partial).toBe(false);
+    const one = all.alerts.filter((a) => a.venueId === venueId.one);
+    expect(one.map((a) => a.type).sort()).toEqual(ALL_TYPES); // exactly one summary per type
+    for (const a of one) {
+      expect(a.key).toMatch(new RegExp(`^ho:${venueId.one}:${a.type}:\\d+$`));
+      expect(a.title).toMatch(/^Test One: \d+ /);
+      expect(a.venueName).toBe(venueNames.one);
+    }
+    expect(one.find((a) => a.type === "low_stock")!.title).toMatch(/^Test One: \d+ items? low on stock$/);
+    expect(one.find((a) => a.type === "check_overdue")!.href).toBe(`/compliance?venue=venue:${venueId.one}`);
+    // Summaries only, and the inactive venue gives nothing.
+    expect(all.alerts.every((a) => a.key.startsWith("ho:"))).toBe(true);
+    expect(all.alerts.some((a) => a.venueId === venueId.three)).toBe(false);
+
+    const narrowed = await get(k, venueId.one);
+    expect(narrowed.alerts).toEqual(one);
+    expect((await get(k, venueId.two)).alerts.every((a) => a.venueId === venueId.two)).toBe(true);
+    expect((await get(k, venueId.three)).alerts).toEqual([]);
+  });
+
+  it("every alert has exactly the Alert fields, and no price, cost or supplier reaches any role", async () => {
+    for (const k of ["admin", "useradmin", "manager1", "supervisor1", "bartender1", "manager2"]) {
+      const r = await get(k);
+      for (const a of r.alerts) expect(Object.keys(a).sort(), k).toEqual(alertKeys);
+      const text = JSON.stringify(r);
+      expect(text, k).not.toMatch(/price|cost|supplier|item_?code/i);
+      for (const m of [...INVENTORY_COST_MARKERS, ...PURCHASING_MARKERS, "INV-006"]) expect(text, `${k} ${m}`).not.toContain(m);
+    }
+  });
+
+  it("returns the caller's seen keys, which markNotificationsSeenAs replaces", async () => {
+    const ctx = await as("manager1");
+    expect((await getNotificationsAs(ctx)).seen).toEqual([]);
+    await markNotificationsSeenAs(ctx, ["a:1", "b:2"]);
+    expect((await getNotificationsAs(ctx)).seen).toEqual(["a:1", "b:2"]);
+    expect((await get("supervisor1")).seen).toEqual([]); // someone else's row is never read
+    await markNotificationsSeenAs(ctx, []);
+    expect((await getNotificationsAs(ctx)).seen).toEqual([]);
+    await expect(markNotificationsSeenAs(await as("viewer1"), ["x"])).rejects.toThrow(DENIED_MESSAGE);
+  });
+
+  it.each(["compliance", "stock", "orders", "requests"] as const)("when the %s read fails, the other three still come back and partial is true", async (source) => {
+    const r = await get("manager1", undefined, { beforeRead: (s) => { if (s === source) throw new Error("boom"); } });
+    expect(r.partial).toBe(true);
+    const kinds = new Set(types(r));
+    const owned: Record<typeof source, string[]> = { compliance: ["check_overdue", "check_failed"], stock: ["low_stock"], orders: ["order_late"], requests: ["request_waiting"] };
+    for (const t of ALL_TYPES) expect(kinds.has(t), `${source} down: ${t}`).toBe(!owned[source].includes(t));
+  });
+
+  it("when the seen read fails the alerts stay, seen is empty and partial is true", async () => {
+    const ctx = await as("manager1");
+    await markNotificationsSeenAs(ctx, ["keep"]);
+    const r = await getNotificationsAs(ctx, undefined, { beforeRead: (s) => { if (s === "seen") throw new Error("boom"); } });
+    expect(r.partial).toBe(true);
+    expect(r.seen).toEqual([]);
+    expect(new Set(types(r))).toEqual(new Set(ALL_TYPES));
+    await markNotificationsSeenAs(ctx, []);
+  });
+
+  it("when the venues read fails there is nothing to name, so alerts are empty and partial is true", async () => {
+    const r = await get("manager1", undefined, { beforeRead: (s) => { if (s === "venues") throw new Error("boom"); } });
+    expect(r).toEqual({ alerts: [], seen: [], partial: true });
+  });
+
+  it("an account with no venue, or at the inactive venue, gets nothing", async () => {
+    expect((await get("manager0")).alerts).toEqual([]);
+    expect((await get("manager3")).alerts).toEqual([]);
+    expect((await get("bartender3")).alerts).toEqual([]);
   });
 });

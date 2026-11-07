@@ -73,11 +73,23 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
     }
     for (const o of ["a", "b"] as const) expect((await svc.from("organisations").select("id").eq("name", orgNames[o]).single()).data?.id).toBe(orgId[o]);
     // The test project also holds the data-move organisations (thousands of rows), so look only at the two test organisations; a bare select stops at 1000 rows.
-    const ings = await svc.from("ingredients").select("id, name, organisation_id").in("organisation_id", [orgId.a, orgId.b]);
-    for (const i of ings.data!) ingId.set(`${i.organisation_id === orgId.a ? "a" : "b"}:${i.name}`, i.id);
-    const rows = await svc.from("venue_ingredients").select("id, venue_id, ingredient_id, ingredients(name)").in("venue_id", Object.values(venueId));
-    if (rows.error) throw new Error(rows.error.message);
-    for (const r of rows.data as unknown as { id: string; venue_id: string; ingredients: { name: string } }[]) {
+    const ings: { data: { id: string; name: string; organisation_id: string }[] } = { data: [] };
+    for (let from = 0; ; from += 1000) {
+      const page = await svc.from("ingredients").select("id, name, organisation_id").in("organisation_id", [orgId.a, orgId.b]).order("id").range(from, from + 999);
+      if (page.error) throw new Error(page.error.message);
+      ings.data.push(...page.data);
+      if (page.data.length < 1000) break;
+    }
+    for (const i of ings.data) ingId.set(`${i.organisation_id === orgId.a ? "a" : "b"}:${i.name}`, i.id);
+    // Paged: the test venues hold more than PostgREST's 1000-row default cap (tests leave "req ..." items behind), so a single select would drop fixture items.
+    const rows: { id: string; venue_id: string; ingredients: { name: string } }[] = [];
+    for (let from = 0; ; from += 1000) {
+      const page = await svc.from("venue_ingredients").select("id, venue_id, ingredient_id, ingredients(name)").in("venue_id", Object.values(venueId)).order("id").range(from, from + 999);
+      if (page.error) throw new Error(page.error.message);
+      rows.push(...(page.data as unknown as typeof rows));
+      if (page.data.length < 1000) break;
+    }
+    for (const r of rows) {
       const v = (["one", "two", "three"] as const).find((x) => venueId[x] === r.venue_id);
       if (v) vi.set(`${v}:${r.ingredients.name}`, r.id);
     }
@@ -90,7 +102,7 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
       const rows = ((await db(k).from("venue_ingredients").select("id, venue_id, ingredients(name)")).data as unknown as { id: string; venue_id: string; ingredients: { name: string } }[]).filter((r) => !/^(req|mig) /i.test(r.ingredients.name) && !APP_ITEM_NAMES.includes(r.ingredients.name));
       expect(rows.map((r) => r.id).sort()).toEqual(SEED_HOLDINGS.filter((h) => h.venue === "one").map((h) => viOf("one", h.ingredient)).sort());
       expect(rows.every((r) => r.venue_id === venueId.one)).toBe(true);
-      expect((await db(k).from("ingredients").select("name")).data!.map((r) => r.name).filter((n) => !/^(req|mig) /i.test(n) && !APP_ITEM_NAMES.includes(n)).sort()).toEqual(["Inv Counter", "Inv Gin", "Inv Rum"]);
+      expect((await db(k).from("ingredients").select("name")).data!.map((r) => r.name).filter((n) => !/^(req|mig) /i.test(n) && !APP_ITEM_NAMES.includes(n)).sort()).toEqual(["Inv Counter", "Inv Gin", "Inv Low", "Inv Rum"]);
       expect((await db(k).from("organisations").select("id")).data).toEqual([{ id: orgId.a }]);
       const moves = (await db(k).from("stock_movements").select("venue_id")).data!;
       expect(moves.length).toBeGreaterThan(0);
@@ -140,7 +152,7 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
       expect(mine.map((r) => r.venue_ingredient_id).sort()).toEqual(SEED_HOLDINGS.filter((h) => h.venue === "one").map((h) => viOf("one", h.ingredient)).sort());
       expect(mine.find((r) => r.venue_ingredient_id === viOf("one", "Inv Gin"))).toMatchObject({ price: holding("one", "Inv Gin").price, item_code: "INV-001" });
       const refs = (await db(k).from("ingredient_costs").select("ingredient_id, reference_price")).data!;
-      expect(refs.map((r) => r.ingredient_id).sort()).toEqual(["Inv Counter", "Inv Gin", "Inv Rum", ...appNames("a")].map((n) => ingId.get(`a:${n}`)!).sort());
+      expect(refs.map((r) => r.ingredient_id).sort()).toEqual(["Inv Counter", "Inv Gin", "Inv Low", "Inv Rum", ...appNames("a")].map((n) => ingId.get(`a:${n}`)!).sort());
       noRows(await db(k).from("venue_ingredient_costs").select("price").eq("venue_ingredient_id", viOf("three", "Inv Gin")));
       noRows(await db(k).from("venue_ingredient_costs").select("price").eq("venue_ingredient_id", viOf("two", "Inv Tequila")));
       noRows(await db(k).from("ingredient_costs").select("reference_price").eq("ingredient_id", ingId.get("b:Inv Tequila")!));
@@ -438,7 +450,16 @@ describe.skipIf(!url || !key || !seed || !secret)("per-venue inventory on the te
       if (error) throw new Error(error.message);
       return data;
     };
-    const orgIngredients = async (org: string, name: string) => ((await service().from("ingredients").select("id, name, category").eq("organisation_id", org)).data ?? []).filter((i) => norm(i.name) === norm(name));
+    // Paged: Org A holds more than PostgREST's 1000-row default cap (tests leave "req ..." items behind).
+    const orgIngredients = async (org: string, name: string) => {
+      const all: { id: string; name: string; category: string }[] = [];
+      for (let from = 0; ; from += 1000) {
+        const page = (await service().from("ingredients").select("id, name, category").eq("organisation_id", org).order("id").range(from, from + 999)).data ?? [];
+        all.push(...page);
+        if (page.length < 1000) break;
+      }
+      return all.filter((i) => norm(i.name) === norm(name));
+    };
     const heldAt = async (venue: string, ingredient: string) => (await service().from("venue_ingredients").select("*").eq("venue_id", venue).eq("ingredient_id", ingredient).maybeSingle()).data;
     const id = (r: Result) => {
       ok(r);

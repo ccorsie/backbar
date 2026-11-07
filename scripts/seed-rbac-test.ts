@@ -9,7 +9,7 @@
  */
 import { createClient } from "@supabase/supabase-js";
 
-import { APP_HOLDINGS, isTestProjectUrl, orgNames, SEED_HOLDINGS, SEED_INGREDIENTS, SEED_SUPPLIERS, SEED_VENUE_SUPPLIERS, seedSupplierKey, TEST_MENU, testAccounts, testBarState, testPassword, venueNames, venueOrg, type TestOrg, type TestVenue } from "../src/test/rbac-fixtures";
+import { APP_HOLDINGS, isTestProjectUrl, NTF_SEED, orgNames, SEED_HOLDINGS, SEED_INGREDIENTS, SEED_SUPPLIERS, SEED_VENUE_SUPPLIERS, seedSupplierKey, TEST_MENU, testAccounts, testBarState, testPassword, venueNames, venueOrg, type TestOrg, type TestVenue } from "../src/test/rbac-fixtures";
 
 const url = process.env["RBAC_TEST_URL"];
 const secret = process.env["RBAC_TEST_SECRET_KEY"];
@@ -129,6 +129,33 @@ for (const h of APP_HOLDINGS) {
     must(await db.from("stock_movements").insert({ venue_id: row.venue_id, venue_ingredient_id: id, qty_before: null, qty_after: h.qty, reason: "migrated", actor_email: "seed" }), `movement ${i.name}`);
   }
   must(await db.from("venue_ingredient_costs").upsert({ venue_ingredient_id: id, price: h.price, item_code: i.itemCode, supplier_id: supplierIds.get(seedSupplierKey(h.venue, i.name))! }), `costs ${i.name}`);
+}
+
+// Notifications: alert rows at Test One only. Each is found by name and reset, so a re-run adds nothing.
+{
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const venue_id = venueIds.one;
+  const base = { venue_id, kind: "tick", unit: null, min_value: null, max_value: null, schedule: "daily", weekday: null, day_of_month: null, every_n: null, start_date: "2026-01-01", archived_at: null, created_by_email: "seed" };
+  const check = async (name: string, fields: Record<string, unknown>) => {
+    const found = must(await db.from("compliance_checks").select("id").eq("venue_id", venue_id).eq("name", name).is("archived_at", null).maybeSingle(), `find check ${name}`);
+    if (found) { must(await db.from("compliance_checks").update({ ...base, ...fields }).eq("id", found.id), `reset check ${name}`); return found.id as string; }
+    return must(await db.from("compliance_checks").insert({ ...base, name, ...fields }).select("id").single(), `create check ${name}`).id as string;
+  };
+  await check(NTF_SEED.overdueCheck, {});
+  const failedId = await check(NTF_SEED.failedCheck, { kind: "reading", unit: "C", min_value: 0, max_value: 5 });
+  // Entries are append-only: add today's failed reading once per day.
+  const done = must(await db.from("compliance_entries").select("id").eq("check_id", failedId).eq("period_start", today).limit(1), "find failed entry");
+  if (!done?.length) must(await db.from("compliance_entries").insert({ check_id: failedId, venue_id, period_start: today, reading: 9, result: "failed", note: "Seed: too warm", done_by_email: "seed" }), "failed entry");
+
+  const manager = ids.get(testAccounts.find((a) => a.venue === "one" && a.role === "venue_manager")!.key)!;
+  const late = { venue_id, supplier_id: supplierIds.get("a1")!, status: "sent", notes: NTF_SEED.lateOrderNotes, created_by: manager, created_by_email: "seed", sent_by: manager, sent_by_email: "seed", sent_at: "2026-01-01T09:00:00Z", expected_date: NTF_SEED.lateOrderDate };
+  const order = must(await db.from("purchase_orders").select("id").eq("venue_id", venue_id).eq("notes", NTF_SEED.lateOrderNotes).maybeSingle(), "find late order");
+  if (order) must(await db.from("purchase_orders").update({ status: "sent", expected_date: NTF_SEED.lateOrderDate, closed_at: null }).eq("id", order.id), "reset late order");
+  else must(await db.from("purchase_orders").insert(late), "late order");
+
+  const request = must(await db.from("venue_requests").select("id").eq("client_key", "rbac-seed-one").single(), "seed request");
+  const line = must(await db.from("venue_request_lines").select("id").eq("request_id", request.id).eq("name", NTF_SEED.pendingLine).maybeSingle(), "find request line");
+  if (!line) must(await db.from("venue_request_lines").insert({ request_id: request.id, venue_id, kind: "ingredient", name: NTF_SEED.pendingLine, qty_requested: 1, status: "pending" }), "request line");
 }
 
 console.log(`Seeded ${testAccounts.length} accounts, ${Object.keys(orgNames).length} organisations, ${SEED_HOLDINGS.length + APP_HOLDINGS.length} inventory holdings, ${SEED_SUPPLIERS.length} suppliers, ${Object.keys(venueIds).length} venues, ${Object.keys(venueIds).length} requests and bar_state.`);
