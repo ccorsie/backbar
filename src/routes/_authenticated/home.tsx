@@ -26,7 +26,7 @@ function Home() {
   const venues = useQuery({
     queryKey: ["venues"], enabled: isAdmin,
     queryFn: async () => {
-      const { data, error } = await supabase.from("venues").select("id, name, active, menus, public_token").is("deleted_at", null).order("name");
+      const { data, error } = await supabase.from("venues").select("id, name, active, menus").is("deleted_at", null).order("name");
       if (error) throw error;
       return data;
     },

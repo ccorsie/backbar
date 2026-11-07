@@ -44,7 +44,9 @@ function StaffBasket() {
 function HeadOfficeBasket() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const { q: pickerQ, orgs, venues } = usePickerData(true);
+  const { q: pickerQ, orgs, venues: all } = usePickerData(true);
+  // Only active venues can take a request (submit_venue_request refuses the rest), so inactive ones aren't offered.
+  const venues = all.filter((v) => v.active !== false);
   const scope = parseScope(search.venue);
   const venueId = scope.kind === "venue" ? scope.id : null;
   const barFn = useServerFn(getVenueBar);

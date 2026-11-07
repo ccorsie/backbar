@@ -3,7 +3,7 @@ import { normName, summarise, type OverviewRow, type OverviewTotals, type VenueS
 // Pure helpers behind the venue dropdown and the Stock overview. No database, no browser.
 
 export type PickerOrg = { id: string; name: string };
-export type PickerVenue = { id: string; name: string; organisationId: string | null };
+export type PickerVenue = { id: string; name: string; organisationId: string | null; active?: boolean | undefined };
 export type PickerGroup = { org: PickerOrg; venues: PickerVenue[] };
 
 /** Brands in name order, each with its venues in name order. A venue with no brand can't be scoped to, so it is left out. */

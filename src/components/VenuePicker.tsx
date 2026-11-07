@@ -54,12 +54,12 @@ export function usePickerData(enabled: boolean) {
     queryKey: ["picker", "venues"], enabled,
     queryFn: async () => {
       const [v, o] = await Promise.all([
-        supabase.from("venues").select("id, name, organisation_id").is("deleted_at", null).order("name"),
+        supabase.from("venues").select("id, name, organisation_id, active").is("deleted_at", null).order("name"),
         (supabase as any).from("organisations").select("id, name").order("name"),
       ]);
       if (v.error) throw v.error;
       if (o.error) throw o.error;
-      return { venues: v.data.map((x): PickerVenue => ({ id: x.id, name: x.name, organisationId: x.organisation_id })), orgs: o.data as PickerOrg[] };
+      return { venues: v.data.map((x): PickerVenue => ({ id: x.id, name: x.name, organisationId: x.organisation_id, active: x.active })), orgs: o.data as PickerOrg[] };
     },
   });
   return { q, orgs: q.data?.orgs ?? [], venues: q.data?.venues ?? [] };

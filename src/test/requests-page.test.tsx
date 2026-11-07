@@ -151,7 +151,7 @@ for (const [role, isAdmin] of [["admin", true], ["user_admin", false]] as const)
     it("offers Order now for approved lines, opening New order for that venue and supplier", async () => {
       show();
       await openRequest();
-      const link = screen.getByRole("link", { name: "Order now from Acme Drinks (1 line)" });
+      const link = screen.getByRole("link", { name: "Order approved lines for Acme Drinks" });
       expect(link).toHaveAttribute("href", "/orders/new?venue=venue%3Av1&supplier=s1");
     });
   });
@@ -162,14 +162,14 @@ describe("Order now", () => {
   it("is offered to a venue's reviewer too, for their own venue", async () => {
     show();
     await openRequest();
-    expect(screen.getByRole("link", { name: "Order now from Acme Drinks (1 line)" })).toHaveAttribute("href", "/orders/new?venue=venue%3Av1&supplier=s1");
+    expect(screen.getByRole("link", { name: "Order approved lines for Acme Drinks" })).toHaveAttribute("href", "/orders/new?venue=venue%3Av1&supplier=s1");
   });
   it("says when an approved line's item has no supplier, and links to Ingredients for those who can link one", async () => {
     fns.getRequestLines.mockImplementation(async () => lines().map((l) => ((l as { id?: string }).id === "l3" ? { ...l, supplierId: null, supplierName: null } : l)));
     context.role = "venue_manager";
     show();
     await openRequest();
-    expect(screen.queryByRole("link", { name: /^Order now/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Order approved lines/ })).not.toBeInTheDocument();
     expect(screen.getByText(/Vodka has no supplier yet/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Link a supplier on Ingredients" })).toHaveAttribute("href", "/ingredients");
   });
@@ -186,7 +186,7 @@ describe("Order now", () => {
     fns.getRequestLines.mockImplementation(async () => lines().map((l) => ((l as { id?: string }).id === "l3" ? { ...l, status: "ordered", orderLineId: "ol1" } : l)));
     show();
     await openRequest();
-    expect(screen.queryByRole("link", { name: /^Order now/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Order approved lines/ })).not.toBeInTheDocument();
   });
 });
 

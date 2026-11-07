@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentType } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -14,7 +14,7 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (f: unknown) => f }));
 vi.mock("@/lib/venues.functions", () => fns);
 vi.mock("@/lib/images", () => ({ useCocktailImage: () => null }));
-vi.mock("@/components/VenuePicker", () => ({ usePickerData: (on: boolean) => ({ q: {}, orgs: [], venues: on ? [{ id: "11111111-1111-4111-8111-111111111111", name: "Test One", organisationId: "o" }] : [] }) }));
+vi.mock("@/components/VenuePicker", () => ({ usePickerData: (on: boolean) => ({ q: {}, orgs: [], venues: on ? [{ id: "11111111-1111-4111-8111-111111111111", name: "Test One", organisationId: "o", active: true }, { id: "33333333-3333-4333-8333-333333333333", name: "Test Three (inactive)", organisationId: "o", active: false }] : [] }) }));
 const wine = (id: string, name: string) => ({ id, name, producer: "P", region: "R", country: "UK", tags: [], pairings: [], section: "Classics", abv: 12, price: null, bottleMl: 750 });
 const cocktail = (id: string, name: string) => ({ id, name, section: "Classics", glass: "Coupe", method: "Shake", tags: [], ingredients: [], steps: "" });
 const whole = { cocktails: [cocktail("all-1", "Whole Bar Sour"), cocktail("test-sour", "Test Sour")], wines: [wine("w-all", "Whole Bar White"), wine("w-test", "Test White")], ingredients: [], sections: ["Classics"] };
@@ -49,6 +49,8 @@ for (const role of ["user_admin", "admin"] as const) {
       show(Cocktails);
       expect(screen.getByText("Whole Bar Sour")).toBeInTheDocument();
       expect(screen.getByText("+ New cocktail")).toBeInTheDocument();
+      // Inactive venues' staff see nothing, so they aren't offered.
+      expect(within(screen.getByRole("combobox", { name: "View as venue" })).getAllByRole("option").map((o) => o.textContent)).toEqual(["Whole bar (head office)", "Test One"]);
       fireEvent.change(screen.getByRole("combobox", { name: "View as venue" }), { target: { value: V1 } });
       expect(navigate).toHaveBeenCalledWith({ search: { venue: `venue:${V1}` } });
       expect(fns.getVenueBar).not.toHaveBeenCalled();

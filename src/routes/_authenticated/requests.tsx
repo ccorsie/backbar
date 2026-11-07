@@ -117,7 +117,7 @@ function RequestQueue() {
 }
 
 /** After approving: one "Order now" per supplier of the request's approved lines not yet on an order. It opens New order for that venue and supplier, where the draft starts
- *  with every approved line for that supplier (linked to its request lines) plus anything below par, to check and Mark as sent. An item with no active supplier can't be ordered:
+ *  with every approved, unlinked line for that supplier at the venue (from any request, linked to its request lines) plus anything below par, to check and Mark as sent. An item with no active supplier can't be ordered:
  *  say so, and point to where a supplier is linked (Ingredients: the Super Admin and Venue Managers). */
 function OrderNow({ venueId, lines }: { venueId: string; lines: RequestLine[] }) {
   const { role } = Route.useRouteContext();
@@ -130,7 +130,7 @@ function OrderNow({ venueId, lines }: { venueId: string; lines: RequestLine[] })
         <div className="flex flex-wrap gap-2">
           {suppliers.map((g) => (
             <Link key={g.supplierId} to="/orders/new" search={{ venue: `venue:${venueId}`, supplier: g.supplierId }} className="btn py-1">
-              Order now from {g.supplierName} ({g.lines.length} line{g.lines.length === 1 ? "" : "s"})
+              Order approved lines for {g.supplierName}
             </Link>
           ))}
         </div>

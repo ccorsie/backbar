@@ -649,7 +649,7 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
       it("reads the library's definitions with no price, adds a new name as a definition only, and can't add one with a price or elsewhere", async () => {
         const lib = await getIngredientsAs(await ua());
         expect(lib.length).toBeGreaterThan(0);
-        // The recipe library comes without prices from the server (no seeCosts), although 0033 lets a User Admin read reference prices for Stock.
+        // The recipe library comes without prices from the server (no seeCosts). That is an app and server rule: the database (0033) lets a User Admin read reference prices.
         expect(lib.every((i) => i.price === null)).toBe(true);
         const name = `req ua ${run}`;
         expect(await addLibraryIngredientsAs(await ua(), { names: [name] })).toEqual([name]);

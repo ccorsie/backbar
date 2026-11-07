@@ -13,7 +13,10 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (f: unknown) => f }));
 vi.mock("@/lib/venues.functions", () => fns);
 vi.mock("@/lib/live", () => ({ announceBarChange: vi.fn() }));
-vi.mock("@/components/VenuePicker", () => ({ usePickerData: () => ({ q: { isLoading: false, isError: false }, orgs: [], venues: [{ id: "11111111-1111-4111-8111-111111111111", name: "Test One", organisationId: "o" }] }), VenuePicker: () => <button>Venue picker</button> }));
+vi.mock("@/components/VenuePicker", () => ({
+  usePickerData: () => ({ q: { isLoading: false, isError: false }, orgs: [], venues: [{ id: "11111111-1111-4111-8111-111111111111", name: "Test One", organisationId: "o", active: true }, { id: "33333333-3333-4333-8333-333333333333", name: "Test Three (inactive)", organisationId: "o", active: false }] }),
+  VenuePicker: ({ venues }: { venues: { name: string }[] }) => <button title={venues.map((v) => v.name).join(", ")}>Venue picker</button>,
+}));
 const own = { cocktails: [{ id: "own-sour", name: "Own Sour", section: "Classics", glass: "Coupe", method: "Shake", tags: [], ingredients: [], steps: "" }], ingredients: [], wines: [], sections: ["Classics"] };
 vi.mock("@/lib/store", async (real) => {
   const r = await real<typeof import("@/lib/store")>();
@@ -45,7 +48,8 @@ for (const role of ["user_admin", "admin"] as const) {
     beforeEach(() => { context.role = role; });
     it("asks for a venue first, without loading any", () => {
       show();
-      expect(screen.getByRole("button", { name: "Venue picker" })).toBeInTheDocument();
+      // Inactive venues can't take a request, so they aren't offered.
+      expect(screen.getByRole("button", { name: "Venue picker" })).toHaveAttribute("title", "Test One");
       expect(screen.getByText("Choose a single venue above: a request is for one venue.")).toBeInTheDocument();
       expect(fns.getVenueBar).not.toHaveBeenCalled();
     });

@@ -10,7 +10,9 @@ import { getVenueBar } from "@/lib/venues.functions";
  *  head office only). The choice lives in the `venue` search param (venue:<id>); none means the whole bar. Everyone else gets nothing here. */
 export function useViewAsVenue(role: Role, param: string | undefined) {
   const headOffice = can(role, "anyVenue");
-  const { venues } = usePickerData(headOffice);
+  const { venues: all } = usePickerData(headOffice);
+  // An inactive venue's staff see nothing (my_venue_id is null for them), so it isn't offered.
+  const venues = all.filter((v) => v.active !== false);
   const scope = parseScope(param);
   const venueId = headOffice && scope.kind === "venue" ? scope.id : null;
   const barFn = useServerFn(getVenueBar);

@@ -36,7 +36,7 @@ export const num = (x: unknown): number | null => (x === null || x === undefined
 
 // ---- Reads ----
 
-/** One venue's catalogue. Anyone but Super Admin gets their own venue's, whichever id they send. Removed items come back only for those who can restore them or add items (Supervisors, so the page tells them to ask rather than offering Add). */
+/** One venue's catalogue. Anyone but head office (Super Admin, User Admin) gets their own venue's, whichever id they send. Costs come back as row-level security allows (head office: every venue). Removed items come back only for those who can restore them or add items (Supervisors, so the page tells them to ask rather than offering Add). */
 export async function getCatalogueAs(ctx: AuthContext, venueId: string): Promise<CatalogueRow[]> {
   const { scope, role } = await effectiveScope(ctx, { kind: "venue", id: venueId });
   if (scope?.kind !== "venue") return [];
@@ -79,7 +79,7 @@ export async function findLibraryOrganisation(supabase: any): Promise<string> {
  *  Super Admin with no venue: the Six by Nico library at reference prices (no stock list). A venue: its organisation's definitions with its own brand and costs, and its active list.
  *  Prices (the venue's, else the reference) only for roles that may see costs. */
 export async function loadInventory(supabase: any, role: Role, venueId: string | null): Promise<{ ingredients: Ingredient[]; stock: VenueStock | null }> {
-  // Head office (Super Admin, User Admin) with no venue: the library. A User Admin's read comes back without reference prices (row-level security on ingredient_costs).
+  // Head office (Super Admin, User Admin) with no venue: the library. The database lets a User Admin read reference prices (0033, for Stock), so they are stripped here: no seeCosts.
   if (!venueId) {
     if (!can(role, "editRecipes")) return { ingredients: [], stock: null };
     const library = libraryIngredients(await readDefinitions(supabase, await findLibraryOrganisation(supabase)));
