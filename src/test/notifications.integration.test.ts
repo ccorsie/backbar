@@ -136,3 +136,125 @@ describe.skipIf(!url || !key || !seed || !secret)("order expected date on the te
     expect((await row(d.id)).expected_date).toBe(londonDate(3));
   });
 });
+
+// Seen keys (migration 0035): which alerts each user has already seen. One row per user, written only by mark_notifications_seen.
+describe.skipIf(!url || !key || !seed || !secret)("notification seen keys on the test project", () => {
+  const anon = () => createClient(url!, key!, { auth: { persistSession: false, autoRefreshToken: false } });
+  const service = () => createClient(url!, secret!, { auth: { persistSession: false, autoRefreshToken: false } });
+  const clients = new Map<string, SupabaseClient>();
+  const ids = new Map<string, string>();
+  const db = (k: string) => clients.get(k)!;
+  const ok = (r: Result) => expect(r.error, r.error?.message).toBeNull();
+  const code = (r: Result, c: string) => expect(r.error?.code, r.error?.message).toBe(c);
+  const mark = (k: string, keys: string[]) => db(k).rpc("mark_notifications_seen", { _keys: keys });
+  const stored = async (k: string) => {
+    const r = await service().from("notification_seen").select("keys, seen_at").eq("user_id", ids.get(k)!).maybeSingle();
+    if (r.error) throw new Error(r.error.message);
+    return r.data as { keys: string[]; seen_at: string } | null;
+  };
+  const writers = ["admin", "useradmin", "manager1", "supervisor1", "bartender1", "supervisor2"];
+
+  beforeAll(async () => {
+    for (const a of testAccounts) {
+      const c = anon();
+      const { data, error } = await c.auth.signInWithPassword({ email: a.email, password: testPassword(seed!, a.email) });
+      if (error) throw new Error(`Sign-in failed for ${a.key}: ${error.message}. Run scripts/seed-rbac-test.ts first.`);
+      clients.set(a.key, c);
+      ids.set(a.key, data.user!.id);
+    }
+    // Start clean: the table is service-only for writes, and these accounts are the test accounts.
+    const r = await service().from("notification_seen").delete().in("user_id", [...ids.values()]);
+    if (r.error) throw new Error(r.error.message);
+  }, 120_000);
+
+  it.each(writers)("%s writes their own row and gets it back", async (k) => {
+    ok(await mark(k, ["a:1", "b:2"]));
+    const row = await stored(k);
+    expect(row?.keys).toEqual(["a:1", "b:2"]);
+    const own = await db(k).from("notification_seen").select("user_id, keys");
+    ok(own);
+    expect(own.data).toEqual([{ user_id: ids.get(k), keys: ["a:1", "b:2"] }]);
+  });
+
+  it("each role reads only its own row, never another user's", async () => {
+    ok(await mark("manager1", ["m1"]));
+    ok(await mark("bartender1", ["b1"]));
+    for (const k of ["manager1", "bartender1", "admin"]) {
+      const r = await db(k).from("notification_seen").select("user_id");
+      ok(r);
+      expect((r.data as { user_id: string }[]).map((x) => x.user_id)).toEqual([ids.get(k)]);
+    }
+    const other = await db("bartender1").from("notification_seen").select("keys").eq("user_id", ids.get("manager1")!);
+    ok(other);
+    expect(other.data).toEqual([]);
+  });
+
+  it("the function writes the caller's row whatever is sent", async () => {
+    ok(await mark("supervisor1", ["mine"]));
+    // A user id passed as an extra argument is not accepted, and no other row is touched.
+    const r = await db("supervisor1").rpc("mark_notifications_seen", { _keys: ["x"], _user: ids.get("manager1") } as never);
+    expect(r.error).not.toBeNull();
+    expect((await stored("manager1"))?.keys).toEqual(["m1"]);
+    expect((await stored("supervisor1"))?.keys).toEqual(["mine"]);
+  });
+
+  it.each(["admin", "manager1", "supervisor1", "bartender1", "viewer1", "useradmin"])("%s cannot insert, update or delete directly", async (k) => {
+    const before = await stored(k);
+    const ins = await db(k).from("notification_seen").insert({ user_id: ids.get(k)!, keys: ["evil"], seen_at: new Date().toISOString() });
+    code(ins, RLS);
+    const upd = await db(k).from("notification_seen").update({ keys: ["evil"] }).eq("user_id", ids.get(k)!).select();
+    if (upd.error) code(upd, RLS);
+    else expect(upd.data).toEqual([]);
+    const del = await db(k).from("notification_seen").delete().eq("user_id", ids.get(k)!).select();
+    if (del.error) code(del, RLS);
+    else expect(del.data).toEqual([]);
+    expect(await stored(k)).toEqual(before);
+  });
+
+  it("a Viewer is refused by mark_notifications_seen and nothing is written", async () => {
+    const r = await mark("viewer1", ["v"]);
+    code(r, RLS);
+    expect(await stored("viewer1")).toBeNull();
+  });
+
+  it("a second call replaces the keys, it does not append", async () => {
+    ok(await mark("manager2", ["one", "two", "three"]));
+    const first = await stored("manager2");
+    ok(await mark("manager2", ["four"]));
+    const second = await stored("manager2");
+    expect(second?.keys).toEqual(["four"]);
+    expect(new Date(second!.seen_at).getTime()).toBeGreaterThanOrEqual(new Date(first!.seen_at).getTime());
+    ok(await mark("manager2", []));
+    expect((await stored("manager2"))?.keys).toEqual([]);
+  });
+
+  it("500 keys are accepted, 501 are refused with 22023 and the old keys stay", async () => {
+    const keys = (n: number) => Array.from({ length: n }, (_, i) => `k${i}`);
+    ok(await mark("bartender2", keys(500)));
+    expect((await stored("bartender2"))?.keys).toHaveLength(500);
+    ok(await mark("bartender2", ["keep"]));
+    const r = await mark("bartender2", keys(501));
+    code(r, "22023");
+    expect(r.error?.message).toMatch(/too many|at most 500/i);
+    expect((await stored("bartender2"))?.keys).toEqual(["keep"]);
+  });
+
+  it("a key of 201 characters is refused and nothing is written; 200 is accepted", async () => {
+    ok(await mark("supervisor2", ["x".repeat(200)]));
+    ok(await mark("supervisor2", ["safe"]));
+    const r = await mark("supervisor2", ["y".repeat(201)]);
+    expect(r.error).not.toBeNull();
+    expect(["22023", "23514"]).toContain(r.error?.code);
+    expect((await stored("supervisor2"))?.keys).toEqual(["safe"]);
+  });
+
+  it("anon cannot execute it or read the table", async () => {
+    const a = anon();
+    const r = await a.rpc("mark_notifications_seen", { _keys: ["a"] });
+    expect(r.error).not.toBeNull();
+    expect(["42501", "PGRST202"]).toContain(r.error?.code);
+    const t = await a.from("notification_seen").select("user_id");
+    if (t.error) expect(["42501", "PGRST205"]).toContain(t.error.code);
+    else expect(t.data).toEqual([]);
+  });
+});
