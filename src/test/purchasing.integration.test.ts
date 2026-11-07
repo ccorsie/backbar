@@ -113,7 +113,13 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing tables on the test
     }
     for (const o of ["a", "b"] as const) expect(must(await svc.from("organisations").select("id").eq("name", orgNames[o]).single(), "organisation").id).toBe(orgId[o]);
     for (const s of SEED_SUPPLIERS) supplierId.set(s.key, must(await svc.from("suppliers").select("id").eq("organisation_id", orgId[s.org]).eq("name", s.name).single(), `seed supplier ${s.name}. Run scripts/seed-rbac-test.ts`).id);
-    const rows = must(await svc.from("venue_ingredients").select("id, venue_id, ingredients(name)").in("venue_id", Object.values(venueId)), "venue items") as unknown as { id: string; venue_id: string; ingredients: { name: string } }[];
+    // Paged: the test venues hold more than PostgREST's 1000-row default cap (tests leave "req ..." items behind), so a single select would drop fixture items.
+    const rows: { id: string; venue_id: string; ingredients: { name: string } }[] = [];
+    for (let from = 0; ; from += 1000) {
+      const page = must(await svc.from("venue_ingredients").select("id, venue_id, ingredients(name)").in("venue_id", Object.values(venueId)).order("id").range(from, from + 999), "venue items") as unknown as typeof rows;
+      rows.push(...page);
+      if (page.length < 1000) break;
+    }
     for (const r of rows) {
       const v = venues.find((x) => venueId[x] === r.venue_id);
       if (v) vi.set(`${v}:${r.ingredients.name}`, r.id);
