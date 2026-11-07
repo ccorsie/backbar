@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Menu as MenuIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { NotificationBell } from "@/components/NotificationBell";
 import { supabase } from "@/integrations/supabase/client";
 import { navSections, venueChipLabel } from "@/lib/nav";
 import type { Role } from "@/lib/permissions";
@@ -102,6 +103,7 @@ export function AppNav({ role }: { role: Role }) {
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {access === "viewer" && <span className="chip hidden md:inline-flex">{venueLabel}</span>}
+          <NotificationBell role={role} />
           <button onClick={signOut} className="text-sm text-muted-foreground hover:text-primary">Sign out</button>
         </div>
       </div>
