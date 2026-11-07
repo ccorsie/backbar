@@ -4,11 +4,12 @@ import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 import { toast } from "sonner";
 import { PageTitle } from "@/components/AppNav";
+import { ExpectedDateField } from "@/components/ExpectedDate";
 import { NoVenue, PurchasingGate } from "@/components/PurchasingGate";
 import { CopyPrint, draftInput, draftReady, draftText, OrderLines, OrderPrint, SupplierDetails, type DraftLine } from "@/components/OrderLines";
 import { usePickerData, VenuePicker } from "@/components/VenuePicker";
 import { meta } from "@/lib/meta";
-import { isOrderConflict } from "@/lib/purchasing";
+import { isOrderConflict, tomorrowLondon } from "@/lib/purchasing";
 import { parseScope, scopeParam, type VenueScope } from "@/lib/inventory";
 import { createPurchaseOrder, getSuppliers, getVenueSuppliers, sendPurchaseOrder, setOrderLines } from "@/lib/purchasing.functions";
 import { useVenue } from "@/lib/store";
@@ -98,6 +99,7 @@ function Draft({ venueId, venueName, supplier, account, showCosts }: { venueId: 
   const createFn = useServerFn(createPurchaseOrder), linesFn = useServerFn(setOrderLines), sendFn = useServerFn(sendPurchaseOrder);
   const [lines, setLines] = useState<DraftLine[] | null>(null);
   const [busy, setBusy] = useState<"" | "save" | "send">("");
+  const [expected, setExpected] = useState(() => tomorrowLondon());
   const text = { supplierName: supplier.name, accountNumber: account?.accountNumber, venueName, lines: draftText(lines ?? []) };
 
   // The draft made by an earlier attempt whose lines weren't saved (still version 1): a retry saves the lines onto it rather than making a second draft.
@@ -112,7 +114,7 @@ function Draft({ venueId, venueName, supplier, account, showCosts }: { venueId: 
       let version = 1;
       if (lines.length) version = await linesFn({ data: { orderId, version, lines: draftInput(lines) } });
       linesSaved = true;
-      if (send) await sendFn({ data: { orderId, version } });
+      if (send) await sendFn({ data: { orderId, version, expectedDate: expected || null } });
       toast.success(send ? "Order marked as sent" : "Draft saved", { description: send ? "Send it to the supplier the usual way: Copy order or Print." : undefined });
       void qc.invalidateQueries({ queryKey: ["purchasing"] });
       void navigate({ to: "/orders/$id", params: { id: orderId } });
@@ -136,9 +138,10 @@ function Draft({ venueId, venueName, supplier, account, showCosts }: { venueId: 
       <div className="space-y-6 print:hidden">
         <SupplierDetails supplier={supplier} account={account} />
         <OrderLines venueId={venueId} supplierId={supplier.id} lines={lines} onChange={setLines} showCosts={showCosts} disabled={!!busy} />
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
           <CopyPrint order={text} />
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-end gap-2">
+            <ExpectedDateField value={expected} onChange={setExpected} disabled={!!busy} />
             <button className="btn-ghost" disabled={!ready || !!busy} onClick={() => void save(false)}>{busy === "save" ? "Saving…" : "Save draft"}</button>
             <button className="btn" disabled={!ready || !lines?.length || !!busy} onClick={() => void save(true)}>{busy === "send" ? "Sending…" : "Mark as sent"}</button>
           </div>

@@ -1,7 +1,7 @@
 import { checkStatus, latestInPeriod, type CheckSchedule, type StatusEntry } from "./compliance";
 import { scopeParam } from "./inventory";
 import { can, type Role } from "./permissions";
-import type { OrderStatus } from "./purchasing";
+import { isLate, type OrderStatus } from "./purchasing";
 
 // The bell's alerts, built from raw reads. Pure: no database, no browser. The server (Task 4) reads rows the caller may see and passes them in; nothing here
 // holds a price, cost or supplier, so an alert can never leak one. Dates are "YYYY-MM-DD"; timestamps are ISO strings, and both sort as text.
@@ -32,10 +32,6 @@ const SUMMARY: Record<AlertType, (n: number) => string> = {
   order_late: (n) => `${n} ${n === 1 ? "order" : "orders"} late`,
   request_waiting: (n) => `${n} ${n === 1 ? "request" : "requests"} waiting`,
 };
-
-/** Late: sent or part received and past its expected date. No expected date is never late. (Moves to purchasing.ts in Task 6.) */
-export const isLate = (o: { status: OrderStatus; expectedDate: string | null }, today: string): boolean =>
-  (o.status === "sent" || o.status === "part_received") && o.expectedDate !== null && o.expectedDate < today;
 
 const venueHref = (path: string, venueId: string) => `${path}?venue=${scopeParam({ kind: "venue", id: venueId })}`;
 

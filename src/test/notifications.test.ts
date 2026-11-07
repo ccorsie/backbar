@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildAlerts, countNew, isLate, type Alert, type AlertInput, type AlertType } from "@/lib/notifications";
+import { buildAlerts, countNew, type Alert, type AlertInput, type AlertType } from "@/lib/notifications";
 import { ROLES, type Role } from "@/lib/permissions";
 
 const V1 = "11111111-1111-4111-8111-111111111111";
@@ -83,12 +83,6 @@ describe("buildAlerts: each type at a venue", () => {
   it("draft, received and cancelled orders are never late, nor a sent order with no date or one that is not yet past", () => {
     const o = [order("a", { status: "draft" }), order("b", { status: "received" }), order("c", { status: "cancelled" }), order("d", { expectedDate: null }), order("e", { expectedDate: TODAY }), order("f", { expectedDate: "2026-11-07" })];
     expect(buildAlerts(withInput({ orders: o }), "venue_manager", TODAY)).toEqual([]);
-  });
-  it("isLate is the one rule", () => {
-    expect(isLate({ status: "sent", expectedDate: "2026-11-05" }, TODAY)).toBe(true);
-    expect(isLate({ status: "sent", expectedDate: TODAY }, TODAY)).toBe(false);
-    expect(isLate({ status: "sent", expectedDate: null }, TODAY)).toBe(false);
-    expect(isLate({ status: "draft", expectedDate: "2026-01-01" }, TODAY)).toBe(false);
   });
   it("waiting request: amber, only pending lines, linked to Requests, since it was made", () => {
     const [a] = buildAlerts(withInput({ requests: [request("r1"), request("r2", { status: "approved" }), request("r3", { status: "rejected" })] }), "venue_manager", TODAY);

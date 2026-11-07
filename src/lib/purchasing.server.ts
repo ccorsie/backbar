@@ -41,17 +41,19 @@ const inVenues = <Q extends { in: (col: string, v: string[]) => Q }>(q: Q, ids: 
 export type OrderSummary = {
   id: string; venueId: string; venueName: string; supplierId: string; supplierName: string; status: OrderStatus; notes: string | null; version: number;
   createdByEmail: string; createdAt: string; sentByEmail: string | null; sentAt: string | null; closedByEmail: string | null; closedAt: string | null;
+  /** The date the supplier is expected to deliver by ("YYYY-MM-DD"), set when the order is sent; null when none was given. */
+  expectedDate: string | null;
   /** Number of lines; value is the expected total from the lines' expected prices (null when none is priced), unpriced the lines without one. */
   lines: number; value: number | null; unpriced: number;
 };
 
-const ORDER_SELECT = "id, venue_id, supplier_id, status, notes, version, created_by_email, created_at, sent_by_email, sent_at, closed_by_email, closed_at, venues(name), suppliers(name), purchase_order_lines(qty_ordered, expected_price, unit)";
+const ORDER_SELECT = "id, venue_id, supplier_id, status, notes, version, created_by_email, created_at, sent_by_email, sent_at, closed_by_email, closed_at, expected_date, venues(name), suppliers(name), purchase_order_lines(qty_ordered, expected_price, unit)";
 function toSummary(o: any): OrderSummary {
   const lines = (o.purchase_order_lines ?? []) as any[];
   const totals = orderTotals(lines.map((l) => ({ qty: Number(l.qty_ordered), unit: l.unit ?? null, price: num(l.expected_price) })));
   return {
     id: o.id, venueId: o.venue_id, venueName: one<any>(o.venues)?.name ?? "", supplierId: o.supplier_id, supplierName: one<any>(o.suppliers)?.name ?? "", status: o.status, notes: o.notes, version: o.version,
-    createdByEmail: o.created_by_email, createdAt: o.created_at, sentByEmail: o.sent_by_email, sentAt: o.sent_at, closedByEmail: o.closed_by_email, closedAt: o.closed_at,
+    createdByEmail: o.created_by_email, createdAt: o.created_at, sentByEmail: o.sent_by_email, sentAt: o.sent_at, closedByEmail: o.closed_by_email, closedAt: o.closed_at, expectedDate: o.expected_date ?? null,
     lines: lines.length, ...totals,
   };
 }
@@ -274,7 +276,9 @@ export const createPurchaseOrderAs = (ctx: AuthContext, d: { venueId: string; su
 /** Replaces a draft's lines. Returns the new version. */
 export const setOrderLinesAs = (ctx: AuthContext, d: { orderId: string; lines: OrderLineInput[]; version: number }) =>
   order<number>(ctx, "set_order_lines", { _order: d.orderId, _lines: d.lines.map((l) => ({ vi: l.venueIngredientId, qty: l.qty, ...(l.requestLineIds.length ? { request_lines: l.requestLineIds } : {}) })), _version: d.version });
-export const sendPurchaseOrderAs = (ctx: AuthContext, d: { orderId: string; version: number }) => order<number>(ctx, "send_purchase_order", { _order: d.orderId, _version: d.version });
+/** Marks a draft as sent. expectedDate ("YYYY-MM-DD") is optional; the database refuses one before today (London). Returns the new version. */
+export const sendPurchaseOrderAs = (ctx: AuthContext, d: { orderId: string; version: number; expectedDate?: string | null | undefined }) =>
+  order<number>(ctx, "send_purchase_order", { _order: d.orderId, _version: d.version, ...(d.expectedDate ? { _expected: d.expectedDate } : {}) });
 export const cancelPurchaseOrderAs = (ctx: AuthContext, d: { orderId: string; version: number }) => order<number>(ctx, "cancel_purchase_order", { _order: d.orderId, _version: d.version });
 /** "The rest isn't coming": a part-received order becomes received. */
 export const closePurchaseOrderAs = (ctx: AuthContext, d: { orderId: string; version: number }) => order<number>(ctx, "close_purchase_order", { _order: d.orderId, _version: d.version });

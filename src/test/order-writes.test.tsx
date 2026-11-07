@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentType } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,6 +10,7 @@ const navigate = vi.hoisted(() => vi.fn());
 const search = vi.hoisted(() => ({ value: { supplier: "s1" } as Record<string, string> }));
 const fns = vi.hoisted(() => ({
   getOrder: vi.fn(), getSuggestions: vi.fn(), getOnOrder: vi.fn(), getSuppliers: vi.fn(), getVenueSuppliers: vi.fn(),
+  getOrders: vi.fn(), getSpend: vi.fn(),
   setOrderLines: vi.fn(), sendPurchaseOrder: vi.fn(), cancelPurchaseOrder: vi.fn(), closePurchaseOrder: vi.fn(), receivePurchaseOrder: vi.fn(), createPurchaseOrder: vi.fn(),
 }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
@@ -27,7 +28,9 @@ vi.mock("@tanstack/react-router", async (real) => ({
   Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
 }));
 
-import { ORDER_CONFLICT_MESSAGE } from "@/lib/purchasing";
+import { londonDate } from "@/lib/compliance";
+import { ORDER_CONFLICT_MESSAGE, tomorrowLondon } from "@/lib/purchasing";
+import { Route as OrdersRoute } from "@/routes/_authenticated/orders.index";
 import { Route as OrderRoute } from "@/routes/_authenticated/orders.$id";
 import { Route as NewRoute } from "@/routes/_authenticated/orders.new";
 
@@ -36,8 +39,9 @@ const show = (r: unknown) => render(<QueryClientProvider client={new QueryClient
 
 const item = { venueIngredientId: "vi1", name: "Gin", product: "Gin 70cl", unit: "700ml", itemCode: "G1", qty: 1, minQty: 2, parQty: 6, price: 10 };
 let stored = 3;
+let orderOverride: Record<string, unknown> = {};
 const detail = () => ({
-  order: { id: "o1", venueId: "v1", venueName: "Test One", supplierId: "s1", supplierName: "Tan&Ns", status: "draft", notes: null, version: stored, createdByEmail: "a@b", createdAt: "2026-11-01T10:00:00Z", sentByEmail: null, sentAt: null, closedByEmail: null, closedAt: null, lines: 1, value: 20, unpriced: 0 },
+  order: { id: "o1", venueId: "v1", venueName: "Test One", supplierId: "s1", supplierName: "Tan&Ns", status: "draft", notes: null, version: stored, createdByEmail: "a@b", createdAt: "2026-11-01T10:00:00Z", sentByEmail: null, sentAt: null, closedByEmail: null, closedAt: null, expectedDate: null, lines: 1, value: 20, unpriced: 0, ...orderOverride },
   lines: [{ id: "l1", venueIngredientId: "vi1", name: "Gin", product: "Gin 70cl", itemCode: "G1", unit: "700ml", itemUnit: "700ml", qtyOrdered: 2, expectedPrice: 10, qtyReceived: 0, outstanding: 2, requestLineIds: [], requestedBy: [] }],
   receipts: [], venueSupplier: null,
 });
@@ -48,6 +52,9 @@ beforeEach(() => {
   context.role = "supervisor";
   search.value = { supplier: "s1" };
   stored = 3;
+  orderOverride = {};
+  fns.getOrders.mockResolvedValue([]);
+  fns.getSpend.mockResolvedValue([]);
   fns.getOrder.mockImplementation(async () => detail());
   fns.getSuggestions.mockResolvedValue({ items: [item], lines: [] });
   fns.getOnOrder.mockResolvedValue({});
@@ -162,8 +169,96 @@ describe("Order now prefill", () => {
     expect(fns.getSuggestions).toHaveBeenCalledWith({ data: { venueId: "22222222-2222-4222-8222-222222222222", supplierId: "s1" } });
     expect(fns.getSuppliers).toHaveBeenCalledWith({ data: { organisationId: "org", venueId: "22222222-2222-4222-8222-222222222222" } });
     fireEvent.click(screen.getByRole("button", { name: "Mark as sent" }));
-    await waitFor(() => expect(fns.sendPurchaseOrder).toHaveBeenCalledWith({ data: { orderId: "new2", version: 2 } }));
+    await waitFor(() => expect(fns.sendPurchaseOrder).toHaveBeenCalledWith({ data: { orderId: "new2", version: 2, expectedDate: tomorrowLondon() } }));
     expect(fns.createPurchaseOrder).toHaveBeenCalledWith({ data: { venueId: "22222222-2222-4222-8222-222222222222", supplierId: "s1" } });
     expect(fns.setOrderLines.mock.calls[0]![0].data).toEqual({ orderId: "new2", version: 1, lines: [{ venueIngredientId: "vi1", qty: 3, requestLineIds: ["rl1"] }] });
+  });
+});
+
+// The optional expected delivery date: Mark as sent offers it (tomorrow by default, nothing before today), sends it, and the order pages show it and mark late orders.
+describe("expected date", () => {
+  const field = () => screen.getByLabelText(/Expected delivery date/) as HTMLInputElement;
+
+  it("Mark as sent on a draft offers tomorrow, not before today, and sends the date", async () => {
+    fns.setOrderLines.mockImplementation(async () => ++stored);
+    fns.sendPurchaseOrder.mockImplementation(async () => ++stored);
+    show(OrderRoute);
+    await screen.findByRole("button", { name: "Mark as sent" });
+    expect(field().value).toBe(tomorrowLondon());
+    expect(field().min).toBe(londonDate());
+    fireEvent.change(field(), { target: { value: "2030-01-02" } });
+    fireEvent.click(screen.getByRole("button", { name: "Mark as sent" }));
+    await waitFor(() => expect(fns.sendPurchaseOrder).toHaveBeenCalledWith({ data: { orderId: "o1", version: 4, expectedDate: "2030-01-02" } }));
+  });
+
+  it("a cleared date is sent as none", async () => {
+    fns.setOrderLines.mockImplementation(async () => ++stored);
+    fns.sendPurchaseOrder.mockImplementation(async () => ++stored);
+    show(OrderRoute);
+    await screen.findByRole("button", { name: "Mark as sent" });
+    fireEvent.change(field(), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Mark as sent" }));
+    await waitFor(() => expect(fns.sendPurchaseOrder).toHaveBeenCalledWith({ data: { orderId: "o1", version: 4, expectedDate: null } }));
+  });
+
+  it("Save draft doesn't send the date", async () => {
+    fns.setOrderLines.mockImplementation(async () => ++stored);
+    show(OrderRoute);
+    fireEvent.click(await screen.findByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(fns.setOrderLines).toHaveBeenCalled());
+    expect(fns.sendPurchaseOrder).not.toHaveBeenCalled();
+  });
+
+  it("New order's Mark as sent has the same field, with the same default and minimum", async () => {
+    fns.getSuggestions.mockResolvedValue({ items: [item], lines: [{ ...item, inStock: 1, onOrder: 0, qty: 5, suggested: 5, requested: 0, requestedBy: [], requestLines: [] }] });
+    fns.createPurchaseOrder.mockResolvedValue("new3");
+    fns.setOrderLines.mockResolvedValue(2);
+    fns.sendPurchaseOrder.mockResolvedValue(3);
+    show(NewRoute);
+    await screen.findByRole("spinbutton", { name: "Quantity of Gin" });
+    expect(field().value).toBe(tomorrowLondon());
+    expect(field().min).toBe(londonDate());
+    fireEvent.click(screen.getByRole("button", { name: "Mark as sent" }));
+    await waitFor(() => expect(fns.sendPurchaseOrder).toHaveBeenCalledWith({ data: { orderId: "new3", version: 2, expectedDate: tomorrowLondon() } }));
+  });
+
+  it("a sent order shows its expected date, red Late once it has passed", async () => {
+    orderOverride = { status: "sent", sentByEmail: "a@b", sentAt: "2026-11-02T10:00:00Z", expectedDate: "2020-01-05" };
+    show(OrderRoute);
+    expect(await screen.findByText(/Expected 5 Jan 2020/)).toBeInTheDocument();
+    const late = screen.getByText("Late");
+    expect(late.className).toMatch(/destructive/);
+    expect(screen.queryByLabelText(/Expected delivery date/)).not.toBeInTheDocument();
+  });
+
+  it("a sent order not yet due shows the date without Late; one with no date shows neither", async () => {
+    orderOverride = { status: "sent", sentByEmail: "a@b", sentAt: "2026-11-02T10:00:00Z", expectedDate: "2099-01-05" };
+    const { unmount } = show(OrderRoute);
+    expect(await screen.findByText(/Expected 5 Jan 2099/)).toBeInTheDocument();
+    expect(screen.queryByText("Late")).not.toBeInTheDocument();
+    unmount();
+    orderOverride = { status: "sent", sentByEmail: "a@b", sentAt: "2026-11-02T10:00:00Z", expectedDate: null };
+    show(OrderRoute);
+    await screen.findByText(/Sent by a@b/);
+    expect(screen.queryByText(/Expected \d/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Late")).not.toBeInTheDocument();
+  });
+
+  it("the orders list marks a late order next to its status, and only that one", async () => {
+    context.role = "supervisor";
+    const base = { ...detail().order, id: "a", status: "sent", sentByEmail: "a@b", sentAt: "2026-11-02T10:00:00Z" };
+    fns.getOrders.mockResolvedValue([
+      { ...base, id: "a", supplierName: "Late Co", expectedDate: "2020-01-05" },
+      { ...base, id: "b", supplierName: "Soon Co", expectedDate: "2099-01-05" },
+      { ...base, id: "c", supplierName: "Draft Co", status: "draft", expectedDate: "2020-01-05" },
+    ]);
+    show(OrdersRoute);
+    await screen.findAllByText("Late Co");
+    const rowOf = (name: string) => screen.getAllByText(name).map((e) => e.closest("tr")).find(Boolean)!;
+    const row = rowOf("Late Co");
+    expect(row.textContent).toContain("Sent");
+    expect(within(row).getByText("Late")).toBeInTheDocument();
+    expect(within(rowOf("Soon Co")).queryByText("Late")).not.toBeInTheDocument();
+    expect(within(rowOf("Draft Co")).queryByText("Late")).not.toBeInTheDocument();
   });
 });

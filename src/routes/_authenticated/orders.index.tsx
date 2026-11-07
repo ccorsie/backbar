@@ -3,12 +3,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useMemo, useState } from "react";
 import { PageTitle } from "@/components/AppNav";
+import { LateBadge } from "@/components/ExpectedDate";
 import { NoVenue, PurchasingGate, when } from "@/components/PurchasingGate";
 import { usePickerData, VenuePicker } from "@/components/VenuePicker";
 import { meta } from "@/lib/meta";
 import { parseScope, scopeParam, type VenueScope } from "@/lib/inventory";
 import { getOrders, getSpend } from "@/lib/purchasing.functions";
-import { ORDER_STATUSES, orderStatusLabel, spendBy, type OrderStatus } from "@/lib/purchasing";
+import { londonDate } from "@/lib/compliance";
+import { isLate, ORDER_STATUSES, orderStatusLabel, spendBy, type OrderStatus } from "@/lib/purchasing";
 import { scopeLabel } from "@/lib/venue-picker";
 import { money, useStore, useVenue } from "@/lib/store";
 import { can } from "@/lib/permissions";
@@ -56,6 +58,7 @@ function OrdersPage() {
 
   if (!scope) return <NoVenue />;
   const shown = (orders.data ?? []).filter((o) => (!search.status || o.status === search.status) && (!search.supplier || o.supplierId === search.supplier));
+  const today = londonDate();
   const label = headOffice ? scopeLabel(scope, orgs, venues) : myVenue?.name ?? "Your venue";
   return (
     <main className="mx-auto max-w-6xl px-4 py-10 sm:px-5">
@@ -121,7 +124,7 @@ function OrdersPage() {
                 <tr key={o.id} className="border-t border-border align-top">
                   <td className="py-2 pr-3"><Link to="/orders/$id" params={{ id: o.id }} className="text-primary hover:underline">{o.supplierName || "—"}</Link></td>
                   {manyVenues && <td className="py-2 pr-3">{o.venueName}</td>}
-                  <td className={`whitespace-nowrap py-2 pr-3 ${tone[o.status]}`}>{orderStatusLabel[o.status]}</td>
+                  <td className={`whitespace-nowrap py-2 pr-3 ${tone[o.status]}`}>{orderStatusLabel[o.status]}{isLate(o, today) && <> <LateBadge /></>}</td>
                   <td className="py-2 pr-3">{o.lines}</td>
                   {showCosts && <td className="whitespace-nowrap py-2 text-right">{money(o.value, s)}{o.unpriced > 0 && <span className="block text-xs text-muted-foreground">+ {o.unpriced} unpriced</span>}</td>}
                   <td className="py-2 pl-3 text-xs text-muted-foreground">{o.sentByEmail ? `Sent by ${o.sentByEmail}, ${when(o.sentAt)}` : `Started by ${o.createdByEmail}, ${when(o.createdAt)}`}</td>

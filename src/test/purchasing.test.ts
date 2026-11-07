@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { CONFLICT_MESSAGE, DENIED_MESSAGE, mapInventoryError } from "@/lib/inventory";
 import {
-  belowMinimum, dash, groupRequests, orderNow, supplierChoices, isOrderConflict, lineValue, orderAsText, ORDER_CONFLICT_MESSAGE, ORDER_STATUSES, orderStatusLabel, orderTotals, outstanding, requestLineStatusLabel, reviewQuantity, spendBy, suggestLines, validateOrderLines, validateReceiveLines, validateSupplierFields, validateVenueSupplierFields, waitingDelivery,
+  belowMinimum, dash, expectedDateInput, groupRequests, isLate, tomorrowLondon, orderNow, supplierChoices, isOrderConflict, lineValue, orderAsText, ORDER_CONFLICT_MESSAGE, ORDER_STATUSES, orderStatusLabel, orderTotals, outstanding, requestLineStatusLabel, reviewQuantity, spendBy, suggestLines, validateOrderLines, validateReceiveLines, validateSupplierFields, validateVenueSupplierFields, waitingDelivery,
   type ApprovedRequestLine, type SpendLine, type SuggestItem,
 } from "@/lib/purchasing";
 import { stockValue } from "@/lib/stock";
@@ -269,5 +269,49 @@ describe("orderNow", () => {
   });
   it("ignores an approved line already linked to an order line and a note line", () => {
     expect(orderNow([l("1", "approved", "s1", "Acme", { orderLineId: "ol" }), l("2", "approved", null, null, { venueIngredientId: null })])).toEqual({ suppliers: [], noSupplier: [] });
+  });
+});
+
+describe("isLate", () => {
+  const TODAY = "2026-11-06";
+  it("is a sent or part received order whose expected date is before today", () => {
+    expect(isLate({ status: "sent", expectedDate: "2026-11-05" }, TODAY)).toBe(true);
+    expect(isLate({ status: "part_received", expectedDate: "2026-11-05" }, TODAY)).toBe(true);
+  });
+  it("is not late on the day itself, with no date, in the future, or in any other status", () => {
+    expect(isLate({ status: "sent", expectedDate: TODAY }, TODAY)).toBe(false);
+    expect(isLate({ status: "sent", expectedDate: null }, TODAY)).toBe(false);
+    expect(isLate({ status: "sent", expectedDate: "2026-11-07" }, TODAY)).toBe(false);
+    for (const status of ["draft", "received", "cancelled"] as const) expect(isLate({ status, expectedDate: "2026-01-01" }, TODAY)).toBe(false);
+  });
+});
+
+describe("tomorrowLondon", () => {
+  it("is the next London calendar date", () => {
+    expect(tomorrowLondon(new Date("2026-11-06T12:00:00Z"))).toBe("2026-11-07");
+  });
+  it("rolls over a month and a year end", () => {
+    expect(tomorrowLondon(new Date("2026-11-30T12:00:00Z"))).toBe("2026-12-01");
+    expect(tomorrowLondon(new Date("2026-12-31T12:00:00Z"))).toBe("2027-01-01");
+    expect(tomorrowLondon(new Date("2028-02-28T12:00:00Z"))).toBe("2028-02-29");
+  });
+  it("uses London's date, not UTC's, in summer time (23:30 UTC is already the next day in London)", () => {
+    expect(tomorrowLondon(new Date("2026-06-15T23:30:00Z"))).toBe("2026-06-17");
+  });
+  it("is right through both UK clock changes", () => {
+    expect(tomorrowLondon(new Date("2026-03-28T23:30:00Z"))).toBe("2026-03-29"); // GMT: still the 28th in London
+    expect(tomorrowLondon(new Date("2026-03-29T23:30:00Z"))).toBe("2026-03-31"); // BST: already the 30th
+    expect(tomorrowLondon(new Date("2026-10-24T23:30:00Z"))).toBe("2026-10-26"); // BST: already the 25th
+    expect(tomorrowLondon(new Date("2026-10-25T23:30:00Z"))).toBe("2026-10-26"); // GMT again: still the 25th
+  });
+});
+
+describe("expectedDateInput", () => {
+  it("is null for nothing, and a real date as given", () => {
+    for (const v of [undefined, null, ""]) expect(expectedDateInput(v)).toBeNull();
+    expect(expectedDateInput("2026-11-07")).toBe("2026-11-07");
+  });
+  it("refuses anything that isn't a real date", () => {
+    for (const v of ["2026-02-30", "07/11/2026", "2026-1-1", 5, {}, "tomorrow"]) expect(() => expectedDateInput(v)).toThrow("Invalid expected date.");
   });
 });

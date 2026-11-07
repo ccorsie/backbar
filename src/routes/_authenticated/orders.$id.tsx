@@ -4,12 +4,14 @@ import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 import { toast } from "sonner";
 import { PageTitle } from "@/components/AppNav";
+import { dateLabel, ExpectedDateField, LateBadge } from "@/components/ExpectedDate";
 import { PurchasingGate, when } from "@/components/PurchasingGate";
 import { CopyPrint, draftInput, draftReady, draftText, OrderLines, OrderPrint, SupplierDetails, type DraftLine } from "@/components/OrderLines";
 import { ReceiveDelivery } from "@/components/ReceiveDelivery";
 import { meta } from "@/lib/meta";
 import { cancelPurchaseOrder, closePurchaseOrder, getOrder, getSuppliers, sendPurchaseOrder, setOrderLines } from "@/lib/purchasing.functions";
-import { dash, isOrderConflict, lineValue, orderStatusLabel } from "@/lib/purchasing";
+import { londonDate } from "@/lib/compliance";
+import { dash, isLate, isOrderConflict, lineValue, orderStatusLabel, tomorrowLondon } from "@/lib/purchasing";
 import type { OrderDetail } from "@/lib/purchasing.server";
 import { money, useStore } from "@/lib/store";
 import { can } from "@/lib/permissions";
@@ -55,6 +57,7 @@ function OrderView({ detail }: { detail: OrderDetail }) {
     qty: String(l.qtyOrdered), requestLineIds: l.requestLineIds, requestedBy: l.requestedBy,
   })));
   const [busy, setBusy] = useState("");
+  const [expected, setExpected] = useState(() => tomorrowLondon());
   const [confirming, setConfirming] = useState<"" | "cancel" | "close">("");
   const [receiving, setReceiving] = useState(false);
   const reload = () => qc.invalidateQueries({ queryKey: ["purchasing"] });
@@ -83,7 +86,7 @@ function OrderView({ detail }: { detail: OrderDetail }) {
   const send = () => run("Send", "Order marked as sent", async (wrote) => {
     const version = await saveLines();
     wrote();
-    await sendFn({ data: { orderId: order.id, version } });
+    await sendFn({ data: { orderId: order.id, version, expectedDate: expected || null } });
   });
   const cancel = () => run("Cancel", "Order cancelled", () => cancelFn({ data: { orderId: order.id, version: order.version } }));
   const close = () => run("Close", "Order closed: the rest isn't coming", () => closeFn({ data: { orderId: order.id, version: order.version } }));
@@ -104,6 +107,7 @@ function OrderView({ detail }: { detail: OrderDetail }) {
       <div className="space-y-6 print:hidden">
         <PageTitle title={order.supplierName || "Order"} sub={`${order.venueName} · ${orderStatusLabel[order.status]}`} />
         <p className="-mt-6 text-sm text-muted-foreground">{history}</p>
+        {order.expectedDate && <p className="text-sm">Expected {dateLabel(order.expectedDate)}{isLate(order, londonDate()) && <> <LateBadge /></>}</p>}
         {order.notes?.trim() && <p className="text-sm">Note: {order.notes}</p>}
         <SupplierDetails supplier={supplier} account={detail.venueSupplier} />
 
@@ -132,9 +136,10 @@ function OrderView({ detail }: { detail: OrderDetail }) {
             </section>
           )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
           <CopyPrint order={text} />
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-end gap-2">
+            {draft && <ExpectedDateField value={expected} onChange={setExpected} disabled={!!busy} />}
             {draft && <button className="btn-ghost" disabled={!draftReady(lines) || !!busy} onClick={() => void save()}>{busy === "Save" ? "Saving…" : "Save draft"}</button>}
             {draft && <button className="btn" disabled={!draftReady(lines) || !lines.length || !!busy} onClick={() => void send()}>{busy === "Send" ? "Sending…" : "Mark as sent"}</button>}
             {canReceive && <button className="btn" disabled={!!busy} onClick={() => setReceiving(true)}>Receive delivery</button>}

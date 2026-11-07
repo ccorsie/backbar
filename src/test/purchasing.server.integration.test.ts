@@ -4,7 +4,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { DENIED_MESSAGE } from "@/lib/inventory";
 import { addVenueIngredientDirectAs, getCatalogueAs, getHistoryAs, setMinimumAs, updateVenueIngredientAs } from "@/lib/inventory.server";
-import { isOrderConflict, lineValue, ORDER_CONFLICT_MESSAGE, spendBy } from "@/lib/purchasing";
+import { londonDate } from "@/lib/compliance";
+import { isOrderConflict, lineValue, tomorrowLondon, ORDER_CONFLICT_MESSAGE, spendBy } from "@/lib/purchasing";
 import {
   archiveSupplierAs, cancelPurchaseOrderAs, closePurchaseOrderAs, createPurchaseOrderAs, getOnOrderAs, getOrderAs, getOrdersAs, getRequestLinesAs, getSpendAs, getSuggestionsAs, getSuppliersAs, getVenueSuppliersAs,
   receivePurchaseOrderAs, reviewRequestLineAs, saveSupplierAs, saveVenueSupplierAs, sendPurchaseOrderAs, setItemSupplierAs, setOrderLinesAs, setStockParAs,
@@ -207,6 +208,32 @@ describe.skipIf(!url || !key || !seed || !secret)("purchasing server layer on th
       await cancelPurchaseOrderAs(s, { orderId: draft, version: 1 });
       expect((await getOrderAs(s, draft))!.order.status).toBe("cancelled");
       await fails(createPurchaseOrderAs(await as("bartender1"), { venueId: venueId.one, supplierId: supplier.get("a1")! }), DENIED_MESSAGE);
+    });
+  });
+
+  describe("expected date", () => {
+    it("sending with an expected date stores it and both reads return it; sending without leaves it null; a date before today is refused with the database's message", async () => {
+      const s = await as("supervisor1");
+      const make = async () => {
+        const id = await createPurchaseOrderAs(s, { venueId: venueId.one, supplierId: supplier.get("a1")! });
+        const v = await setOrderLinesAs(s, { orderId: id, version: 1, lines: [{ venueIngredientId: item.noPar, qty: 1, requestLineIds: [] }] });
+        return { id, v };
+      };
+      const expected = tomorrowLondon();
+      const withDate = await make();
+      await fails(sendPurchaseOrderAs(s, { orderId: withDate.id, version: withDate.v, expectedDate: "2000-01-01" }), "The expected date can't be in the past.");
+      expect((await getOrderAs(s, withDate.id))!.order).toMatchObject({ status: "draft", expectedDate: null });
+      await sendPurchaseOrderAs(s, { orderId: withDate.id, version: withDate.v, expectedDate: expected });
+      expect((await getOrderAs(s, withDate.id))!.order).toMatchObject({ status: "sent", expectedDate: expected });
+      expect((await getOrdersAs(s, { kind: "all" })).find((x) => x.id === withDate.id)).toMatchObject({ expectedDate: expected });
+      const noDate = await make();
+      await sendPurchaseOrderAs(s, { orderId: noDate.id, version: noDate.v, expectedDate: null });
+      expect((await getOrderAs(s, noDate.id))!.order).toMatchObject({ status: "sent", expectedDate: null });
+      expect(expected > londonDate()).toBe(true);
+      for (const o of [withDate, noDate]) {
+        const v = (await getOrderAs(s, o.id))!.order.version;
+        await cancelPurchaseOrderAs(s, { orderId: o.id, version: v });
+      }
     });
   });
 

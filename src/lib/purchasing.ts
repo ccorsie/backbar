@@ -1,3 +1,4 @@
+import { addDays, isDate, londonDate } from "./compliance";
 import { id, ORDER_CONFLICT_MESSAGE, optText } from "./inventory";
 import { stockValue } from "./stock";
 
@@ -10,6 +11,20 @@ export const isOrderConflict = (e: unknown): boolean => e instanceof Error && e.
 export const ORDER_STATUSES = ["draft", "sent", "part_received", "received", "cancelled"] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 export const orderStatusLabel: Record<OrderStatus, string> = { draft: "Draft", sent: "Sent", part_received: "Part received", received: "Received", cancelled: "Cancelled" };
+
+/** Late: sent or part received and past its expected date ("YYYY-MM-DD", compared as text against today's London date). No expected date is never late. The one rule: the order pages and the bell both use it. */
+export const isLate = (o: { status: OrderStatus; expectedDate: string | null }, today: string): boolean =>
+  (o.status === "sent" || o.status === "part_received") && o.expectedDate !== null && o.expectedDate < today;
+
+/** The default expected delivery date offered when sending: tomorrow, by the Europe/London calendar (day arithmetic on dates, so clock changes never shift it). */
+export const tomorrowLondon = (at: Date = new Date()): string => addDays(londonDate(at), 1);
+
+/** The optional expected date a send carries: nothing (undefined, null or "") is null; otherwise it must be a real "YYYY-MM-DD" date. The database refuses a date before today. */
+export const expectedDateInput = (v: unknown): string | null => {
+  if (v === undefined || v === null || v === "") return null;
+  if (!isDate(v)) throw new Error("Invalid expected date.");
+  return v;
+};
 
 /** One active item from the order's supplier, as suggestions read it. qty null is Not counted. */
 export type SuggestItem = { venueIngredientId: string; name: string; product: string | null; unit: string | null; itemCode: string | null; qty: number | null; minQty: number | null; parQty: number | null; price: number | null };

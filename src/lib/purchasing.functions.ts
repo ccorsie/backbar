@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { id, optNum, optText, parseScope } from "./inventory";
-import { clientKey, validateOrderLines, validateReceiveLines, validateSupplierFields, validateVenueSupplierFields, version } from "./purchasing";
+import { clientKey, expectedDateInput, validateOrderLines, validateReceiveLines, validateSupplierFields, validateVenueSupplierFields, version } from "./purchasing";
 
 // Thin wrappers: validate the input, then hand the verified session to purchasing.server.ts. Venue and role are never taken from the browser; a scope or venue id only asks,
 // the server limits everyone but the Super Admin to their own venue, and refuses every purchasing read for Bartenders and Viewers.
@@ -58,7 +58,7 @@ export const createPurchaseOrder = createServerFn({ method: "POST" }).middleware
 export const setOrderLines = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
   .inputValidator((d: { orderId: string; version: number; lines: { venueIngredientId: string; qty: number; requestLineIds?: string[] }[] }) => ({ ...orderVersion(d), lines: validateOrderLines(d?.lines) }))
   .handler(async ({ data, context }) => (await server()).setOrderLinesAs(context, data));
-export const sendPurchaseOrder = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator((d: { orderId: string; version: number }) => orderVersion(d))
+export const sendPurchaseOrder = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator((d: { orderId: string; version: number; expectedDate?: string | null }) => ({ ...orderVersion(d), expectedDate: expectedDateInput(d?.expectedDate) }))
   .handler(async ({ data, context }) => (await server()).sendPurchaseOrderAs(context, data));
 export const cancelPurchaseOrder = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator((d: { orderId: string; version: number }) => orderVersion(d))
   .handler(async ({ data, context }) => (await server()).cancelPurchaseOrderAs(context, data));
