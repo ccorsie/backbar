@@ -74,7 +74,8 @@ a request and its approval, stock and minimum updates, and the refusals for othe
 venues and for Bartender or Viewer edits and approvals; and purchasing: a supply request
 reviewed, an order created, filled, sent, received with a new price and closed, and the
 refusals and absence of prices, spend and account details for Bartender, Viewer and the
-other venue. It is skipped unless `scripts/smoke-served.ts` runs
+other venue. Notifications: each role's bell answer (a Viewer's is empty), and that no alert carries a
+price, cost or supplier. It is skipped unless `scripts/smoke-served.ts` runs
 it. Build it away from the live `.env`, in a throwaway worktree outside the repo:
 
 1. `git worktree add --detach <folder> HEAD`
@@ -93,7 +94,7 @@ it. Build it away from the live `.env`, in a throwaway worktree outside the repo
 
 ## Database
 
-- Schema: `drizzle/migrations/0000`–`0017`, `0019`–`0025`, `0027`–`0029` (the User Admin role), `0030`–`0032` (compliance), applied in order
+- Schema: `drizzle/migrations/0000`–`0017`, `0019`–`0025`, `0027`–`0029` (the User Admin role), `0030`–`0032` (compliance), `0033` (head office), `0034`–`0035` (notifications), applied in order
   (`deploy/schema.sql` holds the same for a fresh project). Two files aren't in the
   journal and are applied by hand (read each header first):
   `0018_inventory_switch.sql` was the last step of the inventory switch, applied to
@@ -110,6 +111,13 @@ it. Build it away from the live `.env`, in a throwaway worktree outside the repo
   Supervisors set up their own venue's checks; every role completes them. "Today" is
   the Europe/London date, and the status rules live in `src/lib/compliance.ts`.
   Additive: apply 0030, 0031 and 0032 in order and deploy; nothing to move.
+- Notifications (0034, 0035): a bell in the top bar and a `/notifications` page. Alerts
+  (overdue or failed checks, late orders, low stock, requests waiting) are worked out
+  when read, so there are no alert tables and no prices in them; the database only
+  keeps an order's expected delivery date (set when sending) and which alerts each
+  person has seen. Bartenders see overdue checks, Venue Managers and Supervisors their
+  venue's alerts, head office a summary per venue, Viewers nothing. Additive: apply
+  0034 and 0035 in order and deploy; nothing to move.
 - Purchasing: brand suppliers, each venue's supplier account details, par levels,
   supplier orders with their lines, deliveries (`goods_receipts`) and one line per
   supply-request item (`venue_request_lines`). As with the inventory, every change

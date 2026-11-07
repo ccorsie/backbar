@@ -319,6 +319,8 @@ insert into public.organisations (name) values ('Six by Nico'), ('Somewhere'), (
 
 Setup order: 1) Accounts → invite staff with their role; 2) Venues → add a venue in its organisation, tick its menus, tick its staff; 3) staff sign in, fill the Basket, press Submit; 4) the venue's Venue Manager and Supervisors approve, amend or reject each line under Requests (you see every venue's, read-only), and approved lines feed their next order to that supplier. Deactivating a venue immediately stops its staff seeing menus or sending requests.
 
+`deploy/schema.sql` also includes the notifications section (starting at `-- ===== Notifications`): an expected delivery date on supplier orders and a per-person list of the alerts already seen. The bell and the Notifications page need nothing else; alerts are worked out when read from checks, stock, orders and requests, and never include prices or supplier details. On a database set up before notifications, run only that section once.
+
 ## Customer QR menus, cocktail photos and venue deletion
 
 - **QR codes** are made in the browser by the `qrcode` package (installed by `bun install --frozen-lockfile`, nothing else to set up). Each code links to `https://your-domain/m/<venue code>`. Build and print them *after* you move to your own domain, because the code contains the web address it was made on.
