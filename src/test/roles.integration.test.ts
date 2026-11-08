@@ -10,7 +10,7 @@ import { getOrdersAs, reviewRequestLineAs } from "@/lib/purchasing.server";
 import { addLibraryIngredientsAs, getCatalogueAs, getIngredientsAs, getOverviewAs, importLibraryAs } from "@/lib/inventory.server";
 import { publicMenu, submitRequestAs, venueBarFor } from "@/lib/venues.server";
 import { TEST_CURRENCY, TEST_MENU_NAME, TEST_PRICE_LIST } from "./rbac-fixtures";
-import { isTestProjectUrl, SEED_SUPPLIERS, seedSupplierKey, TEST_COCKTAIL, TEST_COST_MARKERS, TEST_INGREDIENT, TEST_ONE_ITEM, TEST_RECIPE_SUPPLIER, TEST_TWO_ITEM, TEST_TWO_WINE, TEST_WINE, testAccounts, testPassword, venueNames, type TestAccount, type TestVenue } from "./rbac-fixtures";
+import { isTestProjectUrl, PUBLIC_MENU_FORBIDDEN, SEED_SUPPLIERS, seedSupplierKey, TEST_COCKTAIL, TEST_COST_MARKERS, TEST_INGREDIENT, TEST_ONE_ITEM, TEST_RECIPE_SUPPLIER, TEST_TWO_ITEM, TEST_TWO_WINE, TEST_WINE, testAccounts, testPassword, venueNames, type TestAccount, type TestVenue } from "./rbac-fixtures";
 
 // Opt-in: runs against the disposable back-bar-test project seeded by scripts/seed-rbac-test.ts. Only that project is allowed.
 const url = process.env["RBAC_TEST_URL"];
@@ -989,14 +989,15 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
 
     describe("getPublicMenu", () => {
       const tokenOf = async (v: TestVenue) => (await stateOf("venues", "id", venueId[v]))[0].public_token as string;
-      it("gives a test venue's drinks with no prices or stock", async () => {
+      it("gives a test venue's drinks with their price list price and no costs or stock", async () => {
         const m = await publicMenu(await tokenOf("one"));
-        expect(Object.keys(m!).sort()).toEqual(["drinks", "sections", "venue"]);
+        expect(Object.keys(m!).sort()).toEqual(["currency", "drinks", "menuPrices", "sections", "venue"]);
         expect(m!.venue).toBe(venueNames.one);
-        expect(m!.drinks.map((d) => d.id)).toEqual([TEST_COCKTAIL.id]);
+        expect(m!.drinks.map((d) => [d.id, d.price])).toEqual([[TEST_COCKTAIL.id, TEST_PRICE_LIST[0]!.price]]);
+        expect([m!.currency, m!.menuPrices]).toEqual([TEST_CURRENCY, {}]);
         const json = JSON.stringify(m);
-        for (const s of [...TEST_COST_MARKERS, TEST_ONE_ITEM.name, TEST_TWO_ITEM.name, TEST_WINE.name]) expect(json).not.toContain(s);
-        expect(json).not.toMatch(/price|stock|qty|supplier|itemcode|cost/i);
+        for (const s of [...PUBLIC_MENU_FORBIDDEN, TEST_ONE_ITEM.name, TEST_TWO_ITEM.name, TEST_WINE.name]) expect(json).not.toContain(s);
+        expect(json).not.toMatch(/stock|qty|supplier|itemcode|cost/i);
       });
       it("gives nothing for an inactive venue or an unknown token", async () => {
         expect(await publicMenu(await tokenOf("three"))).toBeNull();

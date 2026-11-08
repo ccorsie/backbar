@@ -7,7 +7,7 @@ import { fromCrossJSON, toJSONAsync } from "seroval";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { DENIED_MESSAGE, ORDER_CONFLICT_MESSAGE } from "@/lib/inventory";
-import { INVENTORY_COST_MARKERS, isTestProjectUrl, NTF_SEED, PURCHASING_MARKERS, TEST_COST_MARKERS, TEST_COCKTAIL, TEST_INGREDIENT, accountByKey, testAccounts, testPassword, venueNames } from "./rbac-fixtures";
+import { INVENTORY_COST_MARKERS, isTestProjectUrl, NTF_SEED, PUBLIC_MENU_FORBIDDEN, PURCHASING_MARKERS, TEST_COST_MARKERS, TEST_COCKTAIL, TEST_INGREDIENT, accountByKey, testAccounts, testPassword, venueNames } from "./rbac-fixtures";
 
 // Opt-in: the real served path of a production build, over HTTP: middleware, validators and the lazy *.server imports. scripts/smoke-served.ts starts the server and runs this.
 const base = process.env["SMOKE_BASE_URL"];
@@ -118,10 +118,12 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
     it("a Viewer's submitRequest is refused", async () => {
       await refused(await call("submitRequest", { token: token("viewer1"), data: { lines: [{ kind: "cocktail", id: TEST_COCKTAIL.id, qty: 1 }], notes: "", clientKey: "rbac-smoke-viewer" } }), "Your role can't submit requests.");
     });
-    it("the public menu is served with no sign-in and no prices", async () => {
+    it("the public menu is served with no sign-in, its selling prices and no costs", async () => {
       const r = await call("getPublicMenu", { data: { token: await menuToken() } });
-      expect(result<{ venue: string }>(r).venue).toBe(venueNames.one);
-      expect(r.text).not.toMatch(/price|qty|supplier/i);
+      const m = result<{ venue: string; drinks: { id: string; price: number | null }[] }>(r);
+      expect(m.venue).toBe(venueNames.one);
+      expect(m.drinks.find((d) => d.id === TEST_COCKTAIL.id)?.price).toBe(44.44);
+      expect(r.text).not.toMatch(/qty|supplier|cost/i);
     });
   });
 
@@ -210,12 +212,12 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
       await refused(await call("getCatalogue", { token: token("manager1"), data: { venueId: "nope" } }), "Invalid venue.");
       await refused(await call("adjustStock", { token: token("manager1"), data: { venueIngredientId: itemId, qty: -1, reason: "count" } }), "Quantity must be a finite number, zero or more");
     });
-    it("the QR menu still carries no price or stock", async () => {
+    it("the QR menu still carries no cost, ingredient price or stock", async () => {
       const r = await call("getPublicMenu", { data: { token: await menuToken() } });
-      expect(r.text).not.toMatch(/price|qty|supplier|stock|itemCode|minQty/i);
-      for (const m of [...TEST_COST_MARKERS, ...INVENTORY_COST_MARKERS]) expect(r.text).not.toContain(m);
+      expect(r.text).not.toMatch(/qty|supplier|stock|itemCode|minQty|cost/i);
+      for (const m of [...PUBLIC_MENU_FORBIDDEN, ...INVENTORY_COST_MARKERS]) expect(r.text).not.toContain(m);
       const page = await (await fetch(`${base}/m/${await menuToken()}`)).text();
-      for (const m of [...TEST_COST_MARKERS, ...INVENTORY_COST_MARKERS, name]) expect(page).not.toContain(m);
+      for (const m of [...PUBLIC_MENU_FORBIDDEN, ...INVENTORY_COST_MARKERS, name]) expect(page).not.toContain(m);
     });
   });
 

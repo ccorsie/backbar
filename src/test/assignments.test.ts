@@ -120,6 +120,33 @@ describe("venue and customer views", () => {
     expect(m.drinks.map((d) => `${d.section}:${d.id}`)).toEqual([`${APERITIFS}:ape`, "Classics:both", "Classics:sbn-only", "Guilty Pleasures:both"]);
     expect(JSON.stringify(m)).not.toMatch(/brands|org-/);
   });
+  it("shows the price list's prices: each drink's own price per menu, a flat menu's one price, nothing unset", () => {
+    const priced = normalize({
+      ...bar,
+      menu: [
+        { cocktailId: "both", menu: "Classics", price: 11 }, { cocktailId: "both", menu: "Guilty Pleasures", price: 13.5 },
+        { cocktailId: "ape", menu: "Other", price: 7 },
+        { menu: "Guilty Pleasures", flat: true, price: 45 }, { menu: "Classics", flat: true, price: 99 },
+      ],
+    });
+    const m = customerMenu(priced, ["Classics", "Guilty Pleasures"], SBN);
+    const price = (key: string) => m.drinks.find((d) => `${d.section}:${d.id}` === key)!.price;
+    expect(price("Classics:both")).toBe(11);
+    expect(price("Classics:sbn-only")).toBeNull();
+    // Guilty Pleasures is one menu price, so its drinks show none of their own.
+    expect(price("Guilty Pleasures:both")).toBeNull();
+    // An aperitif on none of this venue's menus is priced from its own menu.
+    expect(price(`${APERITIFS}:ape`)).toBe(7);
+    // Classics is always priced per drink, whatever is stored.
+    expect(m.menuPrices).toEqual({ "Guilty Pleasures": 45 });
+    expect(m.currency).toBe(priced.currency);
+  });
+  it("an aperitif on one of the venue's menus is listed and priced in that menu, not a separate Aperitifs menu", () => {
+    const placed = normalize({ ...bar, menu: [{ cocktailId: "ape", menu: "Other", price: 7 }] });
+    const m = customerMenu(placed, ["Classics", "Other"], SBN);
+    expect(m.sections).not.toContain(APERITIFS);
+    expect(m.drinks.filter((d) => d.id === "ape").map((d) => [d.section, d.course, d.price])).toEqual([["Other", "Aperitif", 7]]);
+  });
 });
 
 import { menuOrder } from "@/lib/cocktails";

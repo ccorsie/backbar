@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { CocktailImage } from "@/components/CocktailImage";
+import { formatMoney } from "@/lib/prices";
 import type { CustomerDrink } from "@/lib/venue";
 import { getPublicMenu } from "@/lib/venues.functions";
 
@@ -48,6 +49,8 @@ function CustomerMenu() {
   const inSection = m.drinks.filter((d) => !section || d.section === section);
   const drinks = inSection.filter((d) => showNonAlc || !d.nonAlcoholic);
   const showSections = new Set(drinks.map((d) => d.section)).size > 1;
+  // Prices from the price list: a flat-priced menu shows its one price under its name; otherwise each drink shows its own. Unset prices aren't shown.
+  const menuPrice = (section: string) => m.menuPrices[section];
   return (
     <main className="mx-auto max-w-2xl px-4 pb-16 pt-10">
       <header className="text-center">
@@ -70,7 +73,12 @@ function CustomerMenu() {
       <div className="mt-8 space-y-10">
         {groups(drinks).map((g) => (
           <section key={g.section} className="space-y-6">
-            {showSections && <h2 className="text-center font-display text-3xl text-primary">{g.section}</h2>}
+            {(showSections || menuPrice(g.section) != null) && (
+              <div className="text-center">
+                <h2 className="font-display text-3xl text-primary">{g.section}</h2>
+                {menuPrice(g.section) != null && <p className="mt-1 font-display text-2xl">{formatMoney(menuPrice(g.section), m.currency)} <span className="label">for the menu</span></p>}
+              </div>
+            )}
             {g.courses.map((c) => (
               <div key={c.course ?? ""}>
                 {c.course && <h3 className="label mb-3 text-primary">{c.course}</h3>}
@@ -79,8 +87,11 @@ function CustomerMenu() {
                   {c.drinks.map((d) => (
                     <li key={d.id} className="panel flex gap-4 p-3">
                       <CocktailImage c={d} src={d.imageUrl ?? null} className="h-24 w-24 shrink-0" />
-                      <div className="min-w-0">
-                        <h4 className="font-display text-2xl">{d.name}</h4>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-3">
+                          <h4 className="font-display text-2xl">{d.name}</h4>
+                          {d.price != null && <span className="shrink-0 font-display text-xl text-primary">{formatMoney(d.price, m.currency)}</span>}
+                        </div>
                         {d.nonAlcoholic && <p className="label mt-1 text-primary">Non-alcoholic</p>}
                         <p className="label mt-1">{d.glass} glass · {d.method}</p>
                         <p className="mt-2 text-sm text-muted-foreground">{d.ingredients.join(", ")}{d.garnish ? ` · garnish: ${d.garnish}` : ""}</p>

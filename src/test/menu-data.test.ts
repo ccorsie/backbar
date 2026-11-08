@@ -77,9 +77,11 @@ describe("Six by Nico access", () => {
     expect(v.cocktails).toHaveLength(30);
     expect(v.cocktails.some((c) => c.section === "Classics")).toBe(false);
   });
-  it("the customer QR menu exposes no suppliers, prices or internal notes", () => {
-    const json = JSON.stringify(customerMenu(bar, seed.venue.menus));
-    expect(json).not.toMatch(/supplier|Tan&ns|price|cost|specNote|source/i);
+  it("the customer QR menu exposes no suppliers, costs or internal notes, and no price the price list doesn't set", () => {
+    const m = customerMenu(bar, seed.venue.menus);
+    expect(JSON.stringify(m)).not.toMatch(/supplier|Tan&ns|cost|specNote|source/i);
+    expect(m.drinks.every((d) => d.price === null)).toBe(true);
+    expect(m.menuPrices).toEqual({});
   });
 });
 

@@ -1,5 +1,6 @@
 import type { State } from "./store";
-import { APERITIFS, courseOf, isNonAlcoholic, menuOrder, sectionsAt, servesAt } from "./cocktails";
+import { APERITIFS, courseOf, isNonAlcoholic, menuOrder, menusOf, sectionsAt, servesAt } from "./cocktails";
+import { pricingOf, shownPrice } from "./prices";
 import { can, ROLES, type Role } from "./permissions";
 import type { VenueStock } from "./stock";
 import { poursAt, STOCK_WINES, wineLabel, wineOrigin } from "./wines";
@@ -90,20 +91,35 @@ export function requestItemName(line: RequestItem, s: State): string | null {
   return null;
 }
 
-/** What a customer scanning a venue's QR code may see: names, glass, ingredients and photo. No prices, costs or stock. */
-/** course: from the drink's tags (courseOf), null when the source gives none. Drinks come in menu order (menuOrder). */
-export type CustomerDrink = { id: string; name: string; section: string; course: string | null; nonAlcoholic: boolean; glass: string; method: string; garnish: string; ingredients: string[]; image?: string | undefined; imageUrl?: string | undefined };
-/** A drink on two of the venue's menus is listed under each; an aperitif served by restaurant (not on any of the venue's menus) under Aperitifs, first. */
-export function customerMenu(s: State, menus: string[], organisationId?: string | null): { sections: string[]; drinks: CustomerDrink[] } {
+/** What a customer scanning a venue's QR code may see: names, glass, ingredients, photo and the selling price from the price list. No costs, ingredient or
+ *  wine prices, suppliers or stock. course: from the drink's tags (courseOf), null when the source gives none. Drinks come in menu order (menuOrder).
+ *  price: the drink's own price on that menu, null when the menu has one flat price or none is set (never shown as zero). */
+export type CustomerDrink = { id: string; name: string; section: string; course: string | null; nonAlcoholic: boolean; glass: string; method: string; garnish: string; ingredients: string[]; price: number | null; image?: string | undefined; imageUrl?: string | undefined };
+/** menuPrices: the flat price of each of the venue's menus priced as one menu, only once it is set. */
+export type CustomerMenu = { sections: string[]; drinks: CustomerDrink[]; currency: string; menuPrices: Record<string, number> };
+/** A drink on two of the venue's menus is listed under each, at that menu's price; an aperitif sits in its own menus (their Aperitifs course). Only an aperitif
+ *  served by restaurant that is on none of the venue's menus goes under a separate Aperitifs heading, first, at its own price on the first of its menus. */
+export function customerMenu(s: State, menus: string[], organisationId?: string | null): CustomerMenu {
   const v = venueView(s, menus, undefined, { organisationId });
   const placed = v.cocktails.flatMap((c) => sectionsAt(c, { menus, organisationId }).map((section) => ({ ...c, section })));
   const sections = placed.some((c) => c.section === APERITIFS) ? [APERITIFS, ...v.sections] : v.sections;
   const drinks = menuOrder(placed, sections);
+  // The price list as the Price list page shows it (s.menu, normalised), so a price entered once there is the price here.
+  // Each listed copy has its section replaced by where it's listed, so a drink's own menus come from the venue's view of it.
+  const ownMenus = new Map(v.cocktails.map((c) => [c.id, menusOf(c)]));
+  const priceAt = (id: string, section: string) => {
+    const own = ownMenus.get(id) ?? [section];
+    const menu = section === APERITIFS && !own.includes(APERITIFS) ? own[0]! : section;
+    const p = shownPrice(s.menu, id, menu);
+    return p.flat ? null : p.price;
+  };
+  const menuPrices: Record<string, number> = {};
+  for (const m of sections) { const p = pricingOf(s.menu, m); if (p.flat && p.price != null) menuPrices[m] = p.price; }
   return {
-    sections,
+    sections, currency: s.currency, menuPrices,
     drinks: drinks.map((c) => ({
       id: c.id, name: c.name, section: c.section, course: courseOf(c), nonAlcoholic: isNonAlcoholic(c), glass: c.glass, method: c.method, garnish: c.garnish ?? "",
-      ingredients: c.ingredients.filter((r) => !r.optional).map((r) => r.name), image: c.image,
+      ingredients: c.ingredients.filter((r) => !r.optional).map((r) => r.name), price: priceAt(c.id, c.section), image: c.image,
     })),
   };
 }

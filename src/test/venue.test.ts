@@ -28,10 +28,11 @@ describe("venue access", () => {
 import { customerMenu } from "@/lib/venue";
 import { servingScale, volumeOf } from "@/lib/store";
 describe("customer menu and batches", () => {
-  it("the customer menu only lists the venue's menus and has no prices", () => {
+  it("the customer menu only lists the venue's menus, with no costs and no price the price list doesn't set", () => {
     const m = customerMenu(bar, ["Classics"]);
     expect(m.drinks.some((d) => d.id === "secret")).toBe(false);
-    expect(JSON.stringify(m)).not.toMatch(/price|cost/i);
+    expect(JSON.stringify(m)).not.toMatch(/cost/i);
+    expect(m.drinks.every((d) => d.price === null)).toBe(true);
   });
   it("a 1 L batch scales the recipe to 1000 ml", () => {
     const c = bar.cocktails[0]!;

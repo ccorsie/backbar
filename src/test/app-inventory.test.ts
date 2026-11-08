@@ -89,9 +89,10 @@ describe("stock wines and the venue view", () => {
     expect(view.venueStock).toEqual(stock);
     expect("stock" in view).toBe(false);
   });
-  it("the customer menu carries no prices, stock or suppliers", () => {
-    const json = JSON.stringify(customerMenu({ ...bar, ingredients: venueIngredients(defs, [row("Gin", { price: 30, supplier: "Tan&Ns" })], { costs: true }) }, ["Classics"]));
-    expect(json).not.toMatch(/price|cost|supplier|Tan&Ns|qty|stock/i);
+  it("the customer menu carries no ingredient prices, stock or suppliers", () => {
+    const m = customerMenu({ ...bar, ingredients: venueIngredients(defs, [row("Gin", { price: 30, supplier: "Tan&Ns" })], { costs: true }) }, ["Classics"]);
+    expect(JSON.stringify(m)).not.toMatch(/cost|supplier|Tan&Ns|qty|stock|:30\b/i);
+    expect(m.drinks.every((d) => d.price === null)).toBe(true);
   });
 });
 

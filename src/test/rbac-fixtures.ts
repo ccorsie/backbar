@@ -59,6 +59,8 @@ export const TEST_CURRENCY = "£";
 export const TEST_MENU_NAME = "Test Price List";
 /** Every cost, ingredient supplier and item code in the seeded bar. None may reach a role without seeCosts, or a customer. */
 export const TEST_COST_MARKERS = ["9.99", "11.11", "22.22", "33.33", "44.44", "Test Supplier", "TST-"];
+/** The cost markers less the price list's selling price (44.44), which the public QR menu now shows. Costs, ingredient and wine prices never reach it. */
+export const PUBLIC_MENU_FORBIDDEN = TEST_COST_MARKERS.filter((m) => m !== "44.44");
 export const testBarState = (venues: Record<TestVenue, string>) => ({
   menu: TEST_PRICE_LIST,
   currency: TEST_CURRENCY,

@@ -8,7 +8,7 @@ import type { VenueStock } from "./stock";
 import { STOCK_WINES, type Wine } from "./wines";
 
 export type Collection = { id: string; name: string; cocktailIds: string[] };
-import { normalizePriceList, type MenuItem } from "./prices";
+import { formatMoney, normalizePriceList, type MenuItem } from "./prices";
 export type { MenuItem };
 export type State = {
   cocktails: Cocktail[];
@@ -220,7 +220,7 @@ export function recommendations(s: State) {
   }
   return Object.entries(counts).sort((a, b) => b[1].length - a[1].length);
 }
-export const money = (n: number | null | undefined, s: State) => (n == null ? "—" : `${s.currency}${n.toFixed(2)}`);
+export const money = (n: number | null | undefined, s: State) => formatMoney(n, s.currency);
 export const pct = (n: number | null, digits = 0) => (n == null ? "—" : `${n.toFixed(digits)}%`);
 export const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "cocktail";
 

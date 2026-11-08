@@ -106,6 +106,9 @@ export function parsePrice(text: string): number | null | undefined {
   return Math.round(Number(t) * 100) / 100;
 }
 
+/** A price as the app shows it everywhere (the price list, the editor, the QR menu): the currency then two decimals, "—" when there is none, never zero. */
+export const formatMoney = (n: number | null | undefined, currency: string) => (n == null ? "—" : `${currency}${n.toFixed(2)}`);
+
 /** How a price sits in an input: two decimals unless whole ("12", "12.50"), "" when none. */
 export const priceInput = (p: number | null | undefined) => (p == null ? "" : Number.isInteger(p) ? String(p) : p.toFixed(2));
 

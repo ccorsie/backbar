@@ -37,12 +37,13 @@ async function signImages<T extends { image?: string | undefined; imageUrl?: str
   return items.map((i) => ({ ...i, image: undefined, imageUrl: i.image ? map.get(i.image) : undefined }) as T);
 }
 
-/** Public customer menu behind a venue's QR code. Only active, non-deleted venues; only safe fields. */
+/** Public customer menu behind a venue's QR code. Only active, non-deleted venues; only safe fields: the selling prices from the price list (each drink's,
+ *  or a flat menu's), never costs, ingredient or wine prices, suppliers or stock. */
 export async function publicMenu(token: string) {
   const { data: v } = await supabaseAdmin.from("venues").select("name, menus, organisation_id, active, deleted_at").eq("public_token", token).maybeSingle();
   if (!v || !v.active || v.deleted_at) return null;
   const m = customerMenu(await loadState(), v.menus, v.organisation_id);
-  return { venue: v.name, sections: m.sections, drinks: await signImages(m.drinks) };
+  return { venue: v.name, sections: m.sections, currency: m.currency, menuPrices: m.menuPrices, drinks: await signImages(m.drinks) };
 }
 
 /** Head office (anyVenue) only: a venue it names, if it exists and isn't deleted. Staff never get another venue this way. */
