@@ -2,6 +2,9 @@ import { CocktailImage } from "@/components/CocktailImage";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { PageTitle } from "@/components/AppNav";
+import { useRestaurants } from "@/components/MultiSelect";
+import { restaurantsServing, venuesServing } from "@/lib/assignments";
+import { courseOf, drinkType, menusOf } from "@/lib/cocktails";
 import { useViewAsVenue, ViewAsVenue } from "@/components/ViewAsVenue";
 import { meta } from "@/lib/meta";
 import { abvOf, costKnown, costOf, editsRecipes, missingFor, money, normalize, pct, setState, useAccess, useStore, useVenue } from "@/lib/store";
@@ -37,6 +40,11 @@ function Index() {
   const [onlyFavs, setOnlyFavs] = useState(false);
   const [coll, setColl] = useState("");
   const [sort, setSort] = useState("name");
+  const [type, setType] = useState("");
+  const [place, setPlace] = useState("");
+  // Head office editing the whole bar: which restaurants serve each drink, from the venues' menus.
+  const { restaurants, venues } = useRestaurants(edits);
+  const servedBy = (c: (typeof s.cocktails)[number]) => restaurantsServing(c, restaurants, venues).map((r) => r.id);
 
   const tags = [...new Set(s.cocktails.flatMap((c) => c.tags))].sort();
   const glasses = [...new Set(s.cocktails.map((c) => c.glass))].sort();
@@ -46,7 +54,10 @@ function Index() {
   let list = s.cocktails.filter((c) => {
     const t = q.toLowerCase();
     if (t && !(c.name.toLowerCase().includes(t) || c.ingredients.some((r) => r.name.toLowerCase().includes(t)))) return false;
-    if (section && c.section !== section) return false;
+    if (section && !menusOf(c).includes(section)) return false;
+    if (type && drinkType(c) !== type) return false;
+    if (edits && place === "none" && venuesServing(c, venues).length) return false;
+    if (edits && place && place !== "none" && !servedBy(c).includes(place)) return false;
     if (tag && !c.tags.includes(tag)) return false;
     if (glass && c.glass !== glass) return false;
     if (method && c.method !== method) return false;
@@ -78,7 +89,7 @@ function Index() {
         <button className={`chip ${section === "" ? "chip-on" : ""}`} onClick={() => setSection("")}>All ({s.cocktails.length})</button>
         {s.sections.map((m) => (
           <button key={m} className={`chip ${section === m ? "chip-on" : ""}`} onClick={() => setSection(m)}>
-            {m} ({s.cocktails.filter((c) => c.section === m).length})
+            {m} ({s.cocktails.filter((c) => menusOf(c).includes(m)).length})
           </button>
         ))}
         {edits && (
@@ -87,14 +98,22 @@ function Index() {
             <button className="chip" disabled={!newMenu.trim()}>+ Add</button>
           </form>
         )}
-        {edits && section && s.cocktails.every((c) => c.section !== section) && s.wines.every((w) => w.section !== section) && (
+        {edits && section && s.cocktails.every((c) => !menusOf(c).includes(section)) && s.wines.every((w) => w.section !== section) && (
           <button className="chip" onClick={() => { setState((st) => ({ sections: st.sections.filter((x) => x !== section) })); setSection(""); }}>Delete empty menu</button>
         )}
       </div>
 
       <div className="panel mb-6 space-y-4">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name or ingredient…" className="field w-full" />
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <select className="field" aria-label="Type" value={type} onChange={(e) => setType(e.target.value)}><option value="">All types</option><option value="aperitif">Aperitifs</option><option value="cocktail">Cocktails</option></select>
+          {edits && (
+            <select className="field" aria-label="Restaurant" value={place} onChange={(e) => setPlace(e.target.value)}>
+              <option value="">All restaurants</option>
+              {restaurants.map((r) => <option key={r.id} value={r.id}>Served at {r.name}</option>)}
+              <option value="none">Not served at any venue</option>
+            </select>
+          )}
           <select className="field" value={tag} onChange={(e) => setTag(e.target.value)}><option value="">All tags</option>{tags.map((t) => <option key={t}>{t}</option>)}</select>
           <select className="field" value={glass} onChange={(e) => setGlass(e.target.value)}><option value="">All glasses</option>{glasses.map((t) => <option key={t}>{t}</option>)}</select>
           <select className="field" value={method} onChange={(e) => setMethod(e.target.value)}><option value="">All methods</option>{methods.map((t) => <option key={t}>{t}</option>)}</select>
@@ -121,10 +140,11 @@ function Index() {
                 <h2 className="font-display text-2xl">{c.name}</h2>
                 {s.favs.includes(c.id) && <span className="text-primary">★</span>}
               </div>
-              <p className="label mt-1">{[c.method, c.glass, pct(abvOf(c, s)), money(costKnown(c, s) ? costOf(c, s) : null, s)].filter(Boolean).join(" · ")}</p>
+              <p className="label mt-1">{[courseOf(c), c.method, c.glass, pct(abvOf(c, s)), money(costKnown(c, s) ? costOf(c, s) : null, s)].filter(Boolean).join(" · ")}</p>
               <p className="mt-3 text-sm text-muted-foreground">{c.ingredients.map((x) => x.name).join(", ")}</p>
               <div className="mt-3 flex items-center justify-between text-xs">
                 <span className={miss.length ? "text-muted-foreground" : "text-primary"}>{miss.length ? `Missing ${miss.length}` : "Ready to mix"}</span>
+                {edits && venues.length > 0 && !venuesServing(c, venues).length && <span className="text-destructive">Not served anywhere</span>}
                 {r ? <span className="text-primary">{"★".repeat(r)}</span> : null}
               </div>
             </Link>

@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { CocktailImage } from "@/components/CocktailImage";
+import type { CustomerDrink } from "@/lib/venue";
 import { getPublicMenu } from "@/lib/venues.functions";
 
 export const Route = createFileRoute("/m/$token")({
@@ -25,11 +26,28 @@ function Unavailable() {
   return <main className="flex min-h-screen items-center justify-center px-6 text-center"><div><h1 className="font-display text-4xl">Menu unavailable</h1><p className="mt-3 text-muted-foreground">This menu link is no longer active. Please ask a member of staff.</p></div></main>;
 }
 
+/** Drinks grouped by menu, then by course, keeping the server's menu order. */
+function groups(drinks: CustomerDrink[]) {
+  const out: { section: string; courses: { course: string | null; drinks: CustomerDrink[] }[] }[] = [];
+  for (const d of drinks) {
+    let g = out.at(-1);
+    if (!g || g.section !== d.section) out.push((g = { section: d.section, courses: [] }));
+    let c = g.courses.at(-1);
+    if (!c || c.course !== d.course) g.courses.push((c = { course: d.course, drinks: [] }));
+    c.drinks.push(d);
+  }
+  return out;
+}
+
 function CustomerMenu() {
   const m = Route.useLoaderData();
   const [section, setSection] = useState("");
+  const [showNonAlc, setShowNonAlc] = useState(true);
   if (!m) return <Unavailable />;
-  const drinks = m.drinks.filter((d) => !section || d.section === section);
+  const hasNonAlc = m.drinks.some((d) => d.nonAlcoholic);
+  const inSection = m.drinks.filter((d) => !section || d.section === section);
+  const drinks = inSection.filter((d) => showNonAlc || !d.nonAlcoholic);
+  const showSections = new Set(drinks.map((d) => d.section)).size > 1;
   return (
     <main className="mx-auto max-w-2xl px-4 pb-16 pt-10">
       <header className="text-center">
@@ -42,19 +60,40 @@ function CustomerMenu() {
           {m.sections.map((s) => <button key={s} className={`chip ${section === s ? "chip-on" : ""}`} onClick={() => setSection(s)}>{s}</button>)}
         </nav>
       )}
-      <ul className="mt-8 space-y-4">
-        {drinks.map((d) => (
-          <li key={d.id} className="panel flex gap-4 p-3">
-            <CocktailImage c={d} src={d.imageUrl ?? null} className="h-24 w-24 shrink-0" />
-            <div className="min-w-0">
-              <h2 className="font-display text-2xl">{d.name}</h2>
-              <p className="label mt-1">{d.glass} glass · {d.method}</p>
-              <p className="mt-2 text-sm text-muted-foreground">{d.ingredients.join(", ")}{d.garnish ? ` · garnish: ${d.garnish}` : ""}</p>
-            </div>
-          </li>
+      {hasNonAlc && (
+        <div className="mt-3 flex justify-center">
+          <button className={`chip ${showNonAlc ? "chip-on" : ""}`} aria-pressed={showNonAlc} onClick={() => setShowNonAlc(!showNonAlc)}>
+            {showNonAlc ? "✓ Non-alcoholic drinks shown" : "Non-alcoholic drinks hidden"}
+          </button>
+        </div>
+      )}
+      <div className="mt-8 space-y-10">
+        {groups(drinks).map((g) => (
+          <section key={g.section} className="space-y-6">
+            {showSections && <h2 className="text-center font-display text-3xl text-primary">{g.section}</h2>}
+            {g.courses.map((c) => (
+              <div key={c.course ?? ""}>
+                {c.course && <h3 className="label mb-3 text-primary">{c.course}</h3>}
+                {!c.course && g.courses.length > 1 && <h3 className="label mb-3 text-primary">More drinks</h3>}
+                <ul className="space-y-4">
+                  {c.drinks.map((d) => (
+                    <li key={d.id} className="panel flex gap-4 p-3">
+                      <CocktailImage c={d} src={d.imageUrl ?? null} className="h-24 w-24 shrink-0" />
+                      <div className="min-w-0">
+                        <h4 className="font-display text-2xl">{d.name}</h4>
+                        {d.nonAlcoholic && <p className="label mt-1 text-primary">Non-alcoholic</p>}
+                        <p className="label mt-1">{d.glass} glass · {d.method}</p>
+                        <p className="mt-2 text-sm text-muted-foreground">{d.ingredients.join(", ")}{d.garnish ? ` · garnish: ${d.garnish}` : ""}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </section>
         ))}
-        {drinks.length === 0 && <p className="text-center text-muted-foreground">No drinks on the menu right now.</p>}
-      </ul>
+        {drinks.length === 0 && <p className="text-center text-muted-foreground">{inSection.length ? "No alcoholic drinks on this menu." : "No drinks on the menu right now."}</p>}
+      </div>
     </main>
   );
 }

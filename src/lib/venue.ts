@@ -1,4 +1,5 @@
 import type { State } from "./store";
+import { APERITIFS, courseOf, isNonAlcoholic, menuOrder, sectionsAt, servesAt } from "./cocktails";
 import { can, ROLES, type Role } from "./permissions";
 import type { VenueStock } from "./stock";
 import { poursAt, STOCK_WINES, wineLabel, wineOrigin } from "./wines";
@@ -16,9 +17,10 @@ export const venueLocation = (name: string) => name.replace(/^Six by Nico\s+/i, 
  *  the wines poured at its site or held on its own stock list, and that stock list. Prices and ingredient suppliers and item codes only when opts.costs is true.
  *  s.ingredients and opts.stock come from the venue's own inventory records (see loadInventory); a stock wine shows only when its item is active on that list.
  *  Supplier names on recipe lines stay visible to every role. */
-export function venueView(s: State, menus: string[], venue?: { id: string; name: string }, opts: { costs?: boolean; stock?: VenueStock | null } = {}): State {
+export function venueView(s: State, menus: string[], venue?: { id: string; name: string }, opts: { costs?: boolean; stock?: VenueStock | null; organisationId?: string | null | undefined } = {}): State {
   const costs = opts.costs === true;
-  const cocktails = s.cocktails.filter((c) => menus.includes(c.section || "Classics"));
+  // Which drinks: servesAt (its menus and, when limited, its restaurants). A drink limited to some restaurants needs the venue's organisation.
+  const cocktails = s.cocktails.filter((c) => servesAt(c, { menus, organisationId: opts.organisationId }));
   const used = new Set(cocktails.flatMap((c) => c.ingredients.map((r) => r.name)));
   const own = venue ? (opts.stock ?? null) : null;
   const held = new Set(own?.rows.map((r) => r.name) ?? []);
@@ -89,13 +91,18 @@ export function requestItemName(line: RequestItem, s: State): string | null {
 }
 
 /** What a customer scanning a venue's QR code may see: names, glass, ingredients and photo. No prices, costs or stock. */
-export type CustomerDrink = { id: string; name: string; section: string; glass: string; method: string; garnish: string; ingredients: string[]; image?: string | undefined; imageUrl?: string | undefined };
-export function customerMenu(s: State, menus: string[]): { sections: string[]; drinks: CustomerDrink[] } {
-  const v = venueView(s, menus);
+/** course: from the drink's tags (courseOf), null when the source gives none. Drinks come in menu order (menuOrder). */
+export type CustomerDrink = { id: string; name: string; section: string; course: string | null; nonAlcoholic: boolean; glass: string; method: string; garnish: string; ingredients: string[]; image?: string | undefined; imageUrl?: string | undefined };
+/** A drink on two of the venue's menus is listed under each; an aperitif served by restaurant (not on any of the venue's menus) under Aperitifs, first. */
+export function customerMenu(s: State, menus: string[], organisationId?: string | null): { sections: string[]; drinks: CustomerDrink[] } {
+  const v = venueView(s, menus, undefined, { organisationId });
+  const placed = v.cocktails.flatMap((c) => sectionsAt(c, { menus, organisationId }).map((section) => ({ ...c, section })));
+  const sections = placed.some((c) => c.section === APERITIFS) ? [APERITIFS, ...v.sections] : v.sections;
+  const drinks = menuOrder(placed, sections);
   return {
-    sections: v.sections,
-    drinks: v.cocktails.map((c) => ({
-      id: c.id, name: c.name, section: c.section || "Classics", glass: c.glass, method: c.method, garnish: c.garnish ?? "",
+    sections,
+    drinks: drinks.map((c) => ({
+      id: c.id, name: c.name, section: c.section, course: courseOf(c), nonAlcoholic: isNonAlcoholic(c), glass: c.glass, method: c.method, garnish: c.garnish ?? "",
       ingredients: c.ingredients.filter((r) => !r.optional).map((r) => r.name), image: c.image,
     })),
   };

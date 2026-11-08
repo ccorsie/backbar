@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { PageTitle } from "@/components/AppNav";
+import { courseOf, isNonAlcoholic, menuOrder } from "@/lib/cocktails";
 import { meta } from "@/lib/meta";
 import { costKnown, costOf, money, setState, useStore } from "@/lib/store";
 
@@ -14,6 +15,7 @@ function Menu() {
   const s = useStore();
   const [target, setTarget] = useState(20);
   const [preview, setPreview] = useState(false);
+  const [showNonAlc, setShowNonAlc] = useState(true);
   if (!isAdmin) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Only the bar admin can manage the price list.</p></main>;
   const items = s.menu.map((m) => ({ ...m, c: s.cocktails.find((x) => x.id === m.cocktailId)! })).filter((m) => m.c);
 
@@ -22,21 +24,43 @@ function Menu() {
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" })); a.download = "menu.csv"; a.click();
   };
 
-  if (preview) return (
-    <main className="mx-auto max-w-2xl px-5 py-16 text-center">
-      <button className="no-print btn-ghost mb-8" onClick={() => setPreview(false)}>← Back to editing</button>
-      <h1 className="font-display text-6xl text-primary">{s.menuName}</h1>
-      <div className="mt-12 space-y-8">
-        {items.map((m) => (
-          <div key={m.cocktailId}>
-            <div className="flex items-baseline gap-3"><h2 className="font-display text-3xl">{m.c.name}</h2><span className="flex-1 border-b border-dotted border-border" /><span className="font-display text-2xl text-primary">{s.currency}{m.price}</span></div>
-            <p className="mt-1 text-left text-sm text-muted-foreground">{m.c.ingredients.map((r) => r.name).join(" · ")}</p>
-          </div>
-        ))}
-      </div>
-      <button className="no-print btn mt-12" onClick={() => window.print()}>Print menu</button>
-    </main>
-  );
+  if (preview) {
+    // The printed menu runs in menu order: by menu, then course (aperitifs first), alcoholic before non-alcoholic.
+    const ordered = menuOrder(items.map((m) => ({ ...m, tags: m.c.tags, section: m.c.section || "Classics" })), s.sections)
+      .filter((m) => showNonAlc || !isNonAlcoholic(m.c));
+    const hasNonAlc = items.some((m) => isNonAlcoholic(m.c));
+    const manySections = new Set(ordered.map((m) => m.section)).size > 1;
+    return (
+      <main className="mx-auto max-w-2xl px-5 py-16 text-center">
+        <div className="no-print mb-8 flex flex-wrap justify-center gap-2">
+          <button className="btn-ghost" onClick={() => setPreview(false)}>← Back to editing</button>
+          {hasNonAlc && (
+            <button className={`chip ${showNonAlc ? "chip-on" : ""}`} aria-pressed={showNonAlc} onClick={() => setShowNonAlc(!showNonAlc)}>
+              {showNonAlc ? "✓ Non-alcoholic drinks shown" : "Non-alcoholic drinks hidden"}
+            </button>
+          )}
+        </div>
+        <h1 className="font-display text-6xl text-primary">{s.menuName}</h1>
+        <div className="mt-12 space-y-8">
+          {ordered.map((m, i) => {
+            const prev = ordered[i - 1];
+            const course = courseOf(m.c);
+            const newSection = !prev || prev.section !== m.section;
+            const newCourse = newSection || courseOf(prev?.c ?? { tags: [] }) !== course;
+            return (
+              <div key={m.cocktailId}>
+                {manySections && newSection && <h2 className="mb-4 font-display text-4xl text-primary">{m.section}</h2>}
+                {newCourse && course && <p className="label mb-3 text-primary">{course}</p>}
+                <div className="flex items-baseline gap-3"><h3 className="font-display text-3xl">{m.c.name}</h3><span className="flex-1 border-b border-dotted border-border" /><span className="font-display text-2xl text-primary">{s.currency}{m.price}</span></div>
+                <p className="mt-1 text-left text-sm text-muted-foreground">{m.c.ingredients.map((r) => r.name).join(" · ")}</p>
+              </div>
+            );
+          })}
+        </div>
+        <button className="no-print btn mt-12" onClick={() => window.print()}>Print menu</button>
+      </main>
+    );
+  }
 
   return (
     <main className="mx-auto max-w-4xl px-5 py-10">

@@ -1,4 +1,4 @@
-import type { Cocktail, Ingredient } from "./cocktails";
+import { menusOf, type Cocktail, type Ingredient } from "./cocktails";
 import { stockValue } from "./stock";
 
 // Pure inventory helpers, shared by the server layer and the pages. No database, no browser.
@@ -63,7 +63,7 @@ export const recipesUsing = (cocktails: readonly Cocktail[], name: string) => co
 export function menuIngredientNames(cocktails: readonly Cocktail[], menus?: readonly string[]): string[] {
   const seen = new Map<string, string>();
   for (const c of cocktails) {
-    if (menus && !menus.includes(c.section || "Classics")) continue;
+    if (menus && !menusOf(c).some((m) => menus.includes(m))) continue;
     for (const r of c.ingredients) { const k = normName(r.name); if (k && !seen.has(k)) seen.set(k, r.name.trim().replace(/\s+/g, " ")); }
   }
   return [...seen.values()];

@@ -8,11 +8,14 @@ import { assertCanSubmit, customerMenu, myRole, requestItemName, snapshotBasket,
 
 // The handler logic behind venues.functions.ts, which stays a thin wrapper. Server only.
 
+/** organisation_id decides which drinks limited to some restaurants (Cocktail.brands) the venue serves. */
+type Venue = { id: string; name: string; menus: string[]; organisation_id: string | null };
+
 async function myVenue(supabase: any) {
   const { data: id } = await supabase.rpc("my_venue_id");
   if (!id) return null;
-  const { data } = await supabase.from("venues").select("id, name, menus").eq("id", id).maybeSingle();
-  return data as { id: string; name: string; menus: string[] } | null;
+  const { data } = await supabase.from("venues").select("id, name, menus, organisation_id").eq("id", id).maybeSingle();
+  return data as Venue | null;
 }
 /** Recipes, menus and wines from bar_state. Its old ingredients and stock, if still there, are ignored. */
 async function loadState(): Promise<State> {
@@ -20,9 +23,9 @@ async function loadState(): Promise<State> {
   return fromDocument((data?.data ?? {}) as Record<string, unknown>);
 }
 /** A venue's view: bar_state for recipes, and its own inventory records (read through the caller's client, so row-level security decides costs) for ingredients and stock. */
-async function viewFor(ctx: AuthContext, role: Role, venue: { id: string; name: string; menus: string[] }, costs: boolean): Promise<State> {
+async function viewFor(ctx: AuthContext, role: Role, venue: Venue, costs: boolean): Promise<State> {
   const [s, inv] = await Promise.all([loadState(), loadInventory(ctx.supabase, role, venue.id)]);
-  return venueView({ ...s, ingredients: inv.ingredients }, venue.menus, venue, { costs, stock: inv.stock });
+  return venueView({ ...s, ingredients: inv.ingredients }, venue.menus, venue, { costs, stock: inv.stock, organisationId: venue.organisation_id });
 }
 
 /** Swap private photo paths for signed links (valid a day) so venues and customers can load them. */
@@ -36,19 +39,19 @@ async function signImages<T extends { image?: string | undefined; imageUrl?: str
 
 /** Public customer menu behind a venue's QR code. Only active, non-deleted venues; only safe fields. */
 export async function publicMenu(token: string) {
-  const { data: v } = await supabaseAdmin.from("venues").select("name, menus, active, deleted_at").eq("public_token", token).maybeSingle();
+  const { data: v } = await supabaseAdmin.from("venues").select("name, menus, organisation_id, active, deleted_at").eq("public_token", token).maybeSingle();
   if (!v || !v.active || v.deleted_at) return null;
-  const m = customerMenu(await loadState(), v.menus);
+  const m = customerMenu(await loadState(), v.menus, v.organisation_id);
   return { venue: v.name, sections: m.sections, drinks: await signImages(m.drinks) };
 }
 
 /** Head office (anyVenue) only: a venue it names, if it exists and isn't deleted. Staff never get another venue this way. */
 async function chosenVenue(ctx: AuthContext, role: Role, venueId: string) {
   if (!can(role, "anyVenue")) throw new Error("Only head office can choose a venue.");
-  const { data, error } = await ctx.supabase.from("venues").select("id, name, menus, active").eq("id", venueId).is("deleted_at", null).maybeSingle();
+  const { data, error } = await ctx.supabase.from("venues").select("id, name, menus, organisation_id, active").eq("id", venueId).is("deleted_at", null).maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) throw new Error("That venue wasn't found. Choose another.");
-  return data as { id: string; name: string; menus: string[]; active: boolean };
+  return data as Venue & { active: boolean };
 }
 
 /** Venue users get only their own menus, worked out on the server. Head office may name a venue (venueId) to see exactly what that venue's staff see

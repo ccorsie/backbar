@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { meta } from "@/lib/meta";
-import { fmtAmount } from "@/lib/cocktails";
+import { fmtAmount, menusOf } from "@/lib/cocktails";
 import { CocktailImage } from "@/components/CocktailImage";
 import { deleteCocktailImage } from "@/lib/images";
 import { BATCH_LITRES, editsRecipes, servingScale, type Serving, useAccess, abvOf, costKnown, costOf, hasIngredient, hasTbc, missingFor, money, pct, setState, toggleIn, toMarkdown, useStore, volumeOf } from "@/lib/store";
@@ -47,7 +47,7 @@ function Detail() {
         <CocktailImage c={c} className="aspect-square w-full max-w-56" />
         <div className="flex-1">
           <h1 className="font-display text-5xl md:text-6xl">{c.name}</h1>
-          <p className="label mt-2">{[`${c.section} menu`, c.method, c.glass, c.tags.join(", ")].filter(Boolean).join(" · ")}</p>
+          <p className="label mt-2">{[`${menusOf(c).join(", ")} ${menusOf(c).length > 1 ? "menus" : "menu"}`, c.method, c.glass, c.tags.join(", ")].filter(Boolean).join(" · ")}</p>
         </div>
         <div className="no-print flex gap-1 text-2xl">
           {[1, 2, 3, 4, 5].map((n) => (

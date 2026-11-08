@@ -82,3 +82,38 @@ describe("Six by Nico access", () => {
     expect(json).not.toMatch(/supplier|Tan&ns|price|cost|specNote|source/i);
   });
 });
+
+import { courseOf, isNonAlcoholic, menuOrder } from "@/lib/cocktails";
+describe("courses and non-alcoholic drinks", () => {
+  it("courses come only from the tags, never invented", () => {
+    expect(courseOf(find("Negroni"))).toBe("Aperitif");
+    expect(courseOf(find("Strawberry Milkshake"))).toBe("Aperitif");
+    expect(courseOf(find("Chip N Dip"))).toBe("Cocktail 4");
+    expect(courseOf(find("Apple Cider Spritz"))).toBeNull();
+    expect(courseOf(find("S-Pear Scrooge"))).toBeNull();
+  });
+  it("only drinks tagged non-alcoholic count as non-alcoholic", () => {
+    expect(isNonAlcoholic(find("Chip N Dip (Non-Alc)"))).toBe(true);
+    expect(isNonAlcoholic(find("Chip N Dip"))).toBe(false);
+    expect(seed.cocktails.filter(isNonAlcoholic)).toHaveLength(10);
+  });
+  it("the customer menu runs aperitifs first, then courses in order, alcoholic before non-alcoholic", () => {
+    const gp = customerMenu(bar, ["Guilty Pleasures"]).drinks;
+    expect(gp.map((d) => d.name)).toEqual([
+      "Blueberry Pancake", "Strawberry Milkshake",
+      "Cold Pizza", "Cold Pizza (Non-Alc)", "Cherry Cola", "Cherry Cola (Non-Alc)", "Fanta Limon", "Fanta Limon (Non-Alc)",
+      "Chip N Dip", "Chip N Dip (Non-Alc)", "Banana Bread Espresso Martini", "Banana Bread Espresso Martini (Non-Alc)",
+    ]);
+    expect(gp.filter((d) => d.nonAlcoholic)).toHaveLength(5);
+  });
+  it("drinks with no course go after the courses, and menus keep their order", () => {
+    const all = customerMenu(bar, seed.venue.menus).drinks;
+    const amm = all.filter((d) => d.section === "American Murder Mystery");
+    expect(amm.slice(-3).map((d) => [d.name, d.course])).toEqual([["Apple Cider Spritz", null], ["$5 Milkshake", null], ["Blueberry Pancake", null]]);
+    expect([...new Set(all.map((d) => d.section))]).toEqual(seed.venue.menus);
+  });
+  it("menuOrder keeps the given order among equals", () => {
+    const xs = [{ tags: ["b"], section: "A" }, { tags: ["a"], section: "A" }];
+    expect(menuOrder(xs, ["A"])).toEqual(xs);
+  });
+});

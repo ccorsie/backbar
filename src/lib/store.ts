@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { unitMl, type Cocktail, type Ingredient } from "./cocktails";
+import { menusOf, unitMl, type Cocktail, type Ingredient } from "./cocktails";
 import { initialState } from "./initial-state";
 import { announceBarChange } from "./live";
 import type { VenueStock } from "./stock";
@@ -46,9 +46,10 @@ export const hasPendingSave = () => pendingSave;
 /** Fill in fields added in later versions so older saved data keeps working. */
 export function normalize(raw: Partial<State>): State {
   const merged = { ...initialState, ...raw };
-  const cocktails = merged.cocktails.map((c) => ({ ...c, section: c.section || "Classics" }));
+  // A drink on several menus keeps its first as section, so anything showing one menu still works.
+  const cocktails = merged.cocktails.map((c) => ({ ...c, section: c.menus?.length ? menusOf(c)[0] : c.section || "Classics" }));
   const wines = (merged.wines ?? []).map((w) => ({ ...w, section: w.section || "Classics" }));
-  const sections = [...new Set([...(merged.sections ?? []), ...cocktails.map((c) => c.section!), ...wines.map((w) => w.section!).filter((x) => x !== STOCK_WINES)])];
+  const sections = [...new Set([...(merged.sections ?? []), ...cocktails.flatMap((c) => menusOf(c)), ...wines.map((w) => w.section!).filter((x) => x !== STOCK_WINES)])];
   const { stock: _old, ...rest } = { ...merged, cocktails, wines, sections: sections.length ? sections : ["Classics"] } as State & { stock?: unknown };
   return rest;
 }
@@ -125,13 +126,22 @@ export function setState(fn: (s: State) => Partial<State>) {
   emit();
   clearTimeout(saveTimer);
   pendingSave = true;
-  saveTimer = setTimeout(async () => {
-    // Never ingredients or stock: they live in the inventory records.
-    const { error } = await supabase.rpc("save_bar_state", { _data: toDocument(state) as never });
-    pendingSave = false;
-    if (error) toast.error("Couldn't save changes", { description: error.message });
-    else void announceBarChange();
-  }, 600);
+  saveTimer = setTimeout(() => void writeBar(), 600);
+}
+
+async function writeBar(): Promise<boolean> {
+  // Never ingredients or stock: they live in the inventory records.
+  const { error } = await supabase.rpc("save_bar_state", { _data: toDocument(state) as never });
+  pendingSave = false;
+  if (error) { toast.error("Couldn't save changes", { description: error.message }); return false; }
+  void announceBarChange();
+  return true;
+}
+/** Saves a waiting edit now instead of after the usual short delay, so a page can say whether it was saved. True when nothing is waiting. */
+export async function saveNow(): Promise<boolean> {
+  if (!pendingSave) return true;
+  clearTimeout(saveTimer);
+  return writeBar();
 }
 
 const sub = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };

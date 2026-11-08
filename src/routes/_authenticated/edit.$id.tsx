@@ -1,12 +1,14 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { PageTitle } from "@/components/AppNav";
 import { meta } from "@/lib/meta";
 import { toast } from "sonner";
-import { GLASSES, type Cocktail, type RecipeIngredient, type Unit } from "@/lib/cocktails";
+import { courseNumber, drinkType, GLASSES, menusOf, otherTags, withType, type Cocktail, type DrinkType, type RecipeIngredient, type Unit } from "@/lib/cocktails";
+import { checkAssignments, restaurantsServing, venuesServing } from "@/lib/assignments";
+import { MultiSelect, useRestaurants } from "@/components/MultiSelect";
 import { deleteCocktailImage, uploadCocktailImage } from "@/lib/images";
 import { CocktailImage } from "@/components/CocktailImage";
-import { editsRecipes, refreshIngredients, setState, slug, useAccess, useStore } from "@/lib/store";
+import { editsRecipes, refreshIngredients, saveNow, setState, slug, useAccess, useStore } from "@/lib/store";
 import { useServerFn } from "@tanstack/react-start";
 import { addLibraryIngredients } from "@/lib/inventory.functions";
 import { resolveRecipeLines } from "@/lib/inventory";
@@ -27,7 +29,23 @@ function Editor() {
   const nav = useNavigate();
   const existing = s.cocktails.find((c) => c.id === id);
   const [c, setC] = useState<Cocktail>(existing ?? { id: "", name: "", glass: "Coupe", method: "Shake", tags: [], ingredients: [{ name: "", amount: 30, unit: "ml" }], steps: "", custom: true, section: search.section ?? s.sections[0] ?? "Classics" });
-  const [tags, setTags] = useState(c.tags.join(", "));
+  const [tags, setTags] = useState(otherTags(c.tags).join(", "));
+  // Where it belongs. The menus are kept while it's an aperitif (not used then), so switching back restores them.
+  const [type, setType] = useState<DrinkType>(drinkType(c));
+  const [course, setCourse] = useState<number | null>(courseNumber(c));
+  const [menus, setMenus] = useState<string[]>(menusOf(c));
+  const [brands, setBrands] = useState<string[] | undefined>(c.brands);
+  const [prefilled, setPrefilled] = useState(false);
+  const { q: places, restaurants, venues } = useRestaurants(editsRecipes(access));
+  const placement = { tags: withType(c.tags, type, course), menus, section: menus[0] ?? "", brands };
+  const check = useMemo(() => checkAssignments(placement, restaurants, venues), [JSON.stringify(placement), restaurants, venues]); // eslint-disable-line react-hooks/exhaustive-deps
+  const serving = venuesServing(placement, venues);
+  // An aperitif is chosen by restaurant. One with none chosen yet starts with the restaurants serving it today (through its menus), so saving it changes nothing.
+  useEffect(() => {
+    if (type !== "aperitif" || brands || !places.data) return;
+    setBrands(restaurantsServing({ ...placement, brands: undefined, tags: [] }, restaurants, venues).map((r) => r.id));
+    setPrefilled(true);
+  }, [type, brands, places.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const [preview, setPreview] = useState<string | null | undefined>(undefined);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -58,11 +76,21 @@ function Editor() {
     }
     let newId = existing?.id ?? slug(c.name);
     if (!existing) while (s.cocktails.some((x) => x.id === newId)) newId += "-1";
-    const final: Cocktail = { ...c, id: newId, ingredients: ings, tags: tags.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean) };
+    const typed = tags.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
+    const { menus: _m, brands: _b, ...base } = c;
+    const final: Cocktail = {
+      ...base, id: newId, ingredients: ings, tags: withType(typed, type, course), section: menus[0] ?? "Classics",
+      ...(menus.length > 1 ? { menus } : {}), ...(brands ? { brands } : {}),
+    };
     setState((st) => ({
       cocktails: existing ? st.cocktails.map((x) => (x.id === id ? final : x)) : [...st.cocktails, final],
     }));
+    setSaving(true);
+    const saved = await saveNow();
+    setSaving(false);
+    if (!saved) return; // the store has said why; stay here so it can be saved again
     if (existing?.image && existing.image !== final.image) deleteCocktailImage(existing.image);
+    toast.success(`${final.name} saved`, { description: serving.length ? `Served at ${serving.length} venue${serving.length === 1 ? "" : "s"}.` : "Not served at any venue yet." });
     nav({ to: "/cocktails/$id", params: { id: newId } });
   };
 
@@ -74,9 +102,52 @@ function Editor() {
       <datalist id="ings">{s.ingredients.map((x) => <option key={x.name} value={x.name} />)}</datalist>
       <div className="panel space-y-4">
         <label className="block"><span className="label">Name</span><input className="field mt-1 w-full" value={c.name} onChange={(e) => setC({ ...c, name: e.target.value })} /></label>
-        <label className="block"><span className="label">Menu</span>
-          <select className="field mt-1 w-full" value={c.section} onChange={(e) => setC({ ...c, section: e.target.value })}>{s.sections.map((m) => <option key={m}>{m}</option>)}</select>
-        </label>
+        <fieldset className="space-y-4 rounded-md border border-border p-4">
+          <legend className="label px-1">Where it belongs</legend>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block"><span className="label">Type</span>
+              <select className="field mt-1 w-full" value={type} onChange={(e) => setType(e.target.value as DrinkType)}>
+                <option value="cocktail">Cocktail</option><option value="aperitif">Aperitif</option>
+              </select>
+            </label>
+            {type === "cocktail" && (
+              <label className="block"><span className="label">Course</span>
+                <select className="field mt-1 w-full" value={course ?? ""} onChange={(e) => setCourse(e.target.value ? +e.target.value : null)}>
+                  <option value="">No numbered course</option>
+                  {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>Cocktail {n}</option>)}
+                </select>
+              </label>
+            )}
+          </div>
+          {type === "cocktail" ? (
+            <div><span className="label">Menus</span>
+              <MultiSelect label="Menus" options={s.sections.map((m) => ({ value: m, label: m }))} value={menus} onChange={setMenus} placeholder="Choose menus…" empty="No menu matches." />
+            </div>
+          ) : (
+            <p className="rounded-md bg-muted/40 p-3 text-sm text-muted-foreground">
+              Aperitifs aren't placed on cocktail menus: every venue of the restaurants below serves it, at the top of the menu.
+              {menus.length > 0 && <> Its menus (<span className="text-foreground">{menus.join(", ")}</span>) are kept and come back if you switch it to Cocktail.</>}
+            </p>
+          )}
+          <div>
+            <span className="label">Restaurants</span>
+            {type === "cocktail" && (
+              <label className="mt-1 flex items-center gap-2 text-sm"><input type="checkbox" className="accent-primary" checked={!brands} onChange={(e) => { setBrands(e.target.checked ? undefined : restaurants.map((r) => r.id)); setPrefilled(false); }} />All restaurants with these menus, including ones added later</label>
+            )}
+            {(brands || type === "aperitif") && (
+              <MultiSelect label="Restaurants" options={restaurants.map((r) => ({ value: r.id, label: r.name, hint: `${venues.filter((v) => v.organisationId === r.id && v.active).length} venues` }))}
+                value={brands ?? []} onChange={(v) => { setBrands(v); setPrefilled(false); }} placeholder={places.isLoading ? "Loading restaurants…" : "Choose restaurants…"} empty="No restaurant matches." disabled={!places.data} />
+            )}
+            {places.error && <p className="mt-1 text-xs text-destructive">Couldn't load restaurants: {(places.error as Error).message}</p>}
+            {prefilled && <p className="mt-1 text-xs text-muted-foreground">Filled in from the restaurants serving it today.</p>}
+          </div>
+          <p className="text-sm" aria-live="polite">
+            <span className="label">Served at now </span>
+            {places.data ? (serving.length ? serving.map((v) => v.name).join(", ") : <span className="text-muted-foreground">no venue yet</span>) : <span className="text-muted-foreground">…</span>}
+          </p>
+          {check.errors.map((e) => <p key={e} className="text-sm text-destructive">{e}</p>)}
+          {check.warnings.map((w) => <p key={w} className="text-xs text-primary">{w}</p>)}
+        </fieldset>
         <div>
           <span className="label">Photo</span>
           <div className="mt-1 flex items-center gap-4">
@@ -93,7 +164,7 @@ function Editor() {
         <label className="block"><span className="label">Method</span>
           <select className="field mt-1 w-full" value={c.method} onChange={(e) => setC({ ...c, method: e.target.value })}>{["Shake", "Stir", "Build", "Blend", "Throw"].map((m) => <option key={m}>{m}</option>)}</select>
         </label>
-        <label className="block"><span className="label">Tags (comma separated)</span><input className="field mt-1 w-full" value={tags} onChange={(e) => setTags(e.target.value)} /></label>
+        <label className="block"><span className="label">Other tags (comma separated)</span><input className="field mt-1 w-full" value={tags} onChange={(e) => setTags(e.target.value)} /></label>
         <div>
           <span className="label">Ingredients</span>
           <div className="mt-1 space-y-2">
@@ -115,7 +186,7 @@ function Editor() {
           <datalist id="glasses">{GLASSES.map((g) => <option key={g} value={g} />)}</datalist>
         </label>
         <label className="block"><span className="label">Garnish</span><input className="field mt-1 w-full" value={c.garnish ?? ""} onChange={(e) => setC({ ...c, garnish: e.target.value })} /></label>
-        <button className="btn w-full" disabled={!c.name.trim() || uploading || saving} onClick={save}>{saving ? "Saving…" : "Save cocktail"}</button>
+        <button className="btn w-full" disabled={!c.name.trim() || uploading || saving || check.errors.length > 0} onClick={save}>{saving ? "Saving…" : "Save cocktail"}</button>
       </div>
     </main>
   );

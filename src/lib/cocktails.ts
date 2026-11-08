@@ -19,7 +19,12 @@ export type Cocktail = {
   steps: string;
   garnish?: string;
   custom?: boolean;
-  section?: string;
+  /** The drink's first menu, kept for everything that shows one menu. Always menusOf(c)[0]. */
+  section?: string | undefined;
+  /** Every menu the drink is on. Missing = just section (drinks saved before menus could be several). */
+  menus?: string[] | undefined;
+  /** Organisation ids of the restaurants (brands) that may serve it. Missing = every restaurant, as before. */
+  brands?: string[] | undefined;
   /** Storage path of the uploaded photo (private bucket). */
   image?: string | undefined;
   /** Short-lived signed link, added by the server for venue/customer views. */
@@ -127,4 +132,87 @@ export function fmtAmount(r: RecipeIngredient, scale = 1) {
   const n = Math.round(r.amount * scale * 10) / 10;
   if (r.unit === "ml") return `${n} ml`;
   return `${n} ${n === 1 ? r.unit : plural[r.unit] ?? `${r.unit}s`}`;
+}
+
+/** A drink's course on a tasting menu, read only from its tags: "aperitif" or "cocktail <n>".
+ *  null = the source gives no course, so none is invented. */
+export function courseOf(c: Pick<Cocktail, "tags">): string | null {
+  for (const t of c.tags) {
+    const tag = t.trim().toLowerCase();
+    if (tag === "aperitif") return "Aperitif";
+    const n = /^cocktail\s+(\d+)$/.exec(tag);
+    if (n) return `Cocktail ${Number(n[1])}`;
+  }
+  return null;
+}
+
+/** Aperitifs first, then the numbered courses in order, then drinks with no course. */
+export function courseRank(course: string | null): number {
+  if (course === "Aperitif") return 0;
+  const n = course ? /^Cocktail (\d+)$/.exec(course) : null;
+  return n ? Number(n[1]) : Number.MAX_SAFE_INTEGER;
+}
+
+const NON_ALC_TAGS = new Set(["non-alcoholic", "non-alc", "alcohol-free", "mocktail"]);
+/** Tagged as non-alcoholic in the source. A drink isn't treated as one just because its ABV is unknown. */
+export function isNonAlcoholic(c: Pick<Cocktail, "tags">): boolean {
+  return c.tags.some((t) => NON_ALC_TAGS.has(t.trim().toLowerCase()));
+}
+
+/** Menu order: by menu (in the order given), then course, then each alcoholic drink before its
+ *  non-alcoholic version; otherwise the drinks keep the order they were given in. */
+export function menuOrder<T extends Pick<Cocktail, "tags"> & { section?: string | undefined }>(drinks: T[], sections: string[] = []): T[] {
+  const sec = (d: T) => { const i = sections.indexOf(d.section ?? ""); return i < 0 ? sections.length : i; };
+  return drinks
+    .map((d, i) => ({ d, i }))
+    .sort((a, b) => sec(a.d) - sec(b.d) || courseRank(courseOf(a.d)) - courseRank(courseOf(b.d)) || Number(isNonAlcoholic(a.d)) - Number(isNonAlcoholic(b.d)) || a.i - b.i)
+    .map((x) => x.d);
+}
+
+/** Where a drink shows on a customer menu when it isn't placed on one of the venue's menus (an aperitif chosen by restaurant). */
+export const APERITIFS = "Aperitifs";
+export type DrinkType = "aperitif" | "cocktail";
+
+/** Every menu a drink is on, first one first. */
+export function menusOf(c: Pick<Cocktail, "section" | "menus">): string[] {
+  const list = (c.menus ?? []).map((m) => m.trim()).filter(Boolean);
+  return list.length ? [...new Set(list)] : [c.section || "Classics"];
+}
+
+/** Aperitif or cocktail, from the "aperitif" tag. */
+export const drinkType = (c: Pick<Cocktail, "tags">): DrinkType => (courseOf(c) === "Aperitif" ? "aperitif" : "cocktail");
+
+/** The numbered course (the "cocktail <n>" tag), or null. */
+export function courseNumber(c: Pick<Cocktail, "tags">): number | null {
+  const m = /^Cocktail (\d+)$/.exec(courseOf(c) ?? "");
+  return m ? Number(m[1]) : null;
+}
+
+const isCourseTag = (t: string) => /^(aperitif|cocktail\s+\d+)$/.test(t.trim().toLowerCase());
+/** The tags with the type and course replaced: an aperitif has no numbered course. Other tags are kept in order. */
+export function withType(tags: readonly string[], type: DrinkType, course: number | null): string[] {
+  const rest = tags.filter((t) => !isCourseTag(t));
+  if (type === "aperitif") return [...rest, "aperitif"];
+  return course ? [...rest, `cocktail ${course}`] : rest;
+}
+/** The tags a person types: everything but the type and course, which have their own controls. */
+export const otherTags = (tags: readonly string[]) => tags.filter((t) => !isCourseTag(t));
+
+/** What decides whether a venue serves a drink. organisationId null/undefined = unknown, so a drink limited to some restaurants isn't served. */
+export type ServingVenue = { menus: readonly string[]; organisationId?: string | null | undefined };
+
+const brandAllows = (c: Pick<Cocktail, "brands">, v: ServingVenue) => !c.brands || (!!v.organisationId && c.brands.includes(v.organisationId));
+/** A cocktail: on one of the venue's menus, at a restaurant it's open to. An aperitif chosen by restaurant (brands set) is served at
+ *  every venue of those restaurants, whatever its menus; one with no restaurants chosen still goes by its menus, as before. */
+export function servesAt(c: Pick<Cocktail, "tags" | "section" | "menus" | "brands">, v: ServingVenue): boolean {
+  if (!brandAllows(c, v)) return false;
+  if (drinkType(c) === "aperitif" && c.brands) return true;
+  return menusOf(c).some((m) => v.menus.includes(m));
+}
+
+/** The menus a drink is listed under at a venue: those of its menus the venue has, or Aperitifs for an aperitif served by restaurant. */
+export function sectionsAt(c: Pick<Cocktail, "tags" | "section" | "menus" | "brands">, v: ServingVenue): string[] {
+  if (!servesAt(c, v)) return [];
+  const on = menusOf(c).filter((m) => v.menus.includes(m));
+  return on.length ? on : [APERITIFS];
 }

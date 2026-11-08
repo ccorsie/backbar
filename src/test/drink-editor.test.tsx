@@ -1,0 +1,99 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ComponentType } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Cocktail } from "@/lib/cocktails";
+import type { State } from "@/lib/store";
+
+const h = vi.hoisted(() => ({
+  state: null as unknown as State,
+  setState: vi.fn(),
+  saveNow: vi.fn(async () => true),
+  nav: vi.fn(),
+  success: vi.fn(),
+  params: { id: "pancake" },
+}));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
+vi.mock("@tanstack/react-router", async (real) => ({
+  ...(await real<typeof import("@tanstack/react-router")>()),
+  createFileRoute: () => (opts: object) => ({ ...opts, useParams: () => h.params, useSearch: () => ({}) }),
+  useNavigate: () => h.nav,
+}));
+vi.mock("@tanstack/react-start", async (real) => ({ ...(await real<typeof import("@tanstack/react-start")>()), useServerFn: () => vi.fn() }));
+vi.mock("@/lib/inventory.functions", () => ({ addLibraryIngredients: vi.fn() }));
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { success: h.success, error: vi.fn() }) }));
+vi.mock("@/lib/store", async (real) => ({
+  ...(await real<typeof import("@/lib/store")>()),
+  useStore: () => h.state,
+  useAccess: () => "admin",
+  setState: (fn: (s: State) => Partial<State>) => { h.setState(fn(h.state)); },
+  saveNow: h.saveNow,
+  refreshIngredients: vi.fn(),
+}));
+vi.mock("@/components/MultiSelect", async (real) => ({
+  ...(await real<typeof import("@/components/MultiSelect")>()),
+  useRestaurants: () => ({
+    q: { data: {}, isLoading: false, error: null },
+    restaurants: [{ id: "org-beat", name: "Beat 6" }, { id: "org-sbn", name: "Six by Nico" }],
+    venues: [
+      { id: "abz", name: "Six by Nico Aberdeen", organisationId: "org-sbn", menus: ["Guilty Pleasures"], active: true },
+      { id: "bel", name: "Six by Nico Belfast", organisationId: "org-sbn", menus: [], active: true },
+    ],
+  }),
+}));
+
+import { initialState, normalize } from "@/lib/store";
+import { Route } from "@/routes/_authenticated/edit.$id";
+
+const Editor = (Route as unknown as { component: ComponentType }).component;
+const pancake: Cocktail = { id: "pancake", name: "Blueberry Pancake", glass: "Coupe", method: "Shake", tags: ["six-by-nico", "cocktail 2"], section: "Guilty Pleasures", ingredients: [{ name: "Gin", amount: 30, unit: "ml" }], steps: "" };
+const saved = () => (h.setState.mock.calls.at(-1)![0] as Partial<State>).cocktails!.find((c) => c.id === "pancake")!;
+
+describe("drink editor: where it belongs", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.state = normalize({ ...initialState, cocktails: [pancake], sections: ["Classics", "Guilty Pleasures"] });
+  });
+
+  it("shows the current type, course, menu and where it's served", () => {
+    render(<Editor />);
+    expect(screen.getByLabelText("Type")).toHaveValue("cocktail");
+    expect(screen.getByLabelText("Course")).toHaveValue("2");
+    expect(screen.getByText("Guilty Pleasures", { selector: ".chip" })).toBeInTheDocument();
+    expect(screen.getByText("Six by Nico Aberdeen")).toBeInTheDocument();
+    expect(screen.getByLabelText(/All restaurants with these menus/)).toBeChecked();
+  });
+
+  it("switching to Aperitif keeps the menus, fills in today's restaurants and saves", async () => {
+    render(<Editor />);
+    fireEvent.change(screen.getByLabelText("Type"), { target: { value: "aperitif" } });
+    expect(screen.queryByLabelText("Course")).not.toBeInTheDocument();
+    expect(screen.getByText(/are kept and come back if you switch it to Cocktail/)).toBeInTheDocument();
+    expect(await screen.findByText("Filled in from the restaurants serving it today.")).toBeInTheDocument();
+    expect(screen.getByText("Six by Nico", { selector: ".chip" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save cocktail" }));
+    await waitFor(() => expect(h.success).toHaveBeenCalled());
+    expect(saved()).toMatchObject({ tags: ["six-by-nico", "aperitif"], section: "Guilty Pleasures", brands: ["org-sbn"] });
+    expect(h.success).toHaveBeenCalledWith("Blueberry Pancake saved", { description: "Served at 2 venues." });
+  });
+
+  it("refuses to save a restaurant list emptied by hand", async () => {
+    render(<Editor />);
+    fireEvent.click(screen.getByLabelText(/All restaurants with these menus/));
+    fireEvent.click(screen.getByLabelText("Remove Beat 6"));
+    fireEvent.click(screen.getByLabelText("Remove Six by Nico"));
+    expect(screen.getByText("Choose at least one restaurant, or All restaurants.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save cocktail" })).toBeDisabled();
+  });
+
+  it("warns about a chosen restaurant that won't see it, and stays on the page if the save fails", async () => {
+    h.saveNow.mockResolvedValueOnce(false);
+    render(<Editor />);
+    fireEvent.click(screen.getByLabelText(/All restaurants with these menus/));
+    expect(screen.getByText(/No Beat 6 venue has the Guilty Pleasures menu switched on/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save cocktail" }));
+    await waitFor(() => expect(h.saveNow).toHaveBeenCalled());
+    expect(h.nav).not.toHaveBeenCalled();
+    expect(h.success).not.toHaveBeenCalled();
+    expect(saved().brands).toEqual(["org-beat", "org-sbn"]);
+  });
+});
