@@ -12,6 +12,7 @@ const fns = vi.hoisted(() => ({
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (f: unknown) => f }));
 vi.mock("@/lib/compliance.functions", () => fns);
+vi.mock("@/lib/checklist.functions", () => ({ getVenueChecklists: vi.fn().mockResolvedValue({ lists: [], templates: [] }), enableChecklist: vi.fn() }));
 vi.mock("@/lib/compliance-photos", () => ({ uploadCompliancePhoto: vi.fn() }));
 vi.mock("@/lib/store", async (real) => ({ ...(await real<typeof import("@/lib/store")>()), useVenue: () => ({ id: "v1", name: "Test One" }) }));
 vi.mock("@tanstack/react-router", async (real) => ({

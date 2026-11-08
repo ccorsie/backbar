@@ -65,6 +65,11 @@ completing checks, templates, photo upload and read, append-only entries, correc
 and the database's own result), run the same way. Checks it makes are named `cmp …`
 and stay, because entries can't be deleted.
 
+Checklists add `checklist.integration.test.ts` (turning a brand checklist on, other venues
+seeing and recording nothing, initials on temperatures, weekly tasks kept off the day, the
+database's own completion at manager sign-off, never your own sign-off, and nothing
+changing once signed off), run the same way. Templates it makes are named `cmp …`.
+
 ### Smoke test of a real build
 
 `src/test/served.smoke.test.ts` sends real HTTP requests to a production build
@@ -94,7 +99,7 @@ it. Build it away from the live `.env`, in a throwaway worktree outside the repo
 
 ## Database
 
-- Schema: `drizzle/migrations/0000`–`0017`, `0019`–`0025`, `0027`–`0029` (the User Admin role), `0030`–`0032` (compliance), `0033` (head office), `0034`–`0035` (notifications), applied in order
+- Schema: `drizzle/migrations/0000`–`0017`, `0019`–`0025`, `0027`–`0029` (the User Admin role), `0030`–`0032` (compliance), `0033` (head office), `0034`–`0035` (notifications), `0036` (checklists), applied in order
   (`deploy/schema.sql` holds the same for a fresh project). Two files aren't in the
   journal and are applied by hand (read each header first):
   `0018_inventory_switch.sql` was the last step of the inventory switch, applied to

@@ -12,6 +12,8 @@ import { meta } from "@/lib/meta";
 import { dayLabel, groupBySchedule, rangeLabel, scheduleHeading, scheduleLabel, statusText, summariseStatuses, type ComplianceCounts, type Status } from "@/lib/compliance";
 import { archiveComplianceCheck, completeComplianceCheck, getComplianceHistory, getComplianceOverview, getComplianceSheet, saveComplianceCheck } from "@/lib/compliance.functions";
 import type { CheckView, EntryView } from "@/lib/compliance.server";
+import { enableChecklist, getVenueChecklists } from "@/lib/checklist.functions";
+import type { ListSummary } from "@/lib/checklist.server";
 import { discardCompliancePhoto, uploadCompliancePhoto } from "@/lib/compliance-photos";
 import { parseScope, scopeParam, type VenueScope } from "@/lib/inventory";
 import { scopeLabel } from "@/lib/venue-picker";
@@ -164,6 +166,7 @@ function VenueSheet({ venueId }: { venueId: string }) {
         <p className="text-sm text-muted-foreground">{s.venueName} · today is {dayLabel(s.today)}</p>
         {manage && <button className="btn" onClick={() => setEditing("new")}>Add check</button>}
       </div>
+      <ChecklistCards venueId={venue} />
       {s.checks.length > 0 && <CountCards c={summariseStatuses(s.checks.map((c) => c.status))} />}
       {s.checks.length === 0 && <p className="panel text-muted-foreground">No checks set up here yet.{manage ? " Add the first one above." : " Ask your Venue Manager to add them."}</p>}
       <div className="space-y-6">
@@ -210,6 +213,48 @@ function VenueSheet({ venueId }: { venueId: string }) {
       {editing && <ComplianceCheckForm title={editing === "new" ? "Add check" : `Edit ${editing.name}`} withStart initial={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSave={save} />}
       <History check={history} canCorrect={complete && !history?.archivedAt} onClose={() => setHistory(null)} onCorrect={(e) => { if (history) { setDoing({ check: history, corrects: e }); setHistory(null); } }} />
     </>
+  );
+}
+
+const listState: Record<ListSummary["state"], string> = { not_started: "Not started today", in_progress: "In progress", staff_signed: "Signed by staff, waiting for manager sign-off", signed_off: "Signed off" };
+
+// ---- The venue's checklists (Bar Opening Checklist and the like): today's state, and brand checklists that can be turned on here ----
+function ChecklistCards({ venueId }: { venueId: string }) {
+  const qc = useQueryClient();
+  const listsFn = useServerFn(getVenueChecklists), enableFn = useServerFn(enableChecklist);
+  const q = useQuery({ queryKey: ["compliance", "checklists", venueId], queryFn: () => listsFn({ data: { venueId } }) });
+  const [busy, setBusy] = useState(false);
+  if (q.isError) return <p className="panel mb-6 text-destructive">Couldn't load checklists. {(q.error as Error).message} <button className="underline" onClick={() => void q.refetch()}>Try again</button></p>;
+  if (!q.data || (!q.data.lists.length && !q.data.templates.length)) return null;
+  const enable = async (templateId: string, name: string) => {
+    setBusy(true);
+    try {
+      const id = await enableFn({ data: { templateId, venueId } });
+      toast.success(id ? `${name} turned on` : `${name} is already on here`);
+      void qc.invalidateQueries({ queryKey: ["compliance"] });
+    } catch (e) { toast.error("Not turned on", { description: (e as Error).message }); }
+    finally { setBusy(false); }
+  };
+  return (
+    <section className="mb-6 space-y-3" aria-label="Checklists">
+      {q.data.lists.map((l) => (
+        <Link key={l.id} to="/compliance/checklist/$listId" params={{ listId: l.id }} className="panel block p-4 hover:bg-muted">
+          <span className="flex flex-wrap items-baseline justify-between gap-2">
+            <span className="font-display text-lg">{l.name}</span>
+            <span className={`text-sm ${l.state === "signed_off" ? "text-primary" : l.state === "not_started" ? "text-destructive" : ""}`}>{listState[l.state]}</span>
+          </span>
+          <span className="block text-sm text-muted-foreground">
+            {l.done} of {l.required} required done today{l.hasIssues && <span className="text-destructive"> · has issues</span>}
+          </span>
+        </Link>
+      ))}
+      {q.data.templates.map((t) => (
+        <div key={t.id} className="panel flex flex-wrap items-center justify-between gap-2 p-4">
+          <span><span className="font-medium">{t.name}</span> <span className="text-sm text-muted-foreground">is available for this venue.</span></span>
+          <button className="btn" disabled={busy} onClick={() => void enable(t.id, t.name)}>Turn on</button>
+        </div>
+      ))}
+    </section>
   );
 }
 

@@ -59,7 +59,8 @@ const inVenues = <Q extends { in: (col: string, v: string[]) => Q }>(q: Q, ids: 
  */
 async function checksFor(ctx: AuthContext, venueIds: string[] | null, today: string, opts: { withArchived?: boolean; lastDone?: boolean } = {}) {
   const checks = await fetchAll<any>((from, to) => {
-    let q = inVenues(ctx.supabase.from("compliance_checks").select(CHECK_SELECT), venueIds);
+    // Checklist items (0036) are recorded and counted on their checklist, not one by one on the sheet, Home or the bell.
+    let q = inVenues(ctx.supabase.from("compliance_checks").select(CHECK_SELECT), venueIds).is("list_id", null);
     if (!opts.withArchived) q = q.is("archived_at", null);
     return q.order("id").range(from, to);
   });

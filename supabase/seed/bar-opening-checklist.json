@@ -1,0 +1,93 @@
+{
+  "name": "Bar Opening Checklist",
+  "instruction": "Please complete every check before service begins. Report any issues or shortages to the manager.",
+  "sections": [
+    {
+      "name": "Equipment & temperatures",
+      "items": [
+        "Turn on coffee machine",
+        "Turn on both dishwashers (main bar and back bar)",
+        "Check both dishwashers have rinse aid and glass wash",
+        "Check all fridges and freezers are working correctly",
+        "Record all fridge and freezer temperatures below",
+        { "name": "Bar fridge 1", "max": 5 },
+        { "name": "Bar fridge 2", "max": 5 },
+        { "name": "Bar fridge 3", "max": 5 },
+        { "name": "Bar freezer 1", "max": -18 },
+        { "name": "Bar freezer 2", "max": -18 },
+        { "name": "Bar freezer 3", "max": -18 },
+        { "name": "Back bar fridge", "max": 5 }
+      ]
+    },
+    {
+      "name": "Stock & preparation",
+      "items": [
+        "Check all dates on stock and ingredients",
+        "Check stock levels throughout the bar",
+        "Restock cocktail bottles",
+        "Prepare fresh garnishes",
+        "Check dehydrator is working",
+        "Check dehydrated fruit stock",
+        "Check and fill coffee beans if needed",
+        "Check and restock sugars if needed",
+        { "name": "Fill glass juice bottles (minimum 2 at all times, except Sundays)", "notRequiredOn": [0] },
+        "Check milk stock: 2 regular, 1 oat, 1 soy and 1 almond",
+        "Fill water bottles"
+      ]
+    },
+    {
+      "name": "Coffee station",
+      "items": [
+        "Green cloth in place on coffee machine",
+        "Coffee beans stocked",
+        "Sugars stocked",
+        "Tea spoons stocked and polished",
+        "Milk stocked and correctly stored",
+        "Coffee station clean and tidy"
+      ]
+    },
+    {
+      "name": "Bar setup & presentation",
+      "items": [
+        "Spin and prepare bar napkins",
+        "Check 3 cocktail napkin stations, one at each corner",
+        "Check long and short straws are fully stocked",
+        "Check both types of straws are stocked at each corner, alongside napkins",
+        "Check glass bins: 2 on the bar and 2 in the cellar",
+        "Check rubbish bins are empty, clean and lined",
+        "All bar mats in place",
+        "Drinks measures in place",
+        "Minimum of 4 cocktail shakers ready",
+        "All ice dumps and sinks clean and ready",
+        "Minimum of 2 full ice buckets taken to the bar",
+        "Bar tables clean and ready for guests",
+        "Bar candles restocked from the previous evening",
+        "Drinks menus on all booths and 2 on the bar",
+        "Till area clean, organised and tidy"
+      ]
+    },
+    {
+      "name": "Bar areas & cellar",
+      "items": [
+        "Beer cooler corridor clear of clutter",
+        "Beer cellar clean, tidy and organised",
+        "No mops left in back bar areas",
+        "No staff jackets, bags or personal belongings left in back bar",
+        "All areas presentable and ready for service"
+      ]
+    },
+    {
+      "name": "Weekly bar opening / preparation tasks",
+      "weekly": true,
+      "items": [
+        "Cut fresh fruit for the dehydrator",
+        "Prepare and replenish dehydrated fruit stock",
+        "Check all dehydrated stock dates and quality",
+        "Deep clean and check dehydrator",
+        "Check cocktail bottle stock and identify items needing replenishment",
+        "Deep clean and organise back bar storage",
+        "Beer lines cleaned"
+      ]
+    }
+  ]
+}

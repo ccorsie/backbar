@@ -25,7 +25,7 @@ const one = <T,>(x: T | T[] | null | undefined): T | null => (Array.isArray(x) ?
 const inVenues = <Q extends { in: (col: string, v: string[]) => Q }>(q: Q, ids: string[] | null): Q => (ids === null ? q : q.in("venue_id", ids));
 
 async function readChecks(ctx: AuthContext, ids: string[] | null, today: string): Promise<AlertCheck[]> {
-  const checks = await fetchAll<any>((from, to) => inVenues(ctx.supabase.from("compliance_checks").select("id, venue_id, name, archived_at, schedule, weekday, day_of_month, every_n, start_date"), ids).is("archived_at", null).order("id").range(from, to));
+  const checks = await fetchAll<any>((from, to) => inVenues(ctx.supabase.from("compliance_checks").select("id, venue_id, name, archived_at, schedule, weekday, day_of_month, every_n, start_date"), ids).is("archived_at", null).is("list_id", null).order("id").range(from, to));
   if (!checks.length) return [];
   // Each check reads entries only from its own window start (its previous period's start, or its current one's when it has none), so a monthly or yearly check never makes a
   // daily one pull months of entries. Checks sharing a start share one query (ids chunked to keep the request short). A check that has not started has no entries to read.

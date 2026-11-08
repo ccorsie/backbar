@@ -4,7 +4,7 @@ export type Role = (typeof ROLES)[number];
 
 export const roleLabel: Record<Role, string> = { admin: "Super Admin", user_admin: "User Admin", venue_manager: "Venue Manager", supervisor: "Supervisor", bartender: "Bartender", viewer: "Viewer" };
 
-export type Action = "anyVenue" | "submitRequests" | "seeCosts" | "seeStockPrices" | "reviewStockItems" | "manageStaff" | "editBar" | "editRecipes" | "editStock" | "reviewRequests" | "editCatalogue" | "placeOrders" | "manageSuppliers" | "editVenueSupplier" | "seeAllCompliance" | "manageCompliance" | "completeCompliance" | "complianceTemplates" | "seeNotifications";
+export type Action = "anyVenue" | "submitRequests" | "seeCosts" | "seeStockPrices" | "reviewStockItems" | "manageStaff" | "editBar" | "editRecipes" | "editStock" | "reviewRequests" | "editCatalogue" | "placeOrders" | "manageSuppliers" | "editVenueSupplier" | "seeAllCompliance" | "manageCompliance" | "completeCompliance" | "complianceTemplates" | "signOffChecklists" | "enableChecklists" | "seeNotifications";
 
 const allowed: Record<Action, readonly Role[]> = {
   /** Head office (Super Admin, User Admin): no venue of their own, so stock, purchasing, requests, the basket and "View as venue" work through the venue dropdown, at every venue. */
@@ -42,6 +42,10 @@ const allowed: Record<Action, readonly Role[]> = {
   completeCompliance: ["admin", "user_admin", "venue_manager", "supervisor", "bartender", "viewer"],
   /** Brand compliance templates: create, edit, add to venues. */
   complianceTemplates: ["admin", "user_admin"],
+  /** Manager sign-off on a checklist (0036): head office at any venue, Venue Managers and Supervisors at their own; never the person who signed it as staff. */
+  signOffChecklists: ["admin", "user_admin", "venue_manager", "supervisor"],
+  /** Turn a brand checklist template on at a venue: head office at any venue of the brand, a Venue Manager at their own. */
+  enableChecklists: ["admin", "user_admin", "venue_manager"],
   /** The notifications bell (Plan D): every role but Viewer. What each role sees in it is decided by buildAlerts. */
   seeNotifications: ["admin", "user_admin", "venue_manager", "supervisor", "bartender"],
 };

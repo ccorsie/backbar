@@ -41,6 +41,7 @@ import { Route as AuthenticatedOrdersNewRouteImport } from './routes/_authentica
 import { Route as AuthenticatedWinesIndexRouteImport } from './routes/_authenticated/wines.index'
 import { Route as AuthenticatedWinesIdRouteImport } from './routes/_authenticated/wines.$id'
 import { Route as ApiPublicHealthRouteImport } from './routes/api/public/health'
+import { Route as AuthenticatedComplianceChecklistListIdRouteImport } from './routes/_authenticated/compliance.checklist.$listId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -210,6 +211,12 @@ const ApiPublicHealthRoute = ApiPublicHealthRouteImport.update({
   path: '/api/public/health',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthenticatedComplianceChecklistListIdRoute =
+  AuthenticatedComplianceChecklistListIdRouteImport.update({
+    id: '/compliance/checklist/$listId',
+    path: '/compliance/checklist/$listId',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -243,6 +250,7 @@ export interface FileRoutesByFullPath {
   '/compliance/': typeof AuthenticatedComplianceIndexRoute
   '/orders/': typeof AuthenticatedOrdersIndexRoute
   '/wines/': typeof AuthenticatedWinesIndexRoute
+  '/compliance/checklist/$listId': typeof AuthenticatedComplianceChecklistListIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -276,6 +284,7 @@ export interface FileRoutesByTo {
   '/compliance': typeof AuthenticatedComplianceIndexRoute
   '/orders': typeof AuthenticatedOrdersIndexRoute
   '/wines': typeof AuthenticatedWinesIndexRoute
+  '/compliance/checklist/$listId': typeof AuthenticatedComplianceChecklistListIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -311,6 +320,7 @@ export interface FileRoutesById {
   '/_authenticated/compliance/': typeof AuthenticatedComplianceIndexRoute
   '/_authenticated/orders/': typeof AuthenticatedOrdersIndexRoute
   '/_authenticated/wines/': typeof AuthenticatedWinesIndexRoute
+  '/_authenticated/compliance/checklist/$listId': typeof AuthenticatedComplianceChecklistListIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -346,6 +356,7 @@ export interface FileRouteTypes {
     | '/compliance/'
     | '/orders/'
     | '/wines/'
+    | '/compliance/checklist/$listId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -379,6 +390,7 @@ export interface FileRouteTypes {
     | '/compliance'
     | '/orders'
     | '/wines'
+    | '/compliance/checklist/$listId'
   id:
     | '__root__'
     | '/'
@@ -413,6 +425,7 @@ export interface FileRouteTypes {
     | '/_authenticated/compliance/'
     | '/_authenticated/orders/'
     | '/_authenticated/wines/'
+    | '/_authenticated/compliance/checklist/$listId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -650,6 +663,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHealthRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_authenticated/compliance/checklist/$listId': {
+      id: '/_authenticated/compliance/checklist/$listId'
+      path: '/compliance/checklist/$listId'
+      fullPath: '/compliance/checklist/$listId'
+      preLoaderRoute: typeof AuthenticatedComplianceChecklistListIdRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
   }
 }
 
@@ -680,6 +700,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedComplianceIndexRoute: typeof AuthenticatedComplianceIndexRoute
   AuthenticatedOrdersIndexRoute: typeof AuthenticatedOrdersIndexRoute
   AuthenticatedWinesIndexRoute: typeof AuthenticatedWinesIndexRoute
+  AuthenticatedComplianceChecklistListIdRoute: typeof AuthenticatedComplianceChecklistListIdRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -709,6 +730,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedComplianceIndexRoute: AuthenticatedComplianceIndexRoute,
   AuthenticatedOrdersIndexRoute: AuthenticatedOrdersIndexRoute,
   AuthenticatedWinesIndexRoute: AuthenticatedWinesIndexRoute,
+  AuthenticatedComplianceChecklistListIdRoute:
+    AuthenticatedComplianceChecklistListIdRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =

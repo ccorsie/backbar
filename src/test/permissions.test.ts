@@ -6,7 +6,7 @@ type OldRole = Exclude<Role, "user_admin">;
 const OLD_ROLES: OldRole[] = ["admin", "venue_manager", "supervisor", "bartender", "viewer"];
 
 // The five roles that existed before User Admin, frozen: adding a role must not change what any of them can do.
-type ComplianceAction = "seeAllCompliance" | "manageCompliance" | "completeCompliance" | "complianceTemplates";
+type ComplianceAction = "seeAllCompliance" | "manageCompliance" | "completeCompliance" | "complianceTemplates" | "signOffChecklists" | "enableChecklists";
 const table: Record<Exclude<Action, "editRecipes" | ComplianceAction | "anyVenue" | "seeNotifications">, Record<OldRole, boolean>> = {
   submitRequests: { admin: true, venue_manager: true, supervisor: true, bartender: true, viewer: false },
   seeCosts: { admin: true, venue_manager: true, supervisor: true, bartender: false, viewer: false },
@@ -65,6 +65,9 @@ describe("permissions", () => {
     manageCompliance: ["admin", "user_admin", "venue_manager", "supervisor"],
     completeCompliance: ["admin", "user_admin", "venue_manager", "supervisor", "bartender", "viewer"],
     complianceTemplates: ["admin", "user_admin"],
+    // Checklists (0036): managers sign off; head office and a Venue Manager turn a brand checklist on.
+    signOffChecklists: ["admin", "user_admin", "venue_manager", "supervisor"],
+    enableChecklists: ["admin", "user_admin", "venue_manager"],
   };
   for (const [action, roles] of Object.entries(compliance) as [ComplianceAction, Role[]][]) {
     it(`${action} is ${roles.join(", ")}`, () => expect(ROLES.filter((r) => can(r, action))).toEqual(roles));
