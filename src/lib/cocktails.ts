@@ -160,6 +160,34 @@ export function isNonAlcoholic(c: Pick<Cocktail, "tags">): boolean {
   return c.tags.some((t) => NON_ALC_TAGS.has(t.trim().toLowerCase()));
 }
 
+const NON_ALC_SUFFIX = /\s*\(\s*(non[\s-]?alc(oholic)?|alcohol[\s-]?free|mocktail)\s*\)\s*$/i;
+const baseName = (name: string) => name.replace(NON_ALC_SUFFIX, "").trim().toLowerCase();
+
+/** Each non-alcoholic drink's matching drink on the same menu, keyed `${section}\u0000${id}` of the non-alcoholic one. It matches the drink of the same
+ *  name without its "(Non-Alc)" suffix; failing that, the one alcoholic drink of the same numbered course when that course has exactly one of each.
+ *  No match = no pairing (the drink stands on its own), so none is guessed. */
+export function alternativePairs<T extends Pick<Cocktail, "id" | "name" | "tags"> & { section: string }>(drinks: readonly T[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const bySection = new Map<string, T[]>();
+  for (const d of drinks) bySection.set(d.section, [...(bySection.get(d.section) ?? []), d]);
+  for (const [section, list] of bySection) {
+    const alc = list.filter((d) => !isNonAlcoholic(d));
+    const non = list.filter((d) => isNonAlcoholic(d));
+    for (const n of non) {
+      const named = alc.filter((a) => baseName(a.name) === baseName(n.name));
+      let match = named.length === 1 ? named[0] : undefined;
+      const course = courseOf(n);
+      if (!match && named.length === 0 && course && course !== "Aperitif") {
+        const sameAlc = alc.filter((a) => courseOf(a) === course);
+        const sameNon = non.filter((x) => courseOf(x) === course);
+        if (sameAlc.length === 1 && sameNon.length === 1) match = sameAlc[0];
+      }
+      if (match) out.set(`${section}\u0000${n.id}`, match.id);
+    }
+  }
+  return out;
+}
+
 /** Menu order: by menu (in the order given), then course, then each alcoholic drink before its
  *  non-alcoholic version; otherwise the drinks keep the order they were given in. */
 export function menuOrder<T extends Pick<Cocktail, "tags"> & { section?: string | undefined }>(drinks: T[], sections: string[] = []): T[] {

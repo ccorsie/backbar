@@ -27,30 +27,33 @@ function Unavailable() {
   return <main className="flex min-h-screen items-center justify-center px-6 text-center"><div><h1 className="font-display text-4xl">Menu unavailable</h1><p className="mt-3 text-muted-foreground">This menu link is no longer active. Please ask a member of staff.</p></div></main>;
 }
 
-/** Drinks grouped by menu, then by course, keeping the server's menu order. */
+/** Drinks grouped by menu, then by course, keeping the server's menu order. A non-alcoholic alternative sits with its matching drink, not on its own. */
 function groups(drinks: CustomerDrink[]) {
-  const out: { section: string; courses: { course: string | null; drinks: CustomerDrink[] }[] }[] = [];
+  const out: { section: string; courses: { course: string | null; drinks: { d: CustomerDrink; alts: CustomerDrink[] }[] }[] }[] = [];
+  const listed = new Set(drinks.map((d) => `${d.section}\u0000${d.id}`));
+  const nested = (d: CustomerDrink) => d.alternativeFor != null && listed.has(`${d.section}\u0000${d.alternativeFor}`);
   for (const d of drinks) {
+    if (nested(d)) continue;
     let g = out.at(-1);
     if (!g || g.section !== d.section) out.push((g = { section: d.section, courses: [] }));
     let c = g.courses.at(-1);
     if (!c || c.course !== d.course) g.courses.push((c = { course: d.course, drinks: [] }));
-    c.drinks.push(d);
+    c.drinks.push({ d, alts: drinks.filter((a) => a.section === d.section && a.alternativeFor === d.id && nested(a)) });
   }
   return out;
 }
 
+/** A course heading: the menu's aperitifs, a numbered course, or the rest when the menu has courses. */
+const courseTitle = (course: string | null) => (course === "Aperitif" ? "Aperitifs" : course);
+
 function CustomerMenu() {
   const m = Route.useLoaderData();
   const [section, setSection] = useState("");
-  const [showNonAlc, setShowNonAlc] = useState(true);
   if (!m) return <Unavailable />;
-  const hasNonAlc = m.drinks.some((d) => d.nonAlcoholic);
-  const inSection = m.drinks.filter((d) => !section || d.section === section);
-  const drinks = inSection.filter((d) => showNonAlc || !d.nonAlcoholic);
-  const showSections = new Set(drinks.map((d) => d.section)).size > 1;
+  const drinks = m.drinks.filter((d) => !section || d.section === section);
   // Prices from the price list: a flat-priced menu shows its one price under its name; otherwise each drink shows its own. Unset prices aren't shown.
   const menuPrice = (section: string) => m.menuPrices[section];
+  const price = (d: CustomerDrink) => d.price != null && <span className="shrink-0 font-display text-xl text-primary">{formatMoney(d.price, m.currency)}</span>;
   return (
     <main className="mx-auto max-w-2xl px-4 pb-16 pt-10">
       <header className="text-center">
@@ -63,39 +66,43 @@ function CustomerMenu() {
           {m.sections.map((s) => <button key={s} className={`chip ${section === s ? "chip-on" : ""}`} onClick={() => setSection(s)}>{s}</button>)}
         </nav>
       )}
-      {hasNonAlc && (
-        <div className="mt-3 flex justify-center">
-          <button className={`chip ${showNonAlc ? "chip-on" : ""}`} aria-pressed={showNonAlc} onClick={() => setShowNonAlc(!showNonAlc)}>
-            {showNonAlc ? "✓ Non-alcoholic drinks shown" : "Non-alcoholic drinks hidden"}
-          </button>
-        </div>
-      )}
       <div className="mt-8 space-y-10">
         {groups(drinks).map((g) => (
           <section key={g.section} className="space-y-6">
-            {(showSections || menuPrice(g.section) != null) && (
-              <div className="text-center">
-                <h2 className="font-display text-3xl text-primary">{g.section}</h2>
-                {menuPrice(g.section) != null && <p className="mt-1 font-display text-2xl">{formatMoney(menuPrice(g.section), m.currency)} <span className="label">for the menu</span></p>}
-              </div>
-            )}
+            <div className="text-center">
+              <h2 className="font-display text-3xl text-primary">{g.section}</h2>
+              {menuPrice(g.section) != null && <p className="mt-1 font-display text-2xl">{formatMoney(menuPrice(g.section), m.currency)} <span className="label">for the menu</span></p>}
+            </div>
             {g.courses.map((c) => (
               <div key={c.course ?? ""}>
-                {c.course && <h3 className="label mb-3 text-primary">{c.course}</h3>}
+                {c.course && <h3 className="label mb-3 text-primary">{courseTitle(c.course)}</h3>}
                 {!c.course && g.courses.length > 1 && <h3 className="label mb-3 text-primary">More drinks</h3>}
                 <ul className="space-y-4">
-                  {c.drinks.map((d) => (
-                    <li key={d.id} className="panel flex gap-4 p-3">
-                      <CocktailImage c={d} src={d.imageUrl ?? null} className="h-24 w-24 shrink-0" />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-baseline justify-between gap-3">
-                          <h4 className="font-display text-2xl">{d.name}</h4>
-                          {d.price != null && <span className="shrink-0 font-display text-xl text-primary">{formatMoney(d.price, m.currency)}</span>}
+                  {c.drinks.map(({ d, alts }) => (
+                    <li key={d.id} className="panel p-3">
+                      <div className="flex gap-4">
+                        <CocktailImage c={d} src={d.imageUrl ?? null} className="h-24 w-24 shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline justify-between gap-3">
+                            <h4 className="font-display text-2xl">{d.name}</h4>
+                            {price(d)}
+                          </div>
+                          {d.nonAlcoholic && <p className="label mt-1 text-primary">Non-alcoholic</p>}
+                          {alts.length > 0 && <p className="label mt-1 text-primary">Non-alcoholic option available</p>}
+                          {(d.glass || d.method) && <p className="label mt-1">{[d.glass && `${d.glass} glass`, d.method].filter(Boolean).join(" · ")}</p>}
+                          <p className="mt-2 text-sm text-muted-foreground">{d.ingredients.join(", ")}{d.garnish ? ` · garnish: ${d.garnish}` : ""}</p>
                         </div>
-                        {d.nonAlcoholic && <p className="label mt-1 text-primary">Non-alcoholic</p>}
-                        <p className="label mt-1">{d.glass} glass · {d.method}</p>
-                        <p className="mt-2 text-sm text-muted-foreground">{d.ingredients.join(", ")}{d.garnish ? ` · garnish: ${d.garnish}` : ""}</p>
                       </div>
+                      {alts.map((a) => (
+                        <div key={a.id} className="mt-3 border-t border-border pt-3" aria-label={`Non-alcoholic option: ${a.name}`}>
+                          <p className="label text-primary">Non-alcoholic option</p>
+                          <div className="mt-1 flex items-baseline justify-between gap-3">
+                            <h5 className="font-display text-xl">{a.name}</h5>
+                            {price(a)}
+                          </div>
+                          <p className="mt-1 text-sm text-muted-foreground">{a.ingredients.join(", ")}{a.garnish ? ` · garnish: ${a.garnish}` : ""}</p>
+                        </div>
+                      ))}
                     </li>
                   ))}
                 </ul>
@@ -103,7 +110,7 @@ function CustomerMenu() {
             ))}
           </section>
         ))}
-        {drinks.length === 0 && <p className="text-center text-muted-foreground">{inSection.length ? "No alcoholic drinks on this menu." : "No drinks on the menu right now."}</p>}
+        {drinks.length === 0 && <p className="text-center text-muted-foreground">No drinks on the menu right now.</p>}
       </div>
     </main>
   );

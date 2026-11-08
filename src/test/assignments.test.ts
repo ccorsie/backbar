@@ -114,10 +114,11 @@ describe("venue and customer views", () => {
     expect(ids(SBN)).toEqual(["both", "sbn-only", "ape"]);
     expect(ids(SOME)).toEqual(["both"]);
   });
-  it("the QR menu lists aperitifs first and a two-menu drink under each menu", () => {
+  it("the QR menu has no separate Aperitifs menu and lists a two-menu drink under each menu", () => {
     const m = customerMenu(bar, ["Classics", "Guilty Pleasures"], SBN);
-    expect(m.sections).toEqual([APERITIFS, "Classics", "Guilty Pleasures"]);
-    expect(m.drinks.map((d) => `${d.section}:${d.id}`)).toEqual([`${APERITIFS}:ape`, "Classics:both", "Classics:sbn-only", "Guilty Pleasures:both"]);
+    expect(m.sections).toEqual(["Classics", "Guilty Pleasures"]);
+    // "ape" is served by restaurant, but its own menu (Other) is off here, so it has no menu (or price) on this QR menu.
+    expect(m.drinks.map((d) => `${d.section}:${d.id}`)).toEqual(["Classics:both", "Classics:sbn-only", "Guilty Pleasures:both"]);
     expect(JSON.stringify(m)).not.toMatch(/brands|org-/);
   });
   it("shows the price list's prices: each drink's own price per menu, a flat menu's one price, nothing unset", () => {
@@ -135,8 +136,6 @@ describe("venue and customer views", () => {
     expect(price("Classics:sbn-only")).toBeNull();
     // Guilty Pleasures is one menu price, so its drinks show none of their own.
     expect(price("Guilty Pleasures:both")).toBeNull();
-    // An aperitif on none of this venue's menus is priced from its own menu.
-    expect(price(`${APERITIFS}:ape`)).toBe(7);
     // Classics is always priced per drink, whatever is stored.
     expect(m.menuPrices).toEqual({ "Guilty Pleasures": 45 });
     expect(m.currency).toBe(priced.currency);

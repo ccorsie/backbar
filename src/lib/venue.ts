@@ -1,5 +1,5 @@
 import type { State } from "./store";
-import { APERITIFS, courseOf, isNonAlcoholic, menuOrder, menusOf, sectionsAt, servesAt } from "./cocktails";
+import { APERITIFS, alternativePairs, courseOf, isNonAlcoholic, menuOrder, menusOf, sectionsAt, servesAt } from "./cocktails";
 import { pricingOf, shownPrice } from "./prices";
 import { can, ROLES, type Role } from "./permissions";
 import { isInStock, type VenueStock } from "./stock";
@@ -94,24 +94,28 @@ export function requestItemName(line: RequestItem, s: State): string | null {
 
 /** What a customer scanning a venue's QR code may see: names, glass, ingredients, photo and the selling price from the price list. No costs, ingredient or
  *  wine prices, suppliers or stock. course: from the drink's tags (courseOf), null when the source gives none. Drinks come in menu order (menuOrder).
- *  price: the drink's own price on that menu, null when the menu has one flat price or none is set (never shown as zero). */
-export type CustomerDrink = { id: string; name: string; section: string; course: string | null; nonAlcoholic: boolean; glass: string; method: string; garnish: string; ingredients: string[]; price: number | null; image?: string | undefined; imageUrl?: string | undefined };
+ *  price: the drink's own price on that menu, null when the menu has one flat price or none is set (never shown as zero).
+ *  alternativeFor: on a non-alcoholic drink, the id of its matching drink on the same menu (alternativePairs), else null.
+ *  hasAlternative: the drink has a non-alcoholic alternative on the same menu. */
+export type CustomerDrink = {
+  id: string; name: string; section: string; course: string | null; nonAlcoholic: boolean; alternativeFor: string | null; hasAlternative: boolean;
+  glass: string; method: string; garnish: string; ingredients: string[]; price: number | null; image?: string | undefined; imageUrl?: string | undefined;
+};
 /** menuPrices: the flat price of each of the venue's menus priced as one menu, only once it is set. */
 export type CustomerMenu = { sections: string[]; drinks: CustomerDrink[]; currency: string; menuPrices: Record<string, number> };
-/** A drink on two of the venue's menus is listed under each, at that menu's price; an aperitif sits in its own menus (their Aperitifs course). Only an aperitif
- *  served by restaurant that is on none of the venue's menus goes under a separate Aperitifs heading, first, at its own price on the first of its menus. */
+/** The venue's menus in order, each with its own drinks: aperitifs first (that menu's Aperitifs course), then its courses. A drink on two of the venue's
+ *  menus is listed under each, at that menu's price. There is no separate Aperitifs menu: an aperitif served by restaurant whose own menus are all off
+ *  at this venue isn't listed, since it has no menu (or price) here. */
 export function customerMenu(s: State, menus: string[], organisationId?: string | null): CustomerMenu {
   const v = venueView(s, menus, undefined, { organisationId });
-  const placed = v.cocktails.flatMap((c) => sectionsAt(c, { menus, organisationId }).map((section) => ({ ...c, section })));
-  const sections = placed.some((c) => c.section === APERITIFS) ? [APERITIFS, ...v.sections] : v.sections;
+  const placed = v.cocktails.flatMap((c) => sectionsAt(c, { menus, organisationId }).filter((m) => m !== APERITIFS || menusOf(c).includes(APERITIFS)).map((section) => ({ ...c, section })));
+  const sections = v.sections;
   const drinks = menuOrder(placed, sections);
+  const pairs = alternativePairs(drinks);
+  const withAlt = new Set([...pairs].map(([k, id]) => `${k.split("\u0000")[0]}\u0000${id}`));
   // The price list as the Price list page shows it (s.menu, normalised), so a price entered once there is the price here.
-  // Each listed copy has its section replaced by where it's listed, so a drink's own menus come from the venue's view of it.
-  const ownMenus = new Map(v.cocktails.map((c) => [c.id, menusOf(c)]));
   const priceAt = (id: string, section: string) => {
-    const own = ownMenus.get(id) ?? [section];
-    const menu = section === APERITIFS && !own.includes(APERITIFS) ? own[0]! : section;
-    const p = shownPrice(s.menu, id, menu);
+    const p = shownPrice(s.menu, id, section);
     return p.flat ? null : p.price;
   };
   const menuPrices: Record<string, number> = {};
@@ -119,7 +123,9 @@ export function customerMenu(s: State, menus: string[], organisationId?: string 
   return {
     sections, currency: s.currency, menuPrices,
     drinks: drinks.map((c) => ({
-      id: c.id, name: c.name, section: c.section, course: courseOf(c), nonAlcoholic: isNonAlcoholic(c), glass: c.glass, method: c.method, garnish: c.garnish ?? "",
+      id: c.id, name: c.name, section: c.section, course: courseOf(c), nonAlcoholic: isNonAlcoholic(c),
+      alternativeFor: pairs.get(`${c.section}\u0000${c.id}`) ?? null, hasAlternative: withAlt.has(`${c.section}\u0000${c.id}`),
+      glass: c.glass, method: c.method, garnish: c.garnish ?? "",
       ingredients: c.ingredients.filter((r) => !r.optional).map((r) => r.name), price: priceAt(c.id, c.section), image: c.image,
     })),
   };

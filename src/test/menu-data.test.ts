@@ -108,6 +108,14 @@ describe("courses and non-alcoholic drinks", () => {
     ]);
     expect(gp.filter((d) => d.nonAlcoholic)).toHaveLength(5);
   });
+  it("every non-alcoholic drink is paired with its matching drink on the same menu", () => {
+    const all = customerMenu(bar, seed.venue.menus).drinks;
+    const name = (section: string, id: string | null) => all.find((d) => d.section === section && d.id === id)?.name;
+    const non = all.filter((d) => d.nonAlcoholic);
+    expect(non).toHaveLength(10);
+    for (const d of non) expect(`${name(d.section, d.alternativeFor)} (Non-Alc)`).toBe(d.name);
+    expect(all.filter((d) => d.hasAlternative).map((d) => d.name).sort()).toEqual(non.map((d) => d.name.replace(" (Non-Alc)", "")).sort());
+  });
   it("drinks with no course go after the courses, and menus keep their order", () => {
     const all = customerMenu(bar, seed.venue.menus).drinks;
     const amm = all.filter((d) => d.section === "American Murder Mystery");

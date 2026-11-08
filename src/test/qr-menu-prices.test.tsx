@@ -17,7 +17,7 @@ import { Route } from "@/routes/m.$token";
 
 const Page = (Route as unknown as { component: ComponentType }).component;
 const drink = (id: string, section: string, price: number | null, course: string | null = null): CustomerDrink =>
-  ({ id, name: id, section, course, nonAlcoholic: false, glass: "Coupe", method: "Shake", garnish: "", ingredients: ["Gin"], price });
+  ({ id, name: id, section, course, nonAlcoholic: false, alternativeFor: null, hasAlternative: false, glass: "Coupe", method: "Shake", garnish: "", ingredients: ["Gin"], price });
 const card = (name: string) => screen.getByRole("heading", { level: 4, name }).closest("li")!;
 
 describe("QR menu prices", () => {
@@ -42,11 +42,50 @@ describe("QR menu prices", () => {
     expect(within(card("Course One")).queryByText(/£/)).not.toBeInTheDocument();
   });
 
-  it("keeps an aperitif in its own menu, under that menu's Aperitif course", () => {
+  it("keeps an aperitif in its own menu, under that menu's Aperitifs heading, before its cocktails", () => {
     render(<Page />);
     expect(screen.queryByRole("heading", { level: 2, name: "Aperitifs" })).not.toBeInTheDocument();
     const classics = screen.getByRole("heading", { level: 2, name: "Classics" }).closest("section")!;
-    expect(within(classics).getByRole("heading", { level: 3, name: "Aperitif" })).toBeInTheDocument();
-    expect(within(classics).getByRole("heading", { level: 4, name: "Spritz" })).toBeInTheDocument();
+    expect(within(classics).getByRole("heading", { level: 3, name: "Aperitifs" })).toBeInTheDocument();
+    const names = within(classics).getAllByRole("heading", { level: 4 }).map((x) => x.textContent);
+    expect(names).toEqual(["Spritz", "Negroni", "Unpriced"]);
+  });
+
+  it("shows each menu's heading, even when only one menu is chosen", () => {
+    render(<Page />);
+    screen.getByRole("button", { name: "Tasting" }).click();
+    expect(screen.getByRole("heading", { level: 2, name: "Tasting" })).toBeInTheDocument();
+  });
+});
+
+describe("QR menu non-alcoholic options", () => {
+  beforeEach(() => {
+    h.menu = {
+      venue: "Test Venue", sections: ["Tasting"], currency: "£", menuPrices: {},
+      drinks: [
+        { ...drink("Cold Pizza", "Tasting", 12, "Cocktail 1"), hasAlternative: true },
+        { ...drink("Cold Pizza (Non-Alc)", "Tasting", 9, "Cocktail 1"), nonAlcoholic: true, alternativeFor: "Cold Pizza" },
+        { ...drink("Lone NA", "Tasting", null, "Cocktail 2"), nonAlcoholic: true },
+      ],
+    };
+  });
+
+  it("has no global non-alcoholic toggle", () => {
+    render(<Page />);
+    expect(screen.queryByRole("button", { name: /non-alcoholic/i })).not.toBeInTheDocument();
+  });
+
+  it("labels a drink that has a non-alcoholic option and shows the option, with its own price, in the same card", () => {
+    render(<Page />);
+    const c = card("Cold Pizza");
+    expect(within(c).getByText("Non-alcoholic option available")).toBeInTheDocument();
+    expect(within(c).getByRole("heading", { level: 5, name: "Cold Pizza (Non-Alc)" })).toBeInTheDocument();
+    expect(within(c).getByText("£9.00")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 4, name: "Cold Pizza (Non-Alc)" })).not.toBeInTheDocument();
+  });
+
+  it("a non-alcoholic drink with no matching drink stays on its own, labelled non-alcoholic", () => {
+    render(<Page />);
+    expect(within(card("Lone NA")).getByText("Non-alcoholic")).toBeInTheDocument();
   });
 });
