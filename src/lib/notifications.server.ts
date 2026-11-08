@@ -1,4 +1,4 @@
-import { londonDate, scheduleOf, statusWindowStart } from "./compliance";
+import { londonDate, periodOf, previousPeriod, scheduleOf } from "./compliance";
 import { mapInventoryError } from "./inventory";
 import { fetchAll, num } from "./inventory.server";
 import { buildAlerts, type Alert, type AlertCheck, type AlertEntry, type AlertOrder, type AlertRequest, type AlertSource, type AlertStock, type AlertVenue } from "./notifications";
@@ -19,6 +19,7 @@ export type NotificationsResult = { alerts: Alert[]; seen: string[]; partial: bo
 /** Test seam only, never reachable from the browser (the createServerFn wrapper passes nothing): called before each read, and a throw there fails that read. */
 export type NotificationsHooks = { beforeRead?: (read: AlertSource | "venues" | "seen") => void | Promise<void> };
 
+const CHECK_CHUNK = 100; // check ids per entries query
 const SOURCES: readonly AlertSource[] = ["compliance", "stock", "orders", "requests"];
 const one = <T,>(x: T | T[] | null | undefined): T | null => (Array.isArray(x) ? (x[0] ?? null) : (x ?? null));
 const inVenues = <Q extends { in: (col: string, v: string[]) => Q }>(q: Q, ids: string[] | null): Q => (ids === null ? q : q.in("venue_id", ids));
@@ -26,10 +27,26 @@ const inVenues = <Q extends { in: (col: string, v: string[]) => Q }>(q: Q, ids: 
 async function readChecks(ctx: AuthContext, ids: string[] | null, today: string): Promise<AlertCheck[]> {
   const checks = await fetchAll<any>((from, to) => inVenues(ctx.supabase.from("compliance_checks").select("id, venue_id, name, archived_at, schedule, weekday, day_of_month, every_n, start_date"), ids).is("archived_at", null).order("id").range(from, to));
   if (!checks.length) return [];
-  const since = statusWindowStart(checks.map(scheduleOf), today);
+  // Each check reads entries only from its own window start (its previous period's start, or its current one's when it has none), so a monthly or yearly check never makes a
+  // daily one pull months of entries. Checks sharing a start share one query (ids chunked to keep the request short). A check that has not started has no entries to read.
+  const starts = new Map<string, string[]>();
+  for (const c of checks) {
+    const sch = scheduleOf(c);
+    if (today < sch.startDate) continue;
+    const cur = periodOf(sch, today);
+    const from = previousPeriod(sch, cur)?.start ?? cur.start;
+    const list = starts.get(from);
+    if (list) list.push(c.id); else starts.set(from, [c.id]);
+  }
   const byCheck = new Map<string, AlertEntry[]>();
-  if (since) {
-    const entries = await fetchAll<any>((from, to) => inVenues(ctx.supabase.from("compliance_entries").select("id, check_id, done_at, period_start, result, seq, corrects_entry_id"), ids).gte("period_start", since).order("seq").range(from, to));
+  const reads: Promise<any[]>[] = [];
+  for (const [since, checkIds] of starts) {
+    for (let i = 0; i < checkIds.length; i += CHECK_CHUNK) {
+      const chunk = checkIds.slice(i, i + CHECK_CHUNK);
+      reads.push(fetchAll<any>((from, to) => ctx.supabase.from("compliance_entries").select("id, check_id, done_at, period_start, result, seq, corrects_entry_id").in("check_id", chunk).gte("period_start", since).order("seq").range(from, to)));
+    }
+  }
+  for (const entries of await Promise.all(reads)) {
     for (const e of entries) {
       const entry: AlertEntry = { id: e.id, periodStart: e.period_start, result: e.result, seq: Number(e.seq), correctsEntryId: e.corrects_entry_id, doneAt: e.done_at };
       const list = byCheck.get(e.check_id);
@@ -47,6 +64,7 @@ async function readStock(ctx: AuthContext, ids: string[] | null): Promise<AlertS
 
 async function readOrders(ctx: AuthContext, ids: string[] | null, today: string): Promise<AlertOrder[]> {
   const rows = await fetchAll<any>((from, to) => inVenues(ctx.supabase.from("purchase_orders").select("id, venue_id, status, expected_date"), ids)
+    // A pre-filter only: buildAlerts applies isLate, which is the authority on what counts as late.
     .in("status", ["sent", "part_received"]).lt("expected_date", today).order("id").range(from, to));
   // Orders have no number: the label is the start of the id. No supplier, total or price is read.
   return rows.map((r) => ({ id: r.id, venueId: r.venue_id, status: r.status, expectedDate: r.expected_date, label: String(r.id).slice(0, 8) }));
@@ -70,6 +88,15 @@ async function readSeen(ctx: AuthContext): Promise<string[]> {
   const { data, error } = await ctx.supabase.from("notification_seen").select("keys").maybeSingle();
   if (error) throw error;
   return (data?.keys ?? []) as string[];
+}
+
+/** Server-side trace of a rejected read (source name and the error's code and message). Never part of the result. */
+function logFailures(reads: [string, PromiseSettledResult<unknown>][]): void {
+  for (const [name, r] of reads) {
+    if (r.status !== "rejected") continue;
+    const e = r.reason as { code?: string; message?: string } | null;
+    console.error("[notifications]", `${name} read failed`, { code: e?.code, message: e?.message });
+  }
 }
 
 /**
@@ -102,9 +129,12 @@ export async function getNotificationsAs(ctx: AuthContext, venueId?: string, hoo
   // No venue (or an inactive one, which my_venue_id treats as none): nothing to read for the four sources.
   if (ids !== null && ids.length === 0) {
     const [s] = await Promise.allSettled([seenP]);
+    logFailures([["seen", s]]);
     return { alerts: [], seen: s.status === "fulfilled" ? s.value : [], partial: s.status === "rejected" };
   }
   const [seen, venues, ...results] = await Promise.allSettled([seenP, guarded("venues", () => readVenues(ctx, ids)), ...wanted.map((s) => guarded(s, reads[s]))]);
+  // A failed read is only ever reported as `partial` to the client; the cause is logged here, server side, and never sent.
+  logFailures([["seen", seen], ["venues", venues], ...wanted.map((s, i): [string, PromiseSettledResult<unknown>] => [s, results[i]!])]);
   const seenKeys = seen.status === "fulfilled" ? seen.value : [];
   if (venues.status === "rejected") return { alerts: [], seen: seenKeys, partial: true };
 

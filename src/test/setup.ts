@@ -24,5 +24,6 @@ if (typeof window !== "undefined") {
 }
 
 // AppNav now carries the bell, which imports the notification server functions; page tests that mock @tanstack/react-start without createMiddleware would fail to load them.
-// notification-bell.test.tsx replaces this with its own mock.
+// NOTE: this applies to EVERY test file (setupFiles). A test that needs the real module calls vi.unmock("@/lib/notifications.functions") before importing it, or
+// registers its own vi.mock("@/lib/notifications.functions", ...) (notification-bell.test.tsx does the latter, with its own fns).
 vi.mock("@/lib/notifications.functions", () => ({ getNotifications: vi.fn(async () => ({ alerts: [], seen: [], partial: false })), markNotificationsSeen: vi.fn(async () => undefined) }));

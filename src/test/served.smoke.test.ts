@@ -277,7 +277,7 @@ describe.skipIf(!base || !outputDir || !url || !key || !seed)("the built server,
       expect(line).toMatchObject({ venueIngredientId: gin.id, status: "pending" });
       // Head office (the Super Admin) reviews any venue's requests since 0033, recorded as themself.
       result<unknown>(await call("reviewRequestLine", { token: token(k), data: { lineId: line.id, approve: true, quantity: 3 } }));
-      expect(await readLine()).toMatchObject({ status: "approved", qtyApproved: 3 });
+      expect(await readLine()).toMatchObject({ status: "approved", qtyApproved: 3, reviewerEmail: me });
 
       // Suggestions: the new item's par 6 − 1 in stock = 5; Test Gin for the approved request (with any other approved line for it).
       const sug = result<{ lines: Suggested[] }>(await call("getSuggestions", { token: token(k), data: { venueId: venue.one, supplierId: supplierA } })).lines;

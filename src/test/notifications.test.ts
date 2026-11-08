@@ -75,7 +75,7 @@ describe("buildAlerts: each type at a venue", () => {
     const [a] = buildAlerts(withInput({ orders: [order("abcdef12-0000")] }), "venue_manager", TODAY);
     expect(a).toMatchObject({ key: "order_late:abcdef12-0000:2026-11-04", type: "order_late", severity: "red", href: "/orders/abcdef12-0000", since: "2026-11-04" });
     expect(a!.title).toContain("abcdef12");
-    expect(a!.title).toContain("2026-11-04");
+    expect(a!.title).toBe("Order abcdef12 is late (expected 4 Nov 2026)");
   });
   it("part received orders are late too", () => {
     expect(types(buildAlerts(withInput({ orders: [order("o1", { status: "part_received" })] }), "supervisor", TODAY))).toEqual(["order_late"]);

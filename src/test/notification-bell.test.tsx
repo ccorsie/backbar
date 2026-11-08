@@ -84,6 +84,24 @@ describe("Notification bell", () => {
     await waitFor(() => expect(fns.markNotificationsSeen).toHaveBeenCalled());
     expect(fns.markNotificationsSeen.mock.calls[0]![0].data.keys).toHaveLength(500);
   });
+  it("when a source failed to load, opening keeps the previously seen keys (current first, at most 500)", async () => {
+    fns.getNotifications.mockResolvedValue({ alerts: [alert(1), alert(2)], seen: ["check_overdue:old", "low_stock:1"], partial: true });
+    wrap(<NotificationBell role="supervisor" />);
+    await screen.findByTestId("bell-badge");
+    await open();
+    await waitFor(() => expect(fns.markNotificationsSeen).toHaveBeenCalledTimes(1));
+    expect(fns.markNotificationsSeen.mock.calls[0]![0].data.keys).toEqual(["low_stock:1", "low_stock:2", "check_overdue:old"]);
+  });
+  it("when partial, the union is still capped at 500", async () => {
+    fns.getNotifications.mockResolvedValue({ alerts: [alert(1)], seen: Array.from({ length: 600 }, (_, i) => `old:${i}`), partial: true });
+    wrap(<NotificationBell role="supervisor" />);
+    await screen.findByTestId("bell-badge");
+    await open();
+    await waitFor(() => expect(fns.markNotificationsSeen).toHaveBeenCalled());
+    const keys = fns.markNotificationsSeen.mock.calls[0]![0].data.keys as string[];
+    expect(keys).toHaveLength(500);
+    expect(keys[0]).toBe("low_stock:1");
+  });
   it("says so when some alerts couldn't load, when there are none, and when the load fails", async () => {
     fns.getNotifications.mockResolvedValue({ alerts: [], seen: [], partial: true });
     const first = wrap(<NotificationBell role="supervisor" />);

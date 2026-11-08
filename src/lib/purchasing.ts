@@ -16,6 +16,10 @@ export const orderStatusLabel: Record<OrderStatus, string> = { draft: "Draft", s
 export const isLate = (o: { status: OrderStatus; expectedDate: string | null }, today: string): boolean =>
   (o.status === "sent" || o.status === "part_received") && o.expectedDate !== null && o.expectedDate < today;
 
+const day = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+/** A "YYYY-MM-DD" calendar date as "5 Jan 2020". */
+export const dateLabel = (d: string): string => day.format(new Date(`${d}T00:00:00Z`));
+
 /** The default expected delivery date offered when sending: tomorrow, by the Europe/London calendar (day arithmetic on dates, so clock changes never shift it). */
 export const tomorrowLondon = (at: Date = new Date()): string => addDays(londonDate(at), 1);
 

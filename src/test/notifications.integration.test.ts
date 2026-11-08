@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { DENIED_MESSAGE } from "@/lib/inventory";
 import { getNotificationsAs, markNotificationsSeenAs, type NotificationsHooks } from "@/lib/notifications.server";
+import { dateLabel } from "@/lib/purchasing";
 import type { AuthContext } from "@/lib/users.server";
 import { INVENTORY_COST_MARKERS, isTestProjectUrl, NTF_SEED, orgNames, PURCHASING_MARKERS, SEED_SUPPLIERS, testAccounts, testPassword, venueNames, venueOrg, type TestVenue } from "./rbac-fixtures";
 
@@ -250,7 +251,7 @@ describe.skipIf(!url || !key || !seed || !secret)("notification seen keys on the
     ok(await mark("supervisor2", ["safe"]));
     const r = await mark("supervisor2", ["y".repeat(201)]);
     expect(r.error).not.toBeNull();
-    expect(["22023", "23514"]).toContain(r.error?.code);
+    expect(r.error?.code).toBe("22023"); // the function raises before the insert, so the table check is never reached
     expect((await stored("supervisor2"))?.keys).toEqual(["safe"]);
   });
 
@@ -259,6 +260,10 @@ describe.skipIf(!url || !key || !seed || !secret)("notification seen keys on the
     const r = await a.rpc("mark_notifications_seen", { _keys: ["a"] });
     expect(r.error).not.toBeNull();
     expect(["42501", "PGRST202"]).toContain(r.error?.code);
+    // The 3-argument send_purchase_order (migration 0034) is not executable by anon either.
+    const s = await a.rpc("send_purchase_order", { _order: "00000000-0000-4000-8000-000000000000", _version: 1, _expected: null });
+    expect(s.error).not.toBeNull();
+    expect(["42501", "PGRST202"]).toContain(s.error?.code);
     const t = await a.from("notification_seen").select("user_id");
     if (t.error) expect(["42501", "PGRST205"]).toContain(t.error.code);
     else expect(t.data).toEqual([]);
@@ -320,7 +325,7 @@ describe.skipIf(!url || !key || !seed || !secret)("notifications server layer on
       `${NTF_SEED.overdueCheck} is overdue`,
       `${NTF_SEED.failedCheck} failed`,
       `${NTF_SEED.lowItem} is running low (1 left, minimum 3)`,
-      `Order ${lateOrderLabel} is late (expected ${NTF_SEED.lateOrderDate})`,
+      `Order ${lateOrderLabel} is late (expected ${dateLabel(NTF_SEED.lateOrderDate)})`,
       `${NTF_SEED.pendingLine} is waiting for review`,
     ]));
     const sev = (t: string) => r.alerts.find((a) => a.type === t)!.severity;
@@ -334,6 +339,48 @@ describe.skipIf(!url || !key || !seed || !secret)("notifications server layer on
     expect(sent).toEqual(own);
     expect(sent.alerts.length).toBeGreaterThan(0);
     expect(await get("supervisor1", venueId.three)).toEqual(await get("supervisor1"));
+  });
+
+  it("each check reads entries from its own window start, never from a longer-period check's", async () => {
+    const svc = service();
+    const start = londonDate(-30);
+    const long = must(await svc.from("compliance_checks").insert({ venue_id: venueId.one, name: "NTF long period check", kind: "tick", unit: null, min_value: null, max_value: null, schedule: "every_n_days", weekday: null, day_of_month: null, every_n: 365, start_date: start, archived_at: null, created_by_email: "test" }).select("id").single(), "long check").id as string;
+    try {
+      const ctx = await as("manager1");
+      const queries: { ids: string[]; since: string }[] = [];
+      const realFrom = ctx.supabase.from.bind(ctx.supabase);
+      // Records the check ids and the period_start floor of every compliance_entries read.
+      (ctx.supabase as { from: unknown }).from = (table: string) => {
+        const qb = realFrom(table as never) as any;
+        if (table !== "compliance_entries") return qb;
+        const rec: { ids: string[]; since: string } = { ids: [], since: "" };
+        const sel = qb.select.bind(qb);
+        qb.select = (...a: unknown[]) => {
+          const q = sel(...a);
+          const inn = q.in.bind(q), gte = q.gte.bind(q);
+          q.in = (c: string, v: string[]) => { if (c === "check_id") rec.ids = v; return inn(c, v); };
+          q.gte = (c: string, v: string) => { if (c === "period_start") rec.since = v; return gte(c, v); };
+          if (!queries.includes(rec)) queries.push(rec);
+          return q;
+        };
+        return qb;
+      };
+      const r = await getNotificationsAs(ctx);
+      expect(r.partial).toBe(false);
+      const longQ = queries.filter((q) => q.ids.includes(long));
+      expect(longQ).toHaveLength(1);
+      expect(longQ[0]!.since).toBe(start); // its own period start: the first period has no previous one
+      expect(longQ[0]!.ids).toEqual([long]); // nobody else shares that window
+      // Other test files leave weekly or monthly checks at Test One, so only the seeded daily check is pinned: it reads from yesterday, not from the long check's start.
+      const daily = must(await svc.from("compliance_checks").select("id").eq("venue_id", venueId.one).eq("name", NTF_SEED.overdueCheck).is("archived_at", null).single(), "daily check").id as string;
+      const dailyQ = queries.filter((q) => q.ids.includes(daily));
+      expect(dailyQ).toHaveLength(1);
+      expect(dailyQ[0]!.since).toBe(londonDate(-1));
+      expect(dailyQ[0]!.ids).not.toContain(long);
+      expect(titles(r)).toContain(`${NTF_SEED.overdueCheck} is overdue`);
+    } finally {
+      await svc.from("compliance_checks").update({ archived_at: new Date().toISOString() }).eq("id", long);
+    }
   });
 
   it("a Bartender gets overdue checks only, and the other reads are never issued", async () => {

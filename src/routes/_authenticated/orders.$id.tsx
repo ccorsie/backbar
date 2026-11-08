@@ -4,7 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 import { toast } from "sonner";
 import { PageTitle } from "@/components/AppNav";
-import { dateLabel, ExpectedDateField, LateBadge } from "@/components/ExpectedDate";
+import { dateLabel, EXPECTED_PAST_MESSAGE, ExpectedDateField, expectedInPast, LateBadge } from "@/components/ExpectedDate";
 import { PurchasingGate, when } from "@/components/PurchasingGate";
 import { CopyPrint, draftInput, draftReady, draftText, OrderLines, OrderPrint, SupplierDetails, type DraftLine } from "@/components/OrderLines";
 import { ReceiveDelivery } from "@/components/ReceiveDelivery";
@@ -83,7 +83,12 @@ function OrderView({ detail }: { detail: OrderDetail }) {
   };
   const saveLines = () => linesFn({ data: { orderId: order.id, version: order.version, lines: draftInput(lines) } });
   const save = () => run("Save", "Draft saved", saveLines);
-  const send = () => run("Send", "Order marked as sent", async (wrote) => {
+  const send = () => {
+    // Checked before the lines are saved, so a past date saves nothing and sends nothing.
+    if (expectedInPast(expected)) { toast.error("Not sent", { description: EXPECTED_PAST_MESSAGE }); return Promise.resolve(); }
+    return sendNow();
+  };
+  const sendNow = () => run("Send", "Order marked as sent", async (wrote) => {
     const version = await saveLines();
     wrote();
     await sendFn({ data: { orderId: order.id, version, expectedDate: expected || null } });

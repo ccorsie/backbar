@@ -4,7 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 import { toast } from "sonner";
 import { PageTitle } from "@/components/AppNav";
-import { ExpectedDateField } from "@/components/ExpectedDate";
+import { EXPECTED_PAST_MESSAGE, ExpectedDateField, expectedInPast } from "@/components/ExpectedDate";
 import { NoVenue, PurchasingGate } from "@/components/PurchasingGate";
 import { CopyPrint, draftInput, draftReady, draftText, OrderLines, OrderPrint, SupplierDetails, type DraftLine } from "@/components/OrderLines";
 import { usePickerData, VenuePicker } from "@/components/VenuePicker";
@@ -107,6 +107,8 @@ function Draft({ venueId, venueName, supplier, account, showCosts }: { venueId: 
 
   const save = async (send: boolean) => {
     if (!lines) return;
+    // Checked here first so nothing is created or saved for a date the server would refuse.
+    if (send && expectedInPast(expected)) { toast.error("Not sent", { description: EXPECTED_PAST_MESSAGE }); return; }
     setBusy(send ? "send" : "save");
     let orderId = created, linesSaved = false;
     try {

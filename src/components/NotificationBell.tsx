@@ -92,7 +92,12 @@ function BellButton() {
   });
   const onOpenChange = (o: boolean) => {
     setOpen(o);
-    if (o && fresh > 0) mark.mutate(alerts.slice(0, MAX_SEEN).map((a) => a.key));
+    if (o && fresh > 0) {
+      const current = alerts.map((a) => a.key);
+      // The server replaces the saved list. When a source failed to load its alerts are missing from `current`, so keep the keys seen before (after the current ones) or they would show as new again once it recovers.
+      const keys = q.data?.partial ? [...new Set([...current, ...(q.data.seen ?? [])])] : current;
+      mark.mutate(keys.slice(0, MAX_SEEN));
+    }
   };
   return (
     <Popover open={open} onOpenChange={onOpenChange}>

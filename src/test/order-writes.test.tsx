@@ -13,6 +13,8 @@ const fns = vi.hoisted(() => ({
   getOrders: vi.fn(), getSpend: vi.fn(),
   setOrderLines: vi.fn(), sendPurchaseOrder: vi.fn(), cancelPurchaseOrder: vi.fn(), closePurchaseOrder: vi.fn(), receivePurchaseOrder: vi.fn(), createPurchaseOrder: vi.fn(),
 }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("sonner", () => ({ toast }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (f: unknown) => f }));
 vi.mock("@/lib/purchasing.functions", () => fns);
@@ -189,6 +191,28 @@ describe("expected date", () => {
     fireEvent.change(field(), { target: { value: "2030-01-02" } });
     fireEvent.click(screen.getByRole("button", { name: "Mark as sent" }));
     await waitFor(() => expect(fns.sendPurchaseOrder).toHaveBeenCalledWith({ data: { orderId: "o1", version: 4, expectedDate: "2030-01-02" } }));
+  });
+
+  it("a date before today is refused in the browser: nothing is saved or sent (order page)", async () => {
+    show(OrderRoute);
+    await screen.findByRole("button", { name: "Mark as sent" });
+    fireEvent.change(field(), { target: { value: "2020-01-02" } });
+    fireEvent.click(screen.getByRole("button", { name: "Mark as sent" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Not sent", { description: "The expected date can't be in the past." }));
+    expect(fns.setOrderLines).not.toHaveBeenCalled();
+    expect(fns.sendPurchaseOrder).not.toHaveBeenCalled();
+  });
+
+  it("a date before today is refused in the browser: no draft, lines or send (new order page)", async () => {
+    fns.getSuggestions.mockResolvedValue({ items: [item], lines: [{ ...item, inStock: 1, onOrder: 0, qty: 5, suggested: 5, requested: 0, requestedBy: [], requestLines: [] }] });
+    show(NewRoute);
+    await screen.findByRole("spinbutton", { name: "Quantity of Gin" });
+    fireEvent.change(field(), { target: { value: "2020-01-02" } });
+    fireEvent.click(screen.getByRole("button", { name: "Mark as sent" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Not sent", { description: "The expected date can't be in the past." }));
+    expect(fns.createPurchaseOrder).not.toHaveBeenCalled();
+    expect(fns.setOrderLines).not.toHaveBeenCalled();
+    expect(fns.sendPurchaseOrder).not.toHaveBeenCalled();
   });
 
   it("a cleared date is sent as none", async () => {

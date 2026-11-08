@@ -1,7 +1,7 @@
 import { checkStatus, latestInPeriod, type CheckSchedule, type StatusEntry } from "./compliance";
 import { scopeParam } from "./inventory";
 import { can, type Role } from "./permissions";
-import { isLate, type OrderStatus } from "./purchasing";
+import { dateLabel, isLate, type OrderStatus } from "./purchasing";
 
 // The bell's alerts, built from raw reads. Pure: no database, no browser. The server (Task 4) reads rows the caller may see and passes them in; nothing here
 // holds a price, cost or supplier, so an alert can never leak one. Dates are "YYYY-MM-DD"; timestamps are ISO strings, and both sort as text.
@@ -66,7 +66,7 @@ function venueAlerts(input: AlertInput, today: string, venueName: (id: string) =
   if (!input.failed.includes("orders")) {
     for (const o of input.orders) {
       if (!isLate(o, today)) continue;
-      add({ key: `order_late:${o.id}:${o.expectedDate}`, type: "order_late", venueId: o.venueId, title: `Order ${o.label} is late (expected ${o.expectedDate})`, href: `/orders/${o.id}`, since: o.expectedDate! });
+      add({ key: `order_late:${o.id}:${o.expectedDate}`, type: "order_late", venueId: o.venueId, title: `Order ${o.label} is late (expected ${dateLabel(o.expectedDate!)})`, href: `/orders/${o.id}`, since: o.expectedDate! });
     }
   }
   if (!input.failed.includes("requests")) {
