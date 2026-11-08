@@ -121,3 +121,18 @@ describe("venue and customer views", () => {
     expect(JSON.stringify(m)).not.toMatch(/brands|org-/);
   });
 });
+
+import { menuOrder } from "@/lib/cocktails";
+describe("menu order", () => {
+  const names = (xs: Cocktail[]) => menuOrder(xs, ["Classics"]).map((c) => c.name);
+  it("aperitifs first, then numbered cocktails in ascending numerical order, then the rest", () => {
+    const xs = [
+      drink({ name: "Ten", tags: ["cocktail 10"] }), drink({ name: "None" }), drink({ name: "Two", tags: ["cocktail 2"] }),
+      drink({ name: "Ape", tags: ["aperitif"] }), drink({ name: "One", tags: ["Cocktail 1"] }),
+    ];
+    expect(names(xs)).toEqual(["Ape", "One", "Two", "Ten", "None"]);
+  });
+  it("a drink tagged both aperitif and a number counts as an aperitif", () => {
+    expect(names([drink({ name: "One", tags: ["cocktail 1"] }), drink({ name: "Both", tags: ["cocktail 1", "aperitif"] })])).toEqual(["Both", "One"]);
+  });
+});

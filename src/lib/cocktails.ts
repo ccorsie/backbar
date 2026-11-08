@@ -137,9 +137,10 @@ export function fmtAmount(r: RecipeIngredient, scale = 1) {
 /** A drink's course on a tasting menu, read only from its tags: "aperitif" or "cocktail <n>".
  *  null = the source gives no course, so none is invented. */
 export function courseOf(c: Pick<Cocktail, "tags">): string | null {
-  for (const t of c.tags) {
-    const tag = t.trim().toLowerCase();
-    if (tag === "aperitif") return "Aperitif";
+  const tags = c.tags.map((t) => t.trim().toLowerCase());
+  // An aperitif always opens the menu, even if it also carries a number.
+  if (tags.includes("aperitif")) return "Aperitif";
+  for (const tag of tags) {
     const n = /^cocktail\s+(\d+)$/.exec(tag);
     if (n) return `Cocktail ${Number(n[1])}`;
   }

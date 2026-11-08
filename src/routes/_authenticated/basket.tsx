@@ -14,6 +14,7 @@ import { announceBarChange } from "@/lib/live";
 import { can } from "@/lib/permissions";
 import { parseScope, scopeParam } from "@/lib/inventory";
 import { wineLabel } from "@/lib/wines";
+import { menuOrder } from "@/lib/cocktails";
 
 export const Route = createFileRoute("/_authenticated/basket")({
   head: () => meta("Basket", "Build a supply request for your venue and send it to the admin."),
@@ -139,7 +140,7 @@ function BasketView({ state: s, venueName, venueId }: { state: State; venueName:
         <section className="panel">
           <h2 className="font-display text-2xl">{venueId ? `Drinks on ${venueName}'s menu` : "Drinks on your menu"}</h2>
           <ul className="mt-3 divide-y divide-border">
-            {s.cocktails.map((c) => <li key={c.id} className="flex items-center justify-between py-2"><span>{c.name} <span className="text-xs text-muted-foreground">{c.section}</span></span><button className="chip" aria-label={`Add ${c.name}`} onClick={() => add("cocktail", c.id)}>+ Add</button></li>)}
+            {menuOrder(s.cocktails, s.sections).map((c) => <li key={c.id} className="flex items-center justify-between py-2"><span>{c.name} <span className="text-xs text-muted-foreground">{c.section}</span></span><button className="chip" aria-label={`Add ${c.name}`} onClick={() => add("cocktail", c.id)}>+ Add</button></li>)}
           </ul>
         </section>
         <section className="panel">

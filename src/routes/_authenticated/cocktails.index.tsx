@@ -4,7 +4,7 @@ import { useState } from "react";
 import { PageTitle } from "@/components/AppNav";
 import { useRestaurants } from "@/components/MultiSelect";
 import { restaurantsServing, venuesServing } from "@/lib/assignments";
-import { courseOf, drinkType, menusOf } from "@/lib/cocktails";
+import { courseOf, drinkType, menuOrder, menusOf } from "@/lib/cocktails";
 import { useViewAsVenue, ViewAsVenue } from "@/components/ViewAsVenue";
 import { meta } from "@/lib/meta";
 import { abvOf, costKnown, costOf, editsRecipes, missingFor, money, normalize, pct, setState, useAccess, useStore, useVenue } from "@/lib/store";
@@ -39,7 +39,9 @@ function Index() {
   const [canMake, setCanMake] = useState(false);
   const [onlyFavs, setOnlyFavs] = useState(false);
   const [coll, setColl] = useState("");
-  const [sort, setSort] = useState("name");
+  // "" = not chosen: a menu's drinks in menu order (aperitifs, then Cocktail 1, 2, 3…), everything else by name.
+  const [sort, setSort] = useState("");
+  const order = sort || (section ? "menu" : "name");
   const [type, setType] = useState("");
   const [place, setPlace] = useState("");
   // Head office editing the whole bar: which restaurants serve each drink, from the venues' menus.
@@ -67,10 +69,10 @@ function Index() {
     if (collIds && !collIds.includes(c.id)) return false;
     return true;
   });
-  list = [...list].sort((a, b) =>
-    sort === "rating" ? (s.ratings[b.id] ?? 0) - (s.ratings[a.id] ?? 0)
-    : sort === "abv" ? (abvOf(b, s) ?? -1) - (abvOf(a, s) ?? -1)
-    : sort === "cost" ? (costKnown(a, s) ? costOf(a, s) : Infinity) - (costKnown(b, s) ? costOf(b, s) : Infinity)
+  list = order === "menu" ? menuOrder(list.map((c) => ({ c, tags: c.tags, section: section || menusOf(c)[0] })), s.sections).map((x) => x.c) : [...list].sort((a, b) =>
+    order === "rating" ? (s.ratings[b.id] ?? 0) - (s.ratings[a.id] ?? 0)
+    : order === "abv" ? (abvOf(b, s) ?? -1) - (abvOf(a, s) ?? -1)
+    : order === "cost" ? (costKnown(a, s) ? costOf(a, s) : Infinity) - (costKnown(b, s) ? costOf(b, s) : Infinity)
     : a.name.localeCompare(b.name));
   const makeable = s.cocktails.filter((c) => !missingFor(c, s).length).length;
 
@@ -119,7 +121,7 @@ function Index() {
           <select className="field" value={method} onChange={(e) => setMethod(e.target.value)}><option value="">All methods</option>{methods.map((t) => <option key={t}>{t}</option>)}</select>
           <select className="field" value={minRating} onChange={(e) => setMinRating(+e.target.value)}><option value={0}>Any rating</option>{[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}★ and up</option>)}</select>
           <select className="field" value={coll} onChange={(e) => setColl(e.target.value)}><option value="">All collections</option>{s.collections.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
-          <select className="field" value={sort} onChange={(e) => setSort(e.target.value)}><option value="name">Sort: Name</option><option value="rating">Sort: Rating</option><option value="abv">Sort: Strength</option><option value="cost">Sort: Cost</option></select>
+          <select className="field" value={order} onChange={(e) => setSort(e.target.value)}><option value="menu">Sort: Menu order</option><option value="name">Sort: Name</option><option value="rating">Sort: Rating</option><option value="abv">Sort: Strength</option><option value="cost">Sort: Cost</option></select>
         </div>
         <div className="flex flex-wrap gap-2">
           <button className={`chip ${canMake ? "chip-on" : ""}`} onClick={() => setCanMake(!canMake)}>Can make now</button>
