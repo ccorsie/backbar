@@ -8,7 +8,8 @@ import type { VenueStock } from "./stock";
 import { STOCK_WINES, type Wine } from "./wines";
 
 export type Collection = { id: string; name: string; cocktailIds: string[] };
-export type MenuItem = { cocktailId: string; price: number };
+import { normalizePriceList, type MenuItem } from "./prices";
+export type { MenuItem };
 export type State = {
   cocktails: Cocktail[];
   wines: Wine[];
@@ -50,7 +51,9 @@ export function normalize(raw: Partial<State>): State {
   const cocktails = merged.cocktails.map((c) => ({ ...c, section: c.menus?.length ? menusOf(c)[0] : c.section || "Classics" }));
   const wines = (merged.wines ?? []).map((w) => ({ ...w, section: w.section || "Classics" }));
   const sections = [...new Set([...(merged.sections ?? []), ...cocktails.flatMap((c) => menusOf(c)), ...wines.map((w) => w.section!).filter((x) => x !== STOCK_WINES)])];
-  const { stock: _old, ...rest } = { ...merged, cocktails, wines, sections: sections.length ? sections : ["Classics"] } as State & { stock?: unknown };
+  // Prices are per menu: an old menu-less price becomes that price on each of the drink's menus.
+  const menu = normalizePriceList(merged.menu, cocktails);
+  const { stock: _old, ...rest } = { ...merged, cocktails, wines, menu, sections: sections.length ? sections : ["Classics"] } as State & { stock?: unknown };
   return rest;
 }
 

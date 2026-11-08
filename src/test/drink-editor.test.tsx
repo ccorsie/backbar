@@ -97,3 +97,40 @@ describe("drink editor: where it belongs", () => {
     expect(saved().brands).toEqual(["org-beat", "org-sbn"]);
   });
 });
+
+describe("drink editor: price on each menu", () => {
+  const twoMenus: Cocktail = { ...pancake, menus: ["Guilty Pleasures", "Classics"] };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.state = normalize({ ...initialState, cocktails: [twoMenus], sections: ["Classics", "Guilty Pleasures"], menu: [{ cocktailId: "pancake", menu: "Guilty Pleasures", price: 12 }] });
+  });
+
+  it("shows the price list's price on each of its menus, blank where none is set", () => {
+    render(<Editor />);
+    expect(screen.getByLabelText("Price on Guilty Pleasures")).toHaveValue("12");
+    expect(screen.getByLabelText("Price on Classics")).toHaveValue("");
+  });
+
+  it("saving writes the typed prices to the price list, a different one per menu", async () => {
+    render(<Editor />);
+    fireEvent.change(screen.getByLabelText("Price on Guilty Pleasures"), { target: { value: "12.50" } });
+    fireEvent.change(screen.getByLabelText("Price on Classics"), { target: { value: "11" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save cocktail" }));
+    await waitFor(() => expect(h.success).toHaveBeenCalled());
+    expect((h.setState.mock.calls.at(-1)![0] as Partial<State>).menu).toEqual([
+      { cocktailId: "pancake", menu: "Guilty Pleasures", price: 12.5 },
+      { cocktailId: "pancake", menu: "Classics", price: 11 },
+    ]);
+  });
+
+  it("leaves the price list alone when no price is touched, and clears a price emptied by hand", async () => {
+    render(<Editor />);
+    fireEvent.click(screen.getByRole("button", { name: "Save cocktail" }));
+    await waitFor(() => expect(h.success).toHaveBeenCalled());
+    expect((h.setState.mock.calls.at(-1)![0] as Partial<State>).menu).toBeUndefined();
+    fireEvent.change(screen.getByLabelText("Price on Guilty Pleasures"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save cocktail" }));
+    await waitFor(() => expect(h.setState).toHaveBeenCalledTimes(2));
+    expect((h.setState.mock.calls.at(-1)![0] as Partial<State>).menu).toEqual([]);
+  });
+});

@@ -4,6 +4,7 @@ import { meta } from "@/lib/meta";
 import { fmtAmount, menusOf } from "@/lib/cocktails";
 import { CocktailImage } from "@/components/CocktailImage";
 import { deleteCocktailImage } from "@/lib/images";
+import { priceMenusOf, priceOn } from "@/lib/prices";
 import { BATCH_LITRES, editsRecipes, servingScale, type Serving, useAccess, abvOf, costKnown, costOf, hasIngredient, hasTbc, missingFor, money, pct, setState, toggleIn, toMarkdown, useStore, volumeOf } from "@/lib/store";
 
 export const Route = createFileRoute("/_authenticated/cocktails/$id")({
@@ -27,7 +28,8 @@ function Detail() {
   const miss = missingFor(c, s);
   const fav = s.favs.includes(c.id);
   const rating = s.ratings[c.id] ?? 0;
-  const inMenu = s.menu.some((m) => m.cocktailId === c.id);
+  // Its price on each menu it's on, from the price list (the Super Admin only: nobody else receives the price list).
+  const prices = access === "admin" ? priceMenusOf(c).map((m) => ({ menu: m, price: priceOn(s.menu, c.id, m) })) : [];
   const cost = costOf(c, s);
   const known = costKnown(c, s);
   const tbc = hasTbc(c);
@@ -62,6 +64,13 @@ function Detail() {
         <Stat label="Cost / drink" value={money(known ? cost : null, s)} />
         <Stat label="Volume" value={tbc ? "—" : `${Math.round(volumeOf(c))} ml`} />
       </div>
+      {prices.length > 0 && (
+        <p className="mt-3 text-sm">
+          <span className="label">Price </span>
+          {prices.map((p, i) => <span key={p.menu}>{i > 0 && " · "}{prices.length > 1 && <>{p.menu} </>}<span className="text-primary">{money(p.price, s)}</span></span>)}
+          <Link to="/menu" className="no-print ml-2 text-xs text-muted-foreground hover:text-primary">Price list →</Link>
+        </p>
+      )}
 
       <div className="mt-6 grid gap-6 md:grid-cols-[1.2fr_1fr]">
         <section className="panel">
@@ -127,7 +136,6 @@ function Detail() {
           <option value="">Collections…</option>
           {s.collections.map((col) => <option key={col.id} value={col.id}>{col.cocktailIds.includes(c.id) ? "✓ " : ""}{col.name}</option>)}
         </select>
-        {!priceFree && <button className="btn-ghost" onClick={() => setState((st) => ({ menu: inMenu ? st.menu.filter((m) => m.cocktailId !== c.id) : [...st.menu, { cocktailId: c.id, price: known ? Math.ceil(cost / 0.2) : 0 }] }))}>{inMenu ? "Remove from price list" : "Add to price list"}</button>}
         <button className="btn-ghost" onClick={share}>{copied ? "Copied!" : "Copy recipe"}</button>
         <button className="btn-ghost" onClick={() => window.print()}>Print</button>
         {admin && <Link to="/edit/$id" params={{ id: c.id }} className="btn-ghost">Edit</Link>}

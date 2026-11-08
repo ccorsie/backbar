@@ -8,6 +8,8 @@ import { checkAssignments, restaurantsServing, venuesServing } from "@/lib/assig
 import { MultiSelect, useRestaurants } from "@/components/MultiSelect";
 import { deleteCocktailImage, uploadCocktailImage } from "@/lib/images";
 import { CocktailImage } from "@/components/CocktailImage";
+import { PriceField } from "@/components/PriceField";
+import { priceMenusOf, priceOn, setPrices } from "@/lib/prices";
 import { editsRecipes, refreshIngredients, saveNow, setState, slug, useAccess, useStore } from "@/lib/store";
 import { useServerFn } from "@tanstack/react-start";
 import { addLibraryIngredients } from "@/lib/inventory.functions";
@@ -40,6 +42,11 @@ function Editor() {
   const placement = { tags: withType(c.tags, type, course), menus, section: menus[0] ?? "", brands };
   const check = useMemo(() => checkAssignments(placement, restaurants, venues), [JSON.stringify(placement), restaurants, venues]); // eslint-disable-line react-hooks/exhaustive-deps
   const serving = venuesServing(placement, venues);
+  // Prices, one per menu it's priced on, kept in the price list. Only the Super Admin sees or sets them (a User Admin never handles prices).
+  const pricing = access === "admin";
+  const priceMenus = priceMenusOf(placement);
+  const [priceEdits, setPriceEdits] = useState<Record<string, number | null>>({});
+  const priceFor = (m: string) => (m in priceEdits ? priceEdits[m]! : existing ? priceOn(s.menu, existing.id, m) : null);
   // An aperitif is chosen by restaurant. One with none chosen yet starts with the restaurants serving it today (through its menus), so saving it changes nothing.
   useEffect(() => {
     if (type !== "aperitif" || brands || !places.data) return;
@@ -82,8 +89,11 @@ function Editor() {
       ...base, id: newId, ingredients: ings, tags: withType(typed, type, course), section: menus[0] ?? "Classics",
       ...(menus.length > 1 ? { menus } : {}), ...(brands ? { brands } : {}),
     };
+    // Only the prices typed here change, and only on menus it's on now; its other price list entries are kept.
+    const typedPrices = Object.fromEntries(priceMenusOf(final).filter((m) => m in priceEdits).map((m) => [m, priceEdits[m]!]));
     setState((st) => ({
       cocktails: existing ? st.cocktails.map((x) => (x.id === id ? final : x)) : [...st.cocktails, final],
+      ...(pricing && Object.keys(typedPrices).length ? { menu: setPrices(st.menu, newId, typedPrices) } : {}),
     }));
     setSaving(true);
     const saved = await saveNow();
@@ -145,6 +155,21 @@ function Editor() {
             <span className="label">Served at now </span>
             {places.data ? (serving.length ? serving.map((v) => v.name).join(", ") : <span className="text-muted-foreground">no venue yet</span>) : <span className="text-muted-foreground">…</span>}
           </p>
+          {pricing && priceMenus.length > 0 && (
+            <div>
+              <span className="label">Price{priceMenus.length > 1 ? " on each menu" : ""}</span>
+              <div className="mt-1 space-y-2">
+                {priceMenus.map((m) => (
+                  <div key={m} className="flex flex-wrap items-center gap-3">
+                    <span className="min-w-32 text-sm">{m}</span>
+                    <PriceField value={priceFor(m)} onChange={(p) => setPriceEdits((e) => ({ ...e, [m]: p }))} currency={s.currency} label={`Price on ${m}`} />
+                    {priceFor(m) == null && <span className="text-xs text-muted-foreground">No price yet</span>}
+                  </div>
+                ))}
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">Saved to the price list when you press Save. Leave blank for no price. The same prices show on the Price list.</p>
+            </div>
+          )}
           {check.errors.map((e) => <p key={e} className="text-sm text-destructive">{e}</p>)}
           {check.warnings.map((w) => <p key={w} className="text-xs text-primary">{w}</p>)}
         </fieldset>
