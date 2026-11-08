@@ -89,7 +89,7 @@ function CustomerMenu() {
                           </div>
                           {d.nonAlcoholic && <p className="label mt-1 text-primary">Non-alcoholic</p>}
                           {alts.length > 0 && <p className="label mt-1 text-primary">Non-alcoholic option available</p>}
-                          {(d.glass || d.method) && <p className="label mt-1">{[d.glass && `${d.glass} glass`, d.method].filter(Boolean).join(" · ")}</p>}
+                          {d.glass && <p className="label mt-1">{d.glass} glass</p>}
                           <p className="mt-2 text-sm text-muted-foreground">{d.ingredients.join(", ")}{d.garnish ? ` · garnish: ${d.garnish}` : ""}</p>
                         </div>
                       </div>

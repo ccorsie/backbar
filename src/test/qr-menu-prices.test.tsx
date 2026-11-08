@@ -17,7 +17,7 @@ import { Route } from "@/routes/m.$token";
 
 const Page = (Route as unknown as { component: ComponentType }).component;
 const drink = (id: string, section: string, price: number | null, course: string | null = null): CustomerDrink =>
-  ({ id, name: id, section, course, nonAlcoholic: false, alternativeFor: null, hasAlternative: false, glass: "Coupe", method: "Shake", garnish: "", ingredients: ["Gin"], price });
+  ({ id, name: id, section, course, nonAlcoholic: false, alternativeFor: null, hasAlternative: false, glass: "Coupe", garnish: "", ingredients: ["Gin"], price });
 const card = (name: string) => screen.getByRole("heading", { level: 4, name }).closest("li")!;
 
 describe("QR menu prices", () => {
@@ -49,6 +49,13 @@ describe("QR menu prices", () => {
     expect(within(classics).getByRole("heading", { level: 3, name: "Aperitifs" })).toBeInTheDocument();
     const names = within(classics).getAllByRole("heading", { level: 4 }).map((x) => x.textContent);
     expect(names).toEqual(["Spritz", "Negroni", "Unpriced"]);
+  });
+
+  it("shows the glass but never the preparation method", () => {
+    h.menu.drinks = h.menu.drinks.map((d) => ({ ...d, method: "Shake" }) as CustomerDrink);
+    render(<Page />);
+    expect(within(card("Negroni")).getByText("Coupe glass")).toBeInTheDocument();
+    expect(screen.queryByText(/shake|stir|build/i)).not.toBeInTheDocument();
   });
 
   it("shows each menu's heading, even when only one menu is chosen", () => {

@@ -82,6 +82,7 @@ describe("Six by Nico access", () => {
     expect(JSON.stringify(m)).not.toMatch(/supplier|Tan&ns|cost|specNote|source/i);
     expect(m.drinks.every((d) => d.price === null)).toBe(true);
     expect(m.menuPrices).toEqual({});
+    expect(m.drinks.some((d) => "method" in d)).toBe(false);
   });
 });
 

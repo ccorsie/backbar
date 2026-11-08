@@ -92,14 +92,14 @@ export function requestItemName(line: RequestItem, s: State): string | null {
   return null;
 }
 
-/** What a customer scanning a venue's QR code may see: names, glass, ingredients, photo and the selling price from the price list. No costs, ingredient or
- *  wine prices, suppliers or stock. course: from the drink's tags (courseOf), null when the source gives none. Drinks come in menu order (menuOrder).
+/** What a customer scanning a venue's QR code may see: names, glass, ingredients, garnish, photo and the selling price from the price list. No costs,
+ *  ingredient or wine prices, suppliers or stock, and no preparation method (staff-only). course: from the drink's tags (courseOf), null when the source gives none. Drinks come in menu order (menuOrder).
  *  price: the drink's own price on that menu, null when the menu has one flat price or none is set (never shown as zero).
  *  alternativeFor: on a non-alcoholic drink, the id of its matching drink on the same menu (alternativePairs), else null.
  *  hasAlternative: the drink has a non-alcoholic alternative on the same menu. */
 export type CustomerDrink = {
   id: string; name: string; section: string; course: string | null; nonAlcoholic: boolean; alternativeFor: string | null; hasAlternative: boolean;
-  glass: string; method: string; garnish: string; ingredients: string[]; price: number | null; image?: string | undefined; imageUrl?: string | undefined;
+  glass: string; garnish: string; ingredients: string[]; price: number | null; image?: string | undefined; imageUrl?: string | undefined;
 };
 /** menuPrices: the flat price of each of the venue's menus priced as one menu, only once it is set. */
 export type CustomerMenu = { sections: string[]; drinks: CustomerDrink[]; currency: string; menuPrices: Record<string, number> };
@@ -125,7 +125,7 @@ export function customerMenu(s: State, menus: string[], organisationId?: string 
     drinks: drinks.map((c) => ({
       id: c.id, name: c.name, section: c.section, course: courseOf(c), nonAlcoholic: isNonAlcoholic(c),
       alternativeFor: pairs.get(`${c.section}\u0000${c.id}`) ?? null, hasAlternative: withAlt.has(`${c.section}\u0000${c.id}`),
-      glass: c.glass, method: c.method, garnish: c.garnish ?? "",
+      glass: c.glass, garnish: c.garnish ?? "",
       ingredients: c.ingredients.filter((r) => !r.optional).map((r) => r.name), price: priceAt(c.id, c.section), image: c.image,
     })),
   };
