@@ -17,6 +17,7 @@ vi.mock("@tanstack/react-router", async (real) => ({
   ...(await real<typeof import("@tanstack/react-router")>()),
   createFileRoute: () => (opts: object) => ({ ...opts, useParams: () => h.params, useSearch: () => ({}) }),
   useNavigate: () => h.nav,
+  Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
 }));
 vi.mock("@tanstack/react-start", async (real) => ({ ...(await real<typeof import("@tanstack/react-start")>()), useServerFn: () => vi.fn() }));
 vi.mock("@/lib/inventory.functions", () => ({ addLibraryIngredients: vi.fn() }));
@@ -132,5 +133,21 @@ describe("drink editor: price on each menu", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save cocktail" }));
     await waitFor(() => expect(h.setState).toHaveBeenCalledTimes(2));
     expect((h.setState.mock.calls.at(-1)![0] as Partial<State>).menu).toEqual([]);
+  });
+
+  it("a menu priced as one menu price shows that price instead of a box, and saving leaves it alone", async () => {
+    h.state = { ...h.state, menu: [...h.state.menu, { menu: "Classics", flat: true, price: 30 }, { menu: "Guilty Pleasures", flat: true, price: 45 }] };
+    render(<Editor />);
+    expect(screen.queryByLabelText("Price on Guilty Pleasures")).not.toBeInTheDocument();
+    expect(screen.getByText("£45.00")).toBeInTheDocument();
+    // Classics is always priced drink by drink, whatever is stored.
+    expect(screen.getByLabelText("Price on Classics")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Price on Classics"), { target: { value: "9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save cocktail" }));
+    await waitFor(() => expect(h.success).toHaveBeenCalled());
+    const menu = (h.setState.mock.calls.at(-1)![0] as Partial<State>).menu!;
+    expect(menu).toContainEqual({ menu: "Guilty Pleasures", flat: true, price: 45 });
+    expect(menu).toContainEqual({ cocktailId: "pancake", menu: "Classics", price: 9 });
+    expect(menu).toContainEqual({ cocktailId: "pancake", menu: "Guilty Pleasures", price: 12 });
   });
 });

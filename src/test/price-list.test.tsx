@@ -64,4 +64,37 @@ describe("price list by menu", () => {
     fireEvent.change(box, { target: { value: "9.5" } });
     expect((h.setState.mock.calls.at(-1)![0] as Partial<State>).menu).toContainEqual({ cocktailId: "daiquiri", menu: "Classics", price: 9.5 });
   });
+
+  it("puts an aperitif in its own menu's Aperitifs section, not a separate menu", () => {
+    const spritz = initialState.cocktails.find((c) => c.id === "aperol-spritz")!;
+    h.state = normalize({ ...h.state, cocktails: [...h.state.cocktails, { ...spritz, menus: ["Seasonal"], brands: ["org-1"] }] });
+    render(<Menu />);
+    expect(screen.queryByRole("region", { name: "Aperitifs" })).not.toBeInTheDocument();
+    const seasonal = screen.getByRole("region", { name: "Seasonal" });
+    expect(within(seasonal).getByRole("columnheader", { name: "Aperitifs" })).toBeInTheDocument();
+    expect(within(seasonal).getByLabelText("Aperol Spritz price on Seasonal")).toBeInTheDocument();
+  });
+
+  it("Classics is always priced per drink; another menu can switch to one menu price", () => {
+    render(<Menu />);
+    const classics = screen.getByRole("region", { name: "Classics" });
+    expect(within(classics).queryByRole("button", { name: "One menu price" })).not.toBeInTheDocument();
+    expect(within(classics).getByText("Always priced drink by drink")).toBeInTheDocument();
+    const seasonal = screen.getByRole("region", { name: "Seasonal" });
+    fireEvent.click(within(seasonal).getByRole("button", { name: "One menu price" }));
+    expect((h.setState.mock.calls.at(-1)![0] as Partial<State>).menu).toContainEqual({ menu: "Seasonal", flat: true, price: null });
+  });
+
+  it("a flat-priced menu shows one editable menu price instead of each drink's price", () => {
+    h.state = { ...h.state, menu: [...h.state.menu, { menu: "Seasonal", flat: true, price: 40 }] };
+    render(<Menu />);
+    const seasonal = screen.getByRole("region", { name: "Seasonal" });
+    expect(within(seasonal).queryByLabelText("Negroni price on Seasonal")).not.toBeInTheDocument();
+    const box = within(seasonal).getByLabelText("Seasonal menu price");
+    expect(box).toHaveValue("40");
+    fireEvent.change(box, { target: { value: "42.5" } });
+    const saved = (h.setState.mock.calls.at(-1)![0] as Partial<State>).menu!;
+    expect(saved).toContainEqual({ menu: "Seasonal", flat: true, price: 42.5 });
+    expect(saved).toContainEqual({ cocktailId: "negroni", menu: "Seasonal", price: 13.5 });
+  });
 });

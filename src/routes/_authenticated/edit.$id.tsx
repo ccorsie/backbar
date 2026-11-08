@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { PageTitle } from "@/components/AppNav";
 import { meta } from "@/lib/meta";
@@ -9,8 +9,8 @@ import { MultiSelect, useRestaurants } from "@/components/MultiSelect";
 import { deleteCocktailImage, uploadCocktailImage } from "@/lib/images";
 import { CocktailImage } from "@/components/CocktailImage";
 import { PriceField } from "@/components/PriceField";
-import { priceMenusOf, priceOn, setPrices } from "@/lib/prices";
-import { editsRecipes, refreshIngredients, saveNow, setState, slug, useAccess, useStore } from "@/lib/store";
+import { priceMenusOf, priceOn, pricingOf, setPrices } from "@/lib/prices";
+import { editsRecipes, money, refreshIngredients, saveNow, setState, slug, useAccess, useStore } from "@/lib/store";
 import { useServerFn } from "@tanstack/react-start";
 import { addLibraryIngredients } from "@/lib/inventory.functions";
 import { resolveRecipeLines } from "@/lib/inventory";
@@ -90,7 +90,7 @@ function Editor() {
       ...(menus.length > 1 ? { menus } : {}), ...(brands ? { brands } : {}),
     };
     // Only the prices typed here change, and only on menus it's on now; its other price list entries are kept.
-    const typedPrices = Object.fromEntries(priceMenusOf(final).filter((m) => m in priceEdits).map((m) => [m, priceEdits[m]!]));
+    const typedPrices = Object.fromEntries(priceMenusOf(final).filter((m) => m in priceEdits && !pricingOf(s.menu, m).flat).map((m) => [m, priceEdits[m]!]));
     setState((st) => ({
       cocktails: existing ? st.cocktails.map((x) => (x.id === id ? final : x)) : [...st.cocktails, final],
       ...(pricing && Object.keys(typedPrices).length ? { menu: setPrices(st.menu, newId, typedPrices) } : {}),
@@ -159,13 +159,25 @@ function Editor() {
             <div>
               <span className="label">Price{priceMenus.length > 1 ? " on each menu" : ""}</span>
               <div className="mt-1 space-y-2">
-                {priceMenus.map((m) => (
-                  <div key={m} className="flex flex-wrap items-center gap-3">
-                    <span className="min-w-32 text-sm">{m}</span>
-                    <PriceField value={priceFor(m)} onChange={(p) => setPriceEdits((e) => ({ ...e, [m]: p }))} currency={s.currency} label={`Price on ${m}`} />
-                    {priceFor(m) == null && <span className="text-xs text-muted-foreground">No price yet</span>}
-                  </div>
-                ))}
+                {priceMenus.map((m) => {
+                  const menuPricing = pricingOf(s.menu, m);
+                  return (
+                    <div key={m} className="flex flex-wrap items-center gap-3">
+                      <span className="min-w-32 text-sm">{m}</span>
+                      {menuPricing.flat ? (
+                        <span className="text-sm">
+                          One menu price: <span className="text-primary">{money(menuPricing.price, s)}</span>{" "}
+                          <Link to="/menu" className="text-xs text-muted-foreground hover:text-primary">change it on the Price list →</Link>
+                        </span>
+                      ) : (
+                        <>
+                          <PriceField value={priceFor(m)} onChange={(p) => setPriceEdits((e) => ({ ...e, [m]: p }))} currency={s.currency} label={`Price on ${m}`} />
+                          {priceFor(m) == null && <span className="text-xs text-muted-foreground">No price yet</span>}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
               <p className="mt-1 text-xs text-muted-foreground">Saved to the price list when you press Save. Leave blank for no price. The same prices show on the Price list.</p>
             </div>

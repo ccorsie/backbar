@@ -4,7 +4,7 @@ import { meta } from "@/lib/meta";
 import { fmtAmount, menusOf } from "@/lib/cocktails";
 import { CocktailImage } from "@/components/CocktailImage";
 import { deleteCocktailImage } from "@/lib/images";
-import { priceMenusOf, priceOn } from "@/lib/prices";
+import { priceMenusOf, shownPrice } from "@/lib/prices";
 import { BATCH_LITRES, editsRecipes, servingScale, type Serving, useAccess, abvOf, costKnown, costOf, hasIngredient, hasTbc, missingFor, money, pct, setState, toggleIn, toMarkdown, useStore, volumeOf } from "@/lib/store";
 
 export const Route = createFileRoute("/_authenticated/cocktails/$id")({
@@ -29,7 +29,7 @@ function Detail() {
   const fav = s.favs.includes(c.id);
   const rating = s.ratings[c.id] ?? 0;
   // Its price on each menu it's on, from the price list (the Super Admin only: nobody else receives the price list).
-  const prices = access === "admin" ? priceMenusOf(c).map((m) => ({ menu: m, price: priceOn(s.menu, c.id, m) })) : [];
+  const prices = access === "admin" ? priceMenusOf(c).map((m) => ({ menu: m, ...shownPrice(s.menu, c.id, m) })) : [];
   const cost = costOf(c, s);
   const known = costKnown(c, s);
   const tbc = hasTbc(c);
@@ -67,7 +67,7 @@ function Detail() {
       {prices.length > 0 && (
         <p className="mt-3 text-sm">
           <span className="label">Price </span>
-          {prices.map((p, i) => <span key={p.menu}>{i > 0 && " · "}{prices.length > 1 && <>{p.menu} </>}<span className="text-primary">{money(p.price, s)}</span></span>)}
+          {prices.map((p, i) => <span key={p.menu}>{i > 0 && " · "}{prices.length > 1 && <>{p.menu} </>}<span className="text-primary">{money(p.price, s)}</span>{p.flat && <span className="text-xs text-muted-foreground"> (menu price)</span>}</span>)}
           <Link to="/menu" className="no-print ml-2 text-xs text-muted-foreground hover:text-primary">Price list →</Link>
         </p>
       )}
