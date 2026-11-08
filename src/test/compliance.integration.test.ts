@@ -228,10 +228,12 @@ describe.skipIf(!url || !key || !seed || !secret)("compliance on the test projec
         for (const v of ["one", "two", "three"] as const) expect(seen.has(venueId[v])).toBe(true);
       }
     });
-    it("templates are read by head office only", async () => {
-      for (const k of ["manager1", "supervisor1", "bartender1", "viewer1"]) {
-        expect((await db(k).from("compliance_templates").select("id")).data).toEqual([]);
-        expect((await db(k).from("compliance_template_checks").select("id")).data).toEqual([]);
+    it("templates are read by head office only, except a Venue Manager's own brand's checklist templates (0036, to turn one on)", async () => {
+      for (const k of ["supervisor1", "bartender1", "viewer1", "manager0"]) expect((await db(k).from("compliance_templates").select("id")).data).toEqual([]);
+      for (const k of ["manager1", "supervisor1", "bartender1", "viewer1"]) expect((await db(k).from("compliance_template_checks").select("id")).data).toEqual([]);
+      for (const [k, org] of [["manager1", orgId.a], ["manager2", orgId.b]] as const) {
+        const seen = (await db(k).from("compliance_templates").select("organisation_id, is_checklist")).data ?? [];
+        for (const t of seen) expect(t).toEqual({ organisation_id: org, is_checklist: true });
       }
     });
   });

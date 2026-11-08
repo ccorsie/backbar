@@ -4133,13 +4133,13 @@ DROP POLICY IF EXISTS "Read own venue compliance submissions" ON public.complian
 CREATE POLICY "Read own venue compliance submissions" ON public.compliance_submissions FOR SELECT TO authenticated
   USING ((SELECT public.compliance_head_office()) OR (venue_id = (SELECT public.my_venue_id()) AND (SELECT public.my_role()) = ANY('{venue_manager,supervisor,bartender,viewer}'::public.app_role[])));
 
--- A Venue Manager reads their own brand's templates (to enable one at their venue). Definer helper: the organisation of the caller's own active venue.
+-- A Venue Manager reads their own brand's checklist templates (to turn one on at their venue); other templates stay head office's. Definer helper: the organisation of the caller's own active venue.
 CREATE OR REPLACE FUNCTION public.compliance_my_org() RETURNS uuid
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
 AS $$ SELECT v.organisation_id FROM public.venues v WHERE v.id = public.my_venue_id() AND v.deleted_at IS NULL $$;
 DROP POLICY IF EXISTS "Venue managers read own brand compliance templates" ON public.compliance_templates;
 CREATE POLICY "Venue managers read own brand compliance templates" ON public.compliance_templates FOR SELECT TO authenticated
-  USING ((SELECT public.my_role())::text = 'venue_manager' AND organisation_id = (SELECT public.compliance_my_org()));
+  USING (is_checklist AND (SELECT public.my_role())::text = 'venue_manager' AND organisation_id = (SELECT public.compliance_my_org()));
 
 -- ---- Functions ----
 
