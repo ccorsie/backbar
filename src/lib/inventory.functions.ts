@@ -39,6 +39,14 @@ export const restoreVenueIngredient = createServerFn({ method: "POST" }).middlew
   .handler(async ({ data, context }) => (await server()).restoreVenueIngredientAs(context, data));
 export const updateIngredient = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator((d: { ingredientId: string; fields: Record<string, unknown> }) => ({ ingredientId: id(d?.ingredientId, "ingredient"), fields: fieldMap(d?.fields) }))
   .handler(async ({ data, context }) => (await server()).updateIngredientAs(context, data));
+export const setMoreToSip = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
+  .inputValidator((d: { ingredientId: string; on: boolean; price: number | null }) => {
+    if (typeof d?.on !== "boolean") throw new Error("Invalid More to Sip choice.");
+    const price = optNum(d.price, "Selling price");
+    if (price !== null && (price < 0 || price >= 100000)) throw new Error("The selling price must be 0 or more.");
+    return { ingredientId: id(d.ingredientId, "ingredient"), on: d.on, price };
+  })
+  .handler(async ({ data, context }) => (await server()).setMoreToSipAs(context, data));
 
 type ItemInput = { venueId: string; name: string; category?: string | null; product?: string | null; unit?: string | null; note?: string | null };
 export const requestStockItem = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])

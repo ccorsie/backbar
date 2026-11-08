@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { fromDocument, type State } from "./store";
-import { loadInventory } from "./inventory.server";
+import { loadInventory, num } from "./inventory.server";
+import { moreToSip, type SipGroup } from "./more-to-sip";
 import { id, mapInventoryError, text } from "./inventory";
 import { can, type Role } from "./permissions";
 import type { AuthContext } from "./users.server";
@@ -38,12 +39,25 @@ async function signImages<T extends { image?: string | undefined; imageUrl?: str
 }
 
 /** Public customer menu behind a venue's QR code. Only active, non-deleted venues; only safe fields: the selling prices from the price list (each drink's,
- *  or a flat menu's), never costs, ingredient or wine prices, suppliers or stock. */
+ *  or a flat menu's), never costs, ingredient or wine prices, suppliers or stock quantities. moreToSip: the ticked items this venue has in stock (see moreToSip). */
 export async function publicMenu(token: string) {
-  const { data: v } = await supabaseAdmin.from("venues").select("name, menus, organisation_id, active, deleted_at").eq("public_token", token).maybeSingle();
+  const { data: v } = await supabaseAdmin.from("venues").select("id, name, menus, organisation_id, active, deleted_at").eq("public_token", token).maybeSingle();
   if (!v || !v.active || v.deleted_at) return null;
-  const m = customerMenu(await loadState(), v.menus, v.organisation_id);
-  return { venue: v.name, sections: m.sections, currency: m.currency, menuPrices: m.menuPrices, drinks: await signImages(m.drinks) };
+  const [s, sip] = await Promise.all([loadState(), venueMoreToSip(v.id)]);
+  const m = customerMenu(s, v.menus, v.organisation_id);
+  return { venue: v.name, sections: m.sections, currency: m.currency, menuPrices: m.menuPrices, drinks: await signImages(m.drinks), moreToSip: sip };
+}
+
+/** A venue's More to Sip list from its own stock rows and the shared definitions' tick and selling price. Never the cost tables. A failed read gives an empty
+ *  list, so the cocktail menu still loads. */
+async function venueMoreToSip(venueId: string): Promise<SipGroup[]> {
+  const select = "qty, min_qty, removed_at, ingredients!inner(name, category, on_more_to_sip, sell_price)";
+  const { data, error } = await (supabaseAdmin as any).from("venue_ingredients").select(select).eq("venue_id", venueId).is("removed_at", null).eq("ingredients.on_more_to_sip", true).limit(1000);
+  if (error) { console.error("More to Sip read failed", error.message); return []; }
+  return moreToSip((data as any[]).map((r) => ({
+    name: r.ingredients.name, category: r.ingredients.category, onMoreToSip: r.ingredients.on_more_to_sip === true, sellPrice: num(r.ingredients.sell_price),
+    qty: num(r.qty), minQty: num(r.min_qty), removedAt: r.removed_at,
+  })));
 }
 
 /** Head office (anyVenue) only: a venue it names, if it exists and isn't deleted. Staff never get another venue this way. */

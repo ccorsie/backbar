@@ -52,6 +52,9 @@ export type Ingredient = {
   product?: string | undefined;
   supplier?: string | undefined;
   itemCode?: string | undefined;
+  /** On the QR menu's More to Sip list (per brand), with its selling price; null = none set. Only on the library the Super Admin edits. */
+  onMoreToSip?: boolean | undefined;
+  sellPrice?: number | null | undefined;
 };
 
 const i = (name: string, amount: number, unit: Unit = "ml", optional = false): RecipeIngredient => ({ name, amount, unit, optional });

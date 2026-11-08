@@ -991,7 +991,9 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
       const tokenOf = async (v: TestVenue) => (await stateOf("venues", "id", venueId[v]))[0].public_token as string;
       it("gives a test venue's drinks with their price list price and no costs or stock", async () => {
         const m = await publicMenu(await tokenOf("one"));
-        expect(Object.keys(m!).sort()).toEqual(["currency", "drinks", "menuPrices", "sections", "venue"]);
+        expect(Object.keys(m!).sort()).toEqual(["currency", "drinks", "menuPrices", "moreToSip", "sections", "venue"]);
+        // Nothing is ticked for More to Sip in the seed, so nothing is listed.
+        expect(m!.moreToSip).toEqual([]);
         expect(m!.venue).toBe(venueNames.one);
         expect(m!.drinks.map((d) => [d.id, d.price])).toEqual([[TEST_COCKTAIL.id, TEST_PRICE_LIST[0]!.price]]);
         expect([m!.currency, m!.menuPrices]).toEqual([TEST_CURRENCY, {}]);

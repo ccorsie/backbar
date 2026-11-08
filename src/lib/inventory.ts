@@ -13,13 +13,15 @@ export type CatalogueRow = {
   product: string | null; bottleMl: number | null; unit: string | null; qty: number | null; minQty: number | null; parQty: number | null; countedAt: string | null; removedAt: string | null;
   /** Present only when the caller may see costs. supplierId is the linked supplier; supplier is its name, for display. */
   price?: number | null; supplierId?: string | null; supplier?: string | null; itemCode?: string | null; referencePrice?: number | null;
+  /** The shared definition's More to Sip tick and selling price (a menu price, not a cost). Missing = not read. */
+  onMoreToSip?: boolean; sellPrice?: number | null;
 };
 /** A shared definition in one organisation. referencePrice is present only when the caller may see costs. */
-export type DefinitionRow = { id: string; name: string; category: string | null; abv: number | null; substitutes: string[]; bottleMl: number | null; referencePrice?: number | null };
+export type DefinitionRow = { id: string; name: string; category: string | null; abv: number | null; substitutes: string[]; bottleMl: number | null; referencePrice?: number | null; onMoreToSip?: boolean; sellPrice?: number | null };
 
 /** The admin library in the Ingredient shape recipes use: definitions and reference prices only, so a venue's own price never changes a drink's cost. */
 export const libraryIngredients = (defs: readonly DefinitionRow[]): Ingredient[] =>
-  defs.map((d) => ({ id: d.id, name: d.name, category: d.category || "Other", abv: d.abv, price: d.referencePrice ?? null, bottleMl: d.bottleMl, substitutes: d.substitutes }));
+  defs.map((d) => ({ id: d.id, name: d.name, category: d.category || "Other", abv: d.abv, price: d.referencePrice ?? null, bottleMl: d.bottleMl, substitutes: d.substitutes, ...(d.onMoreToSip !== undefined ? { onMoreToSip: d.onMoreToSip, sellPrice: d.sellPrice ?? null } : {}) }));
 
 /** A venue's ingredients: its organisation's definitions, with the venue's own brand, size and costs where it holds the item. Prices (the venue's, else the reference) and suppliers and item codes only with costs. */
 export function venueIngredients(defs: readonly DefinitionRow[], rows: readonly CatalogueRow[], opts: { costs?: boolean } = {}): Ingredient[] {

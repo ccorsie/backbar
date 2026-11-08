@@ -1,9 +1,10 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import type { ComponentType } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SipGroup } from "@/lib/more-to-sip";
 import type { CustomerDrink } from "@/lib/venue";
 
-type Menu = { venue: string; sections: string[]; currency: string; menuPrices: Record<string, number>; drinks: CustomerDrink[] };
+type Menu = { venue: string; sections: string[]; currency: string; menuPrices: Record<string, number>; drinks: CustomerDrink[]; moreToSip?: SipGroup[] };
 const h = vi.hoisted(() => ({ menu: null as unknown as Menu }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
 vi.mock("@/lib/venues.functions", () => ({ getPublicMenu: vi.fn() }));
@@ -94,5 +95,39 @@ describe("QR menu non-alcoholic options", () => {
   it("a non-alcoholic drink with no matching drink stays on its own, labelled non-alcoholic", () => {
     render(<Page />);
     expect(within(card("Lone NA")).getByText("Non-alcoholic")).toBeInTheDocument();
+  });
+});
+
+describe("QR menu More to Sip", () => {
+  const sip: SipGroup[] = [{ category: "Beer & Cider", items: [{ name: "Peroni", price: 5.5 }, { name: "Asahi", price: null }] }];
+  beforeEach(() => {
+    h.menu = { venue: "Test Venue", sections: ["Classics"], currency: "£", menuPrices: {}, drinks: [drink("Negroni", "Classics", 11)], moreToSip: sip };
+  });
+
+  it("has no switch when the venue has nothing to list", () => {
+    h.menu.moreToSip = [];
+    render(<Page />);
+    expect(screen.queryByRole("switch", { name: "More to Sip" })).not.toBeInTheDocument();
+  });
+
+  it("is off at first and keeps the cocktail menu as it is", () => {
+    render(<Page />);
+    expect(screen.getByRole("switch", { name: "More to Sip" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByRole("heading", { level: 2, name: "More to Sip" })).not.toBeInTheDocument();
+    expect(card("Negroni")).toBeInTheDocument();
+  });
+
+  it("switched on, lists what's available with prices only where set, and the cocktails stay", async () => {
+    render(<Page />);
+    const sw = screen.getByRole("switch", { name: "More to Sip" });
+    await act(async () => sw.click());
+    expect(sw).toHaveAttribute("aria-checked", "true");
+    const section = screen.getByRole("heading", { level: 2, name: "More to Sip" }).closest("section")!;
+    expect(within(section).getByText("Available now")).toBeInTheDocument();
+    expect(within(section).getByText("Peroni").closest("li")).toHaveTextContent("£5.50");
+    expect(within(section).getByText("Asahi").closest("li")).not.toHaveTextContent(/£|—/);
+    expect(card("Negroni")).toBeInTheDocument();
+    await act(async () => sw.click());
+    expect(screen.queryByRole("heading", { level: 2, name: "More to Sip" })).not.toBeInTheDocument();
   });
 });
