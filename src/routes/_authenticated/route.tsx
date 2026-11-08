@@ -35,6 +35,8 @@ function Layout() {
       qc.invalidateQueries({ queryKey: ["venue_requests"] });
       qc.invalidateQueries({ queryKey: ["venues"] });
       qc.invalidateQueries({ queryKey: ["venue_members"] });
+      // Stock and Ingredients read the same inventory records: a count, removal or restore elsewhere shows on both.
+      qc.invalidateQueries({ queryKey: ["inventory"] });
       if (edit && hasPendingSave()) return;
       loadBar(edit, { priceFree });
     };

@@ -17,6 +17,9 @@ export function stockStatus(qty: number | null, min?: number): StockStatus {
   return min != null && qty < min ? "low" : "in";
 }
 
+/** The one rule for "the venue has it" (recipes it can make, Ingredients' In stock filter): in stock or running low. Out of stock and not counted don't count. */
+export const isInStock = (status: StockStatus) => status === "in" || status === "low";
+
 /** A venue's stock list, from its own active catalogue rows (inventory records). Null when it holds nothing. asOf is the latest count date, null until something is counted.
  *  With costs, each row's price is the venue's own, falling back to the reference price. Rows never carry suppliers or item codes. */
 export function venueStock(catalogue: readonly CatalogueRow[], opts: { costs?: boolean } = {}): VenueStock | null {

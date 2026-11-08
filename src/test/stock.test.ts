@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { initialState, normalize, type State } from "@/lib/store";
-import { packCount, stockStatus, stockTotals, stockValue, venueStock, type StockRow, type StockStatus } from "@/lib/stock";
+import { isInStock, packCount, stockStatus, stockTotals, stockValue, venueStock, type StockRow, type StockStatus } from "@/lib/stock";
 import type { CatalogueRow } from "@/lib/inventory";
 import { assertCanSubmit, customerMenu, snapshotBasket, venueLocation, venueView } from "@/lib/venue";
 import { STOCK_WINES, type Wine } from "@/lib/wines";
@@ -81,6 +81,9 @@ describe("stock status", () => {
   });
   it("never flags low without a minimum", () => {
     expect(stockStatus(0.1)).toBe("in");
+  });
+  it("has it while in stock or running low, never when out or not counted", () => {
+    expect((["in", "low", "out", "uncounted"] as StockStatus[]).map(isInStock)).toEqual([true, true, false, false]);
   });
   it("counts bottles in a pack", () => {
     expect(packCount("24x330ml")).toBe(24);

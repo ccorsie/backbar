@@ -18,9 +18,9 @@ import type { SupplierRow } from "@/lib/purchasing.server";
 import { addLibraryIngredients, getCatalogue, getOverview, removeVenueIngredient, renameImpact, renameIngredient, restoreVenueIngredient, updateIngredient, updateVenueIngredient } from "@/lib/inventory.functions";
 import { byIngredient, holdersByName, holdingLabel, menuIngredientNames, missingAction, missingFromCatalogue, normName, parseScope, recipesUsing, scopeParam, type CatalogueRow, type OverviewRow, type VenueScope } from "@/lib/inventory";
 import { scopeLabel, type PickerOrg, type PickerVenue } from "@/lib/venue-picker";
-import { stockStatus, stockStatusLabel } from "@/lib/stock";
+import { isInStock, stockStatus, stockStatusLabel } from "@/lib/stock";
 import { can } from "@/lib/permissions";
-import { announceBarChange } from "@/lib/live";
+import { announceBarChange, inventoryChanged } from "@/lib/live";
 
 export const Route = createFileRoute("/_authenticated/ingredients")({
   head: () => meta("Ingredients", "Your bar inventory: what's on your shelf, prices, categories and what to buy next."),
@@ -32,7 +32,6 @@ export const Route = createFileRoute("/_authenticated/ingredients")({
 /** Empty box = unknown (null), never zero. */
 const num = (v: string) => (v.trim() === "" || !Number.isFinite(+v) ? null : +v);
 const txt = (v: string) => (v.trim() === "" ? null : v.trim());
-const invalidate = (qc: ReturnType<typeof useQueryClient>) => qc.invalidateQueries({ queryKey: ["inventory"] });
 const cardClass = (on: boolean) => `min-w-0 rounded-lg border p-4 transition ${on ? "border-primary/60 bg-primary/10" : "border-border bg-card"}`;
 const byCategory = <T,>(items: T[], cat: (t: T) => string) => items.reduce<Record<string, T[]>>((g, i) => ((g[cat(i).split(" / ")[0]!] ??= []).push(i), g), {});
 
@@ -47,7 +46,8 @@ function Ingredients() {
   const scope: VenueScope | null = isAdmin ? requested : myVenue ? { kind: "venue", id: myVenue.id } : null;
   const choose = (sc: VenueScope) => void navigate({ search: { venue: scopeParam(sc) } });
   const [q, setQ] = useState("");
-  const [onlyShelf, setOnlyShelf] = useState(false);
+  // All Venues: the Super Admin's own shelf. A brand or a venue: what is in stock there (the Stock page's status), never a second "have it" flag.
+  const [onlyHave, setOnlyHave] = useState(false);
 
   const pickerQ = useQuery({
     queryKey: ["picker", "venues", "menus"], enabled: isAdmin,
@@ -74,7 +74,7 @@ function Ingredients() {
   );
   if (!scope) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Your account isn't linked to a venue yet. Ask the admin to add you.</p></main>;
   const label = isAdmin ? scopeLabel(scope, orgs, venues) : myVenue?.name ?? "Your venue";
-  const sub = isAdmin ? `${label} · ${s.shelf.length} on your shelf · worth about ${money(shelfValue, s)}` : label;
+  const sub = isAdmin && scope.kind === "all" ? `${label} · ${s.shelf.length} on your shelf · worth about ${money(shelfValue, s)}` : label;
   return (
     <main className="mx-auto max-w-6xl px-5 py-10">
       <PageTitle title="Ingredients" sub={sub}>
@@ -100,12 +100,12 @@ function Ingredients() {
 
       <div className="mb-6 flex flex-wrap gap-3">
         <input className="field min-w-0 flex-1" placeholder="Search ingredients…" aria-label="Search ingredients" value={q} onChange={(e) => setQ(e.target.value)} />
-        {isAdmin && <button className={`chip ${onlyShelf ? "chip-on" : ""}`} aria-pressed={onlyShelf} onClick={() => setOnlyShelf(!onlyShelf)}>On my shelf</button>}
+        {(scope.kind !== "all" || isAdmin) && <button className={`chip ${onlyHave ? "chip-on" : ""}`} aria-pressed={onlyHave} onClick={() => setOnlyHave(!onlyHave)}>{scope.kind === "all" ? "On my shelf" : "In stock"}</button>}
       </div>
 
-      {scope.kind === "all" ? <LibraryView q={q} onlyShelf={onlyShelf} onPick={choose} />
-        : scope.kind === "org" ? <BrandView scope={scope} q={q} onlyShelf={onlyShelf} onPick={choose} />
-        : <VenueCatalogue venueId={scope.id} organisationId={isAdmin ? venues.find((v) => v.id === scope.id)?.organisationId ?? null : null} venueName={isAdmin ? venues.find((v) => v.id === scope.id)?.name ?? "this venue" : myVenue?.name ?? "your venue"} menus={isAdmin ? venues.find((v) => v.id === scope.id)?.menus ?? null : null} menusState={!isAdmin ? "ok" : pickerQ.isError ? "error" : pickerQ.isLoading ? "loading" : "ok"} onMenusRetry={() => void pickerQ.refetch()} q={q} onlyShelf={onlyShelf} />}
+      {scope.kind === "all" ? <LibraryView q={q} onlyShelf={onlyHave} onPick={choose} />
+        : scope.kind === "org" ? <BrandView scope={scope} q={q} onlyInStock={onlyHave} onPick={choose} />
+        : <VenueCatalogue venueId={scope.id} organisationId={isAdmin ? venues.find((v) => v.id === scope.id)?.organisationId ?? null : null} venueName={isAdmin ? venues.find((v) => v.id === scope.id)?.name ?? "this venue" : myVenue?.name ?? "your venue"} menus={isAdmin ? venues.find((v) => v.id === scope.id)?.menus ?? null : null} menusState={!isAdmin ? "ok" : pickerQ.isError ? "error" : pickerQ.isLoading ? "loading" : "ok"} onMenusRetry={() => void pickerQ.refetch()} q={q} onlyInStock={onlyHave} />}
     </main>
   );
 }
@@ -241,7 +241,7 @@ function LibraryCard({ i, holders, open, onToggle, onPick }: { i: Ingredient; ho
 }
 
 // ---- One brand (Super Admin): what its venues hold. Definitions are edited from a venue or All Venues. ----
-function BrandView({ scope, q, onlyShelf, onPick }: { scope: VenueScope; q: string; onlyShelf: boolean; onPick: (s: VenueScope) => void }) {
+function BrandView({ scope, q, onlyInStock, onPick }: { scope: VenueScope; q: string; onlyInStock: boolean; onPick: (s: VenueScope) => void }) {
   const s = useStore();
   const overviewFn = useServerFn(getOverview);
   const key = scopeParam(scope);
@@ -251,7 +251,9 @@ function BrandView({ scope, q, onlyShelf, onPick }: { scope: VenueScope; q: stri
   if (overview.isLoading) return <p className="panel text-muted-foreground">Loading ingredients…</p>;
   if (overview.isError) return <p className="panel text-destructive">Couldn't load ingredients. {(overview.error as Error).message} <button className="underline" onClick={() => void overview.refetch()}>Try again</button></p>;
   if (!rows.length) return <p className="panel text-muted-foreground">No venue in this brand holds an ingredient yet.</p>;
-  const list = holdings.filter((h) => h.name.toLowerCase().includes(q.toLowerCase()) && (!onlyShelf || s.shelf.includes(h.name)));
+  // In stock somewhere in the brand: at least one venue holds it in stock or running low.
+  const held = (h: (typeof holdings)[number]) => h.venues.some((v) => isInStock(stockStatus(v.qty)));
+  const list = holdings.filter((h) => h.name.toLowerCase().includes(q.toLowerCase()) && (!onlyInStock || held(h)));
   const groups = byCategory(list, (h) => h.category ?? "Other");
   return (
     <>
@@ -263,7 +265,7 @@ function BrandView({ scope, q, onlyShelf, onPick }: { scope: VenueScope; q: stri
             <h2 className="label mb-3">{cat}</h2>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {items.map((h) => (
-                <div key={h.key} className={cardClass(s.shelf.includes(h.name))}>
+                <div key={h.key} className={cardClass(held(h))}>
                   <p className="break-words font-medium">{h.name}</p>
                   <p className="text-xs text-muted-foreground">{h.category ?? "Other"} · held at {h.venues.length} venue{h.venues.length === 1 ? "" : "s"} · in {recipesUsing(s.cocktails, h.name)} recipes</p>
                   <HolderChips name={h.name} venues={h.venues} onPick={onPick} />
@@ -278,7 +280,7 @@ function BrandView({ scope, q, onlyShelf, onPick }: { scope: VenueScope; q: stri
 }
 
 // ---- One venue: its catalogue ----
-function VenueCatalogue({ venueId, organisationId, venueName, menus, menusState, onMenusRetry, q, onlyShelf }: { venueId: string; organisationId: string | null; venueName: string; menus: string[] | null; menusState: "ok" | "loading" | "error"; onMenusRetry: () => void; q: string; onlyShelf: boolean }) {
+function VenueCatalogue({ venueId, organisationId, venueName, menus, menusState, onMenusRetry, q, onlyInStock }: { venueId: string; organisationId: string | null; venueName: string; menus: string[] | null; menusState: "ok" | "loading" | "error"; onMenusRetry: () => void; q: string; onlyInStock: boolean }) {
   const { isAdmin, role } = Route.useRouteContext();
   const s = useStore();
   const qc = useQueryClient();
@@ -302,12 +304,13 @@ function VenueCatalogue({ venueId, organisationId, venueName, menus, menusState,
   const removed = useMemo(() => all.filter((r) => r.removedAt), [all]);
   const missing = useMemo(() => missingFromCatalogue(menuNames, all), [menuNames, all]);
   const match = (name: string, product?: string | null) => [name, product ?? ""].some((x) => x.toLowerCase().includes(q.toLowerCase()));
-  const list = active.filter((r) => match(r.name, r.product) && (!onlyShelf || s.shelf.includes(r.name)));
+  const list = active.filter((r) => match(r.name, r.product) && (!onlyInStock || isInStock(stockStatus(r.qty, r.minQty ?? undefined))));
   const groups = byCategory(list, (r) => r.category || "Other");
-  const changed = () => { void invalidate(qc); if (!isAdmin) void loadBar(false); };
+  // Stock shows the same records: re-read here, tell other screens, and for venue staff refresh what their recipes can make.
+  const changed = () => { inventoryChanged(qc); if (!isAdmin) void loadBar(false); };
   const restore = async (r: CatalogueRow) => {
     setRestoring(r.id);
-    try { await restoreFn({ data: { venueIngredientId: r.id } }); toast.success(`${r.name} restored`); changed(); }
+    try { await restoreFn({ data: { venueIngredientId: r.id } }); toast.success(`${r.name} restored`, { description: `Back on ${venueName}'s Stock list with its last count.` }); changed(); }
     catch (e) { toast.error(`${r.name} not restored`, { description: (e as Error).message }); }
     finally { setRestoring(null); }
   };
@@ -397,8 +400,9 @@ function VenueCard({ r, venueName, suppliers, suppliersError, showCosts, editor,
   };
   const [st, setSt] = useState("");
   const [removing, setRemoving] = useState(false);
-  const on = s.shelf.includes(r.name);
+  // The card's status is the Stock page's: the same records and the same rule.
   const status = stockStatus(r.qty, r.minQty ?? undefined);
+  const on = isInStock(status);
   const price = r.price ?? r.referencePrice;
   const size = r.bottleMl ?? r.ingredientBottleMl;
   const save = async (fields: Record<string, unknown>) => {
@@ -409,7 +413,7 @@ function VenueCard({ r, venueName, suppliers, suppliersError, showCosts, editor,
   const remove = async () => {
     if (!confirm(`Remove ${r.name} from ${venueName}?\n\nIts history is kept and a manager can restore it.`)) return;
     setRemoving(true);
-    try { await removeFn({ data: { venueIngredientId: r.id } }); toast.success(`${r.name} removed`); onChanged(); }
+    try { await removeFn({ data: { venueIngredientId: r.id } }); toast.success(`${r.name} removed`, { description: `It's off ${venueName}'s Stock list too. Restore it from Removed below.` }); onChanged(); }
     catch (e) { toast.error(`${r.name} not removed`, { description: (e as Error).message }); setSt((e as Error).message); }
     finally { setRemoving(false); }
   };
@@ -424,7 +428,6 @@ function VenueCard({ r, venueName, suppliers, suppliersError, showCosts, editor,
           <p className="text-xs text-muted-foreground">{r.qty === null ? "Not counted" : `${r.qty}${r.unit ? ` × ${r.unit}` : ""}`} · {stockStatusLabel[status]}</p>
           {showCosts && <p className="break-words text-xs text-muted-foreground">Supplier: {supplierName}{r.itemCode && ` · ${r.itemCode}`}</p>}
         </div>
-        {isAdmin && <button className={`chip shrink-0 ${on ? "chip-on" : ""}`} onClick={() => setState((x) => ({ shelf: toggleIn(x.shelf, r.name) }))}>{on ? "✓ Have" : "Add"}</button>}
       </div>
       <div className="mt-2 flex flex-wrap gap-3 text-xs">
         {(editor || isAdmin) && <button className="text-muted-foreground hover:text-primary" aria-expanded={open} onClick={onToggle}>Edit</button>}

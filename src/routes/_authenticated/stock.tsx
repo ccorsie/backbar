@@ -13,7 +13,8 @@ import { adjustStock, getCatalogue, getOverview, setStockMinimum } from "@/lib/i
 import { getOnOrder, setStockPar } from "@/lib/purchasing.functions";
 import { byIngredient, isConflict, parseScope, scopeParam, summarise, type CatalogueRow, type OverviewRow, type OverviewTotals, type VenueScope } from "@/lib/inventory";
 import { scopeLabel, venueRowsOf } from "@/lib/venue-picker";
-import { money, useStore, useVenue } from "@/lib/store";
+import { loadBar, money, useStore, useVenue } from "@/lib/store";
+import { inventoryChanged } from "@/lib/live";
 import { can } from "@/lib/permissions";
 import { addToSavedBasket } from "@/lib/basket";
 import { STOCK_STATUSES, stockStatus, stockStatusLabel, stockValue, type StockStatus } from "@/lib/stock";
@@ -156,6 +157,8 @@ function VenueStockTable({ venueId, venueName }: { venueId: string; venueName: s
     const n = addToSavedBasket(user.id, "ingredient", r.name, headOffice ? venueId : undefined);
     toast.success(`${r.name} added to basket`, { description: n > 1 ? `${n} in your basket${headOffice ? ` for ${venueName}` : ""}.` : headOffice ? `For ${venueName}.` : undefined, action: { label: "View basket", onClick: () => void navigate({ to: "/basket", search: headOffice ? { venue: `venue:${venueId}` } : {} }) } });
   };
+  // Every saved change: re-read here, tell other screens (Ingredients shows the same status), and for venue staff refresh what their recipes can make.
+  const synced = () => { inventoryChanged(qc); if (!headOffice) void loadBar(false); };
   const catalogueFn = useServerFn(getCatalogue), adjustFn = useServerFn(adjustStock), minimumFn = useServerFn(setStockMinimum), parFn = useServerFn(setStockPar), onOrderFn = useServerFn(getOnOrder);
   const key = ["inventory", "catalogue", venueId];
   const catalogue = useQuery({ queryKey: key, queryFn: () => catalogueFn({ data: { venueId } }) });
@@ -201,8 +204,8 @@ function VenueStockTable({ venueId, venueName }: { venueId: string; venueName: s
       patch(r.id, (x) => ({ ...x, qty: n, countedAt: new Date().toISOString() }));
       setQd((p) => { const m = { ...p }; delete m[r.id]; return m; });
       mark(r.id, "saved");
-      toast.success(`${r.name} set to ${n}`);
-      void qc.invalidateQueries({ queryKey: ["inventory"] });
+      toast.success(`${r.name} set to ${n}`, { description: `Now ${stockStatusLabel[stockStatus(n, r.minQty ?? undefined)].toLowerCase()}.` });
+      synced();
       setTimeout(() => setState((p) => (p[r.id] === "saved" ? (({ [r.id]: _x, ...rest }) => rest)(p) : p)), 2500);
     } catch (e) { failed(r.id, "Quantity", e, v.trim()); }
   };
@@ -217,7 +220,7 @@ function VenueStockTable({ venueId, venueName }: { venueId: string; venueName: s
       setMd((p) => { const m = { ...p }; delete m[r.id]; return m; });
       mark("m" + r.id, "saved");
       toast.success(`Minimum saved for ${r.name}`);
-      void qc.invalidateQueries({ queryKey: ["inventory"] });
+      synced();
     } catch (e) { failed("m" + r.id, "Minimum", e); }
   };
   // Par: what a suggested order fills up to. Blank clears it; the server refuses one below the minimum and says so.
@@ -232,7 +235,7 @@ function VenueStockTable({ venueId, venueName }: { venueId: string; venueName: s
       setPd((p) => { const m = { ...p }; delete m[r.id]; return m; });
       mark("p" + r.id, "saved");
       toast.success(`Par saved for ${r.name}`);
-      void qc.invalidateQueries({ queryKey: ["inventory"] });
+      synced();
       void qc.invalidateQueries({ queryKey: ["purchasing"] });
     } catch (e) { failed("p" + r.id, "Par", e); }
   };
@@ -304,7 +307,7 @@ function VenueStockTable({ venueId, venueName }: { venueId: string; venueName: s
         </div>
       </>}
       <StockHistory item={history} onClose={() => setHistory(null)} />
-      <RequestItemDialog open={!!dialog} onOpenChange={(o) => !o && setDialog(null)} venueId={venueId} venueName={venueName} existing={dialog?.existing} approver={approver} onDone={() => void qc.invalidateQueries({ queryKey: ["inventory"] })} />
+      <RequestItemDialog open={!!dialog} onOpenChange={(o) => !o && setDialog(null)} venueId={venueId} venueName={venueName} existing={dialog?.existing} approver={approver} onDone={synced} />
     </>
   );
 }

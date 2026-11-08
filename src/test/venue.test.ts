@@ -25,6 +25,21 @@ describe("venue access", () => {
   });
 });
 
+describe("what a venue has comes from its own stock list", () => {
+  const row = (name: string, qty: number | null, status: "in" | "low" | "out" | "uncounted") => ({ name, category: "Spirit", qty, status });
+  const stock = { asOf: "2026-11-08", rows: [row("Gin", 3, "in"), row("Campari", 1, "low"), row("Sweet Vermouth", 0, "out"), row("Bourbon", null, "uncounted")] };
+  const venue = { id: "v1", name: "Six by Nico Leeds" };
+  it("in stock and running low count as had; out of stock and not counted don't", () => {
+    expect(venueView({ ...bar, shelf: ["Sweet Vermouth", "Bourbon", "Lime Juice"] }, ["Classics"], venue, { stock }).shelf.sort()).toEqual(["Campari", "Gin"]);
+  });
+  it("a venue with no stock list has nothing, whatever the Super Admin's own shelf says", () => {
+    expect(venueView(bar, ["Classics"], venue, { stock: null }).shelf).toEqual([]);
+  });
+  it("without a venue the shelf stays the bar's own", () => {
+    expect(venueView({ ...bar, shelf: ["Gin"] }, ["Classics"]).shelf).toEqual(["Gin"]);
+  });
+});
+
 import { customerMenu } from "@/lib/venue";
 import { servingScale, volumeOf } from "@/lib/store";
 describe("customer menu and batches", () => {

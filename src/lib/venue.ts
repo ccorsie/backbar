@@ -2,7 +2,7 @@ import type { State } from "./store";
 import { APERITIFS, courseOf, isNonAlcoholic, menuOrder, menusOf, sectionsAt, servesAt } from "./cocktails";
 import { pricingOf, shownPrice } from "./prices";
 import { can, ROLES, type Role } from "./permissions";
-import type { VenueStock } from "./stock";
+import { isInStock, type VenueStock } from "./stock";
 import { poursAt, STOCK_WINES, wineLabel, wineOrigin } from "./wines";
 
 export type BasketLine = { kind: "cocktail" | "ingredient" | "wine"; id: string; qty: number };
@@ -38,7 +38,8 @@ export function venueView(s: State, menus: string[], venue?: { id: string; name:
       const { supplier: _s, itemCode: _c, ...rest } = i;
       return { ...rest, price: null };
     }),
-    shelf: s.shelf.filter((n) => used.has(n)),
+    // A venue has what its own stock list says it has (the same status as the Stock page), never the Super Admin's own shelf.
+    shelf: venue ? (own?.rows ?? []).filter((r) => isInStock(r.status)).map((r) => r.name) : s.shelf.filter((n) => used.has(n)),
     sections: s.sections.filter((x) => menus.includes(x)),
     venueStock: own ? { asOf: own.asOf, rows: own.rows.map((r) => { const { price, ...rest } = r; return costs ? r : rest; }) } : null, collections: [], menu: [], shopping: [], favs: [], ratings: {}, notes: {},
   };

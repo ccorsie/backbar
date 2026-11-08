@@ -29,6 +29,13 @@ export async function announceBarChange() {
   }
 }
 
+/** After a stock or catalogue write: this screen re-reads its inventory (Stock and Ingredients share the same records and query key),
+ *  and every other open screen is told to do the same. */
+export function inventoryChanged(qc: { invalidateQueries: (f: { queryKey: unknown[] }) => Promise<unknown> }) {
+  void qc.invalidateQueries({ queryKey: ["inventory"] });
+  void announceBarChange();
+}
+
 /** Run `cb` whenever another screen announces a change. Returns an unsubscribe. */
 export function onBarChange(cb: () => void) {
   listeners.add(cb);

@@ -4,6 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { getPendingRequests, reviewStockItem } from "@/lib/inventory.functions";
 import { scopeParam, type VenueScope } from "@/lib/inventory";
+import { inventoryChanged } from "@/lib/live";
 
 /** Pending stock requests in scope. Approvers can amend the number, approve or reject (with a reason); everyone else just sees the status of what's waiting. Shows nothing when there are none. A failed review keeps what was typed. */
 export function PendingRequests({ scope, canReview }: { scope: VenueScope; canReview: boolean }) {
@@ -26,7 +27,7 @@ export function PendingRequests({ scope, canReview }: { scope: VenueScope; canRe
       await reviewFn({ data: { requestId: id, approve, ...(approve && q !== original ? { quantity: q } : {}), ...(!approve && reasons[id]?.trim() ? { reason: reasons[id]!.trim() } : {}) } });
       toast.success(approve ? `Approved ${name}${q !== original ? ` at ${q}` : ""}` : `Rejected ${name}`);
       setRejecting(null);
-      void qc.invalidateQueries({ queryKey: ["inventory"] });
+      inventoryChanged(qc);
     } catch (e) {
       toast.error(approve ? "Not approved" : "Not rejected", { description: (e as Error).message });
       void qc.invalidateQueries({ queryKey: ["inventory", "pending"] });
