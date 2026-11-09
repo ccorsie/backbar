@@ -274,6 +274,13 @@
       "when": 1793700031000,
       "tag": "0040_venue_menu_edits",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1793700032000,
+      "tag": "0041_venue_sip_edits",
+      "breakpoints": true
     }
   ]
 }

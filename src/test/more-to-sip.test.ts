@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { customerFacingCategory, isCustomerDrink, moreToSip, sipCategory, sipFilter, sipMenuFilters, type SipSource } from "@/lib/more-to-sip";
+import { customerFacingCategory, isCustomerDrink, moreToSip, NO_SIP_EDITS, readSipEdits, sipAddHere, sipCategory, sipEditorItems, sipFilter, sipMenuFilters, sipRemoveHere, type SipSource } from "@/lib/more-to-sip";
 
 const row = (name: string, o: Partial<SipSource> = {}): SipSource =>
   ({ name, category: "Beer & Cider", onMoreToSip: null, sellPrice: null, qty: 5, minQty: null, removedAt: null, ...o });
@@ -71,6 +71,35 @@ describe("More to Sip", () => {
     it("a name listed twice keeps the menus of both", () => {
       const twice = moreToSip([row("Peroni", { sipMenus: ["Classics"] }), row("peroni", { sipMenus: ["Guilty Pleasures"] })], venueMenus);
       expect(twice[0]!.items).toEqual([{ name: "Peroni", price: null, menus: ["Classics", "Guilty Pleasures"] }]);
+    });
+  });
+  describe("one venue's own edits", () => {
+    const peroni = row("Peroni", { ingredientId: "i-peroni" });
+    const foamer = row("Foamer", { ingredientId: "i-foamer", category: "Other", onMoreToSip: false });
+    const orgeat = row("Orgeat", { ingredientId: "i-orgeat", category: "Syrups" });
+    const out = row("Asahi", { ingredientId: "i-asahi", qty: 0 });
+    const names = (e = NO_SIP_EDITS) => moreToSip([peroni, foamer, orgeat, out], [], e).flatMap((g) => g.items.map((i) => i.name));
+
+    it("removing takes an item off this venue's list only, and adding puts back or adds one the brand's rule leaves off", () => {
+      expect(names()).toEqual(["Peroni"]);
+      const off = sipRemoveHere(NO_SIP_EDITS, { ...peroni, ingredientId: "i-peroni" });
+      expect(off).toEqual({ removed: ["i-peroni"], added: [] });
+      expect(names(off)).toEqual([]);
+      expect(sipAddHere(off, { ...peroni, ingredientId: "i-peroni" })).toEqual(NO_SIP_EDITS);
+      const on = sipAddHere(NO_SIP_EDITS, { ...foamer, ingredientId: "i-foamer" });
+      expect(on).toEqual({ removed: [], added: ["i-foamer"] });
+      expect(names(on)).toEqual(["Peroni", "Foamer"]);
+      expect(sipRemoveHere(on, { ...foamer, ingredientId: "i-foamer" })).toEqual(NO_SIP_EDITS);
+    });
+    it("an added item still needs to be in stock here", () => {
+      expect(names({ removed: [], added: ["i-asahi"] })).toEqual(["Peroni"]);
+    });
+    it("the editor offers what's in stock here, without syrups, saying what's listed", () => {
+      const items = sipEditorItems([peroni, foamer, orgeat, out].map((r) => ({ ...r, ingredientId: r.ingredientId! })), NO_SIP_EDITS);
+      expect(items.map((i) => [i.name, i.listed])).toEqual([["Peroni", true], ["Foamer", false]]);
+    });
+    it("reads stored lists leniently", () => {
+      expect(readSipEdits(["a", "a", 3, ""], null)).toEqual({ removed: ["a"], added: [] });
     });
   });
 });

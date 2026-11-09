@@ -1,7 +1,7 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { fromDocument, type State } from "./store";
 import { loadInventory, num } from "./inventory.server";
-import { moreToSip, sipMenuFilters, type SipGroup } from "./more-to-sip";
+import { moreToSip, readSipEdits, sipMenuFilters, type SipGroup, type VenueSipEdits } from "./more-to-sip";
 import { readEdits } from "./venue-menu";
 import { id, mapInventoryError, text } from "./inventory";
 import { can, type Role } from "./permissions";
@@ -43,7 +43,7 @@ async function signImages<T extends { image?: string | undefined; imageUrl?: str
 
 /** The venue behind a QR token: only an active, non-deleted one. */
 async function publicVenue(token: string) {
-  const { data: v } = await supabaseAdmin.from("venues").select("id, name, menus, organisation_id, active, deleted_at, menu_removed, menu_added").eq("public_token", token).maybeSingle();
+  const { data: v } = await supabaseAdmin.from("venues").select("id, name, menus, organisation_id, active, deleted_at, menu_removed, menu_added, sip_removed, sip_added").eq("public_token", token).maybeSingle();
   return !v || !v.active || v.deleted_at ? null : v;
 }
 
@@ -52,7 +52,7 @@ async function publicVenue(token: string) {
 export async function publicMenu(token: string) {
   const v = await publicVenue(token);
   if (!v) return null;
-  const [s, sip] = await Promise.all([loadState(), venueMoreToSip(v.id)]);
+  const [s, sip] = await Promise.all([loadState(), venueMoreToSip(v.id, [], readSipEdits(v.sip_removed, v.sip_added))]);
   const m = customerMenu(s, v.menus, v.organisation_id, editsOf(v));
   return { venue: v.name, sections: m.sections, currency: m.currency, menuPrices: m.menuPrices, drinks: await signImages(m.drinks), hasMoreToSip: sip.length > 0 };
 }
@@ -65,20 +65,20 @@ export async function publicMoreToSip(token: string) {
   const s = await loadState();
   // The venue's menus as the cocktail page orders them (venueView: the bar's menu order, only those switched on here).
   const venueMenus = s.sections.filter((m) => v.menus.includes(m));
-  const groups = await venueMoreToSip(v.id, venueMenus);
+  const groups = await venueMoreToSip(v.id, venueMenus, readSipEdits(v.sip_removed, v.sip_added));
   return { venue: v.name, currency: s.currency, menus: sipMenuFilters(groups, venueMenus), groups };
 }
 
 /** A venue's More to Sip list from its own active stock rows and the shared definitions' category, override and selling price (moreToSip decides). Never the
  *  cost tables. A failed read gives an empty list, so the cocktail menu still loads. */
-async function venueMoreToSip(venueId: string, venueMenus: readonly string[] = []): Promise<SipGroup[]> {
-  const select = "qty, min_qty, removed_at, ingredients!inner(name, category, on_more_to_sip, sell_price, sip_menus)";
+async function venueMoreToSip(venueId: string, venueMenus: readonly string[] = [], edits?: VenueSipEdits): Promise<SipGroup[]> {
+  const select = "ingredient_id, qty, min_qty, removed_at, ingredients!inner(name, category, on_more_to_sip, sell_price, sip_menus)";
   const { data, error } = await (supabaseAdmin as any).from("venue_ingredients").select(select).eq("venue_id", venueId).is("removed_at", null).gt("qty", 0).limit(1000);
   if (error) { console.error("More to Sip read failed", error.message); return []; }
   return moreToSip((data as any[]).map((r) => ({
     name: r.ingredients.name, category: r.ingredients.category, onMoreToSip: typeof r.ingredients.on_more_to_sip === "boolean" ? r.ingredients.on_more_to_sip : null, sellPrice: num(r.ingredients.sell_price),
-    sipMenus: Array.isArray(r.ingredients.sip_menus) ? r.ingredients.sip_menus : [], qty: num(r.qty), minQty: num(r.min_qty), removedAt: r.removed_at,
-  })), venueMenus);
+    sipMenus: Array.isArray(r.ingredients.sip_menus) ? r.ingredients.sip_menus : [], ingredientId: r.ingredient_id, qty: num(r.qty), minQty: num(r.min_qty), removedAt: r.removed_at,
+  })), venueMenus, edits);
 }
 
 /** Head office (anyVenue) only: a venue it names, if it exists and isn't deleted. Staff never get another venue this way. */

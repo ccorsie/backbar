@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 import { toast } from "sonner";
 import { PageTitle } from "@/components/AppNav";
@@ -8,6 +9,9 @@ import { courseOf, menuOrder, type Cocktail } from "@/lib/cocktails";
 import { announceBarChange } from "@/lib/live";
 import { meta } from "@/lib/meta";
 import { formatMoney, shownPrice } from "@/lib/prices";
+import { getCatalogue } from "@/lib/inventory.functions";
+import type { CatalogueRow } from "@/lib/inventory";
+import { readSipEdits, sipAddHere, sipCategory, sipEditorItems, sipRemoveHere, type VenueSipEdits } from "@/lib/more-to-sip";
 import { useStore } from "@/lib/store";
 import { addHere, placementsAt, readEdits, removeHere, type MenuVenue, type VenueMenuEdits } from "@/lib/venue-menu";
 
@@ -17,7 +21,7 @@ export const Route = createFileRoute("/_authenticated/venues_/$id/menu")({
   component: VenueMenuPage,
 });
 
-type Row = { id: string; name: string; menus: string[]; organisation_id: string | null; active: boolean; public_token: string; menu_removed: unknown; menu_added: unknown };
+type Row = { id: string; name: string; menus: string[]; organisation_id: string | null; active: boolean; public_token: string; menu_removed: unknown; menu_added: unknown; sip_removed: unknown; sip_added: unknown };
 
 function VenueMenuPage() {
   const { isAdmin } = Route.useRouteContext();
@@ -29,15 +33,18 @@ function VenueMenuPage() {
   const venue = useQuery({
     queryKey: ["venues", id], enabled: isAdmin,
     queryFn: async () => {
-      const { data, error } = await supabase.from("venues").select("id, name, menus, organisation_id, active, public_token, menu_removed, menu_added").eq("id", id).is("deleted_at", null).maybeSingle();
+      const { data, error } = await supabase.from("venues").select("id, name, menus, organisation_id, active, public_token, menu_removed, menu_added, sip_removed, sip_added").eq("id", id).is("deleted_at", null).maybeSingle();
       if (error) throw error;
       return data as Row | null;
     },
   });
+  // The venue's stock list, as the Ingredients and Stock pages read it (same records and query key, so a stock change re-reads it here too).
+  const catalogueFn = useServerFn(getCatalogue);
+  const stock = useQuery({ queryKey: ["inventory", "catalogue", id], enabled: isAdmin, queryFn: () => catalogueFn({ data: { venueId: id } }) });
   // Each change saves straight away, like the menu chips on the Venues page, and tells open screens (and this venue's staff) to re-read.
   const save = useMutation({
-    mutationFn: async ({ edits }: { edits: VenueMenuEdits; done: string }) => {
-      const { error } = await supabase.from("venues").update({ menu_removed: edits.removed, menu_added: edits.added }).eq("id", id);
+    mutationFn: async ({ values }: { values: { menu_removed: VenueMenuEdits["removed"]; menu_added: VenueMenuEdits["added"] } | { sip_removed: string[]; sip_added: string[] }; done: string }) => {
+      const { error } = await supabase.from("venues").update(values).eq("id", id);
       if (error) throw new Error(error.message);
     },
     onSuccess: (_r, { done }) => { void qc.invalidateQueries({ queryKey: ["venues"] }); void announceBarChange(); toast.success(done); },
@@ -55,7 +62,9 @@ function VenueMenuPage() {
   const at: MenuVenue = { menus: v.menus, organisationId: v.organisation_id, edits };
   // The venue's menus as its QR menu orders them: the bar's menu order, only those switched on here.
   const menus = s.sections.filter((m) => v.menus.includes(m));
-  const change = (next: VenueMenuEdits, done: string) => save.mutate({ edits: next, done });
+  const change = (next: VenueMenuEdits, done: string) => save.mutate({ values: { menu_removed: next.removed, menu_added: next.added }, done });
+  const sipEdits = readSipEdits(v.sip_removed, v.sip_added);
+  const sipChange = (next: VenueSipEdits, done: string) => save.mutate({ values: { sip_removed: next.removed, sip_added: next.added }, done });
   // Counts are what this venue lists (its edits included). A menu switched off since it was chosen falls back to All.
   const count = (m: string) => s.cocktails.filter((c) => placementsAt(c, at).includes(m)).length;
   const all = s.cocktails.filter((c) => placementsAt(c, at).some((m) => menus.includes(m))).length;
@@ -82,6 +91,7 @@ function VenueMenuPage() {
         {shown.map((m) => (
           <MenuCard key={m} menu={m} venue={at} edits={edits} cocktails={s.cocktails} priceList={s.menu} currency={s.currency} busy={save.isPending} onChange={change} />
         ))}
+        <OtherDrinksCard menu={chosen} stock={stock} edits={sipEdits} currency={s.currency} busy={save.isPending} onChange={sipChange} />
       </div>
     </main>
   );
@@ -140,6 +150,55 @@ function MenuCard({ menu, venue, edits, cocktails, priceList, currency, busy, on
         </select>
         <button className="btn" disabled={!pick || busy}>Add</button>
       </form>
+    </section>
+  );
+}
+
+/** The venue's other drinks: what it has in stock now (not syrups), as its QR menu's More to Sip page lists them. Remove and Add change this venue only;
+ *  the item stays on its stock list, in the brand's ingredients and at every other venue. Under a menu pill, only items assigned to that menu. */
+function OtherDrinksCard({ menu, stock, edits, currency, busy, onChange }: {
+  menu: string; stock: { data?: CatalogueRow[] | undefined; isLoading: boolean; isError: boolean; error: unknown; refetch: () => unknown }; edits: VenueSipEdits; currency: string; busy: boolean;
+  onChange: (next: VenueSipEdits, done: string) => void;
+}) {
+  const rows = (stock.data ?? []).map((r) => ({ ...r, onMoreToSip: r.onMoreToSip ?? null, sellPrice: r.sellPrice ?? null, sipMenus: r.sipMenus ?? [] }));
+  const onMenu = (r: (typeof rows)[number]) => !menu || r.sipMenus.some((x) => x.trim().toLowerCase() === menu.trim().toLowerCase());
+  const items = sipEditorItems(rows, edits).filter(onMenu);
+  const listed = items.filter((r) => r.listed), notListed = items.filter((r) => !r.listed);
+  const line = (r: (typeof items)[number]) => (
+    <span className="min-w-0 break-words">{r.name}<span className="text-xs text-muted-foreground"> · {sipCategory(r.category)}{r.sellPrice != null ? ` · ${formatMoney(r.sellPrice, currency)}` : ""}</span></span>
+  );
+  return (
+    <section className="panel" aria-labelledby="other-drinks">
+      <h2 id="other-drinks" className="font-display text-2xl">Other drinks</h2>
+      <p className="text-sm text-muted-foreground">In stock here now, except syrups. Shown on this venue's More to Sip page{menu ? `, under ${menu}` : ""}. Removing hides it from this venue's QR menu only.</p>
+      {stock.isLoading && <p className="mt-3 text-sm text-muted-foreground">Loading this venue's stock…</p>}
+      {stock.isError && <p className="mt-3 text-sm text-destructive">Couldn't load this venue's stock. {(stock.error as Error).message} <button className="underline" onClick={() => void stock.refetch()}>Try again</button></p>}
+      {stock.data && (
+        <>
+          <ul className="mt-3 divide-y divide-border">
+            {listed.map((r) => (
+              <li key={r.ingredientId} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                {line(r)}
+                <button className="btn-ghost py-1" disabled={busy} onClick={() => onChange(sipRemoveHere(edits, r), `${r.name} removed from More to Sip here`)}>Remove</button>
+              </li>
+            ))}
+            {listed.length === 0 && <li className="py-2 text-sm text-muted-foreground">No other drinks listed{menu ? ` under ${menu}` : ""} here.</li>}
+          </ul>
+          {notListed.length > 0 && (
+            <div className="mt-4">
+              <p className="label">In stock, not on this venue's menu</p>
+              <ul className="mt-1 divide-y divide-border">
+                {notListed.map((r) => (
+                  <li key={r.ingredientId} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm text-muted-foreground">
+                    {line(r)}
+                    <button className="btn-ghost py-1" disabled={busy} onClick={() => onChange(sipAddHere(edits, r), `${r.name} added to More to Sip here`)}>Add</button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      )}
     </section>
   );
 }

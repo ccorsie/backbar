@@ -138,6 +138,8 @@ export type Database = {
           name: string
           organisation_id: string | null
           public_token: string
+          sip_added: string[]
+          sip_removed: string[]
         }
         Insert: {
           active?: boolean
@@ -150,6 +152,8 @@ export type Database = {
           name: string
           organisation_id?: string | null
           public_token?: string
+          sip_added?: string[]
+          sip_removed?: string[]
         }
         Update: {
           active?: boolean
@@ -162,6 +166,8 @@ export type Database = {
           name?: string
           organisation_id?: string | null
           public_token?: string
+          sip_added?: string[]
+          sip_removed?: string[]
         }
         Relationships: []
       }
