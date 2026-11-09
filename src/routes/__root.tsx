@@ -15,6 +15,9 @@ import { supabase } from "@/integrations/supabase/client";
 import { resetBar } from "@/lib/store";
 import appCss from "../styles.css?url";
 
+// Link previews (iMessage, WhatsApp, Safari) need absolute image URLs.
+const SITE = "https://backbar.uk";
+
 function NotFoundComponent() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -82,7 +85,21 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { property: "og:title", content: "Back Bar" },
       { property: "og:description", content: "Your cocktail assistant" },
       { property: "og:type", content: "website" },
+      { property: "og:site_name", content: "Back Bar" },
+      { property: "og:image", content: `${SITE}/og-image.png?v=4` },
+      { property: "og:image:secure_url", content: `${SITE}/og-image.png?v=4` },
+      { property: "og:image:type", content: "image/png" },
+      { property: "og:image:width", content: "1200" },
+      { property: "og:image:height", content: "630" },
+      { property: "og:image:alt", content: "Back Bar logo" },
       { name: "twitter:card", content: "summary_large_image" },
+      { name: "twitter:title", content: "Back Bar" },
+      { name: "twitter:description", content: "Your cocktail assistant" },
+      { name: "twitter:image", content: `${SITE}/og-image.png?v=4` },
+      { name: "twitter:image:alt", content: "Back Bar logo" },
+      { name: "apple-mobile-web-app-title", content: "Back Bar" },
+      { name: "application-name", content: "Back Bar" },
+      { name: "theme-color", content: "#ffffff" },
     ],
     links: [
       {
@@ -90,7 +107,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         href: appCss,
       },
       { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500&family=Manrope:wght@400;500;700&display=swap" },
-      { rel: "icon", href: "/favicon.svg?v=3", type: "image/svg+xml" },
+      { rel: "icon", href: "/favicon.ico?v=4", sizes: "any" },
+      { rel: "icon", href: "/favicon-32.png?v=4", type: "image/png", sizes: "32x32" },
+      { rel: "icon", href: "/icon-192.png?v=4", type: "image/png", sizes: "192x192" },
+      { rel: "apple-touch-icon", href: "/apple-touch-icon.png?v=4", sizes: "180x180" },
+      { rel: "manifest", href: "/site.webmanifest?v=4" },
     ],
   }),
   shellComponent: RootShell,
