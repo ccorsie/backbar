@@ -11,6 +11,8 @@ const h = vi.hoisted(() => ({
   submit: vi.fn(async () => "new"),
   add: vi.fn(async () => "added"),
   setPhoto: vi.fn(async (_: unknown): Promise<string | null> => null),
+  edit: vi.fn(async (_: unknown) => undefined),
+  del: vi.fn(async (_: unknown) => undefined),
   upload: vi.fn(async (_f: File, folder: string) => `${folder}/new-photo.webp`),
   remove: vi.fn(async (_p?: string) => undefined),
   review: vi.fn(async () => undefined),
@@ -18,12 +20,12 @@ const h = vi.hoisted(() => ({
   ping: vi.fn(),
 }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
-vi.mock("@/lib/favourites.functions", () => ({ getFavourites: "list", submitFavourite: "submit", reviewFavourite: "review", addFavourite: "add", setFavouritePhoto: "photo" }));
+vi.mock("@/lib/favourites.functions", () => ({ getFavourites: "list", submitFavourite: "submit", reviewFavourite: "review", addFavourite: "add", setFavouritePhoto: "photo", editFavourite: "edit", removeFavourite: "del" }));
 vi.mock("@/lib/images", () => ({ uploadCocktailImage: h.upload, deleteCocktailImage: h.remove, MAX_UPLOAD_MB: 10 }));
 vi.mock("@/components/CocktailImage", () => ({ CocktailImage: ({ c, src }: { c: { name: string; image?: string }; src?: string | null }) => <div data-testid={`photo-${c.name}`}>{src === undefined ? c.image ?? "no photo" : src ?? "no photo"}</div> }));
 vi.mock("@tanstack/react-start", async (real) => ({
   ...(await real<typeof import("@tanstack/react-start")>()),
-  useServerFn: (fn: string) => (fn === "list" ? async () => h.page : fn === "submit" ? h.submit : fn === "add" ? h.add : fn === "photo" ? h.setPhoto : h.review),
+  useServerFn: (fn: string) => (fn === "list" ? async () => h.page : fn === "submit" ? h.submit : fn === "add" ? h.add : fn === "photo" ? h.setPhoto : fn === "edit" ? h.edit : fn === "del" ? h.del : h.review),
 }));
 vi.mock("@tanstack/react-router", async (real) => ({
   ...(await real<typeof import("@tanstack/react-router")>()),
@@ -46,7 +48,7 @@ const wrap = () => render(<QueryClientProvider client={new QueryClient({ default
 const recipe = { glass: "Coupe", method: "Shake", garnish: "Lemon twist", steps: "Shake hard", ingredients: [{ name: "Gin", amount: 50, unit: "ml" as const }] };
 const fav = (p: Partial<Favourite>): Favourite => ({
   id: "f1", venueId: "abz", venueName: "Six by Nico Aberdeen", name: "Bramble Twist", createdBy: "Sam", createdByTitle: "Head Bartender", recipe, note: "Our best seller", status: "pending",
-  requesterEmail: "manager@sbn.test", requesterRole: "venue_manager", createdAt: "2026-11-09T10:00:00Z", reviewerEmail: null, reviewedAt: null, reviewNote: null, addedDirectly: false, photoPath: null, ...p,
+  requesterEmail: "manager@sbn.test", requesterRole: "venue_manager", createdAt: "2026-11-09T10:00:00Z", reviewerEmail: null, reviewedAt: null, reviewNote: null, addedDirectly: false, photoPath: null, updatedAt: null, updaterEmail: null, removedAt: null, removerEmail: null, ...p,
 });
 const abz = { id: "abz", name: "Six by Nico Aberdeen" };
 const sw = { id: "sw", name: "Somewhere Byres Road" };
@@ -137,6 +139,71 @@ describe("head office adds straight to a venue", () => {
     wrap();
     expect(await screen.findByRole("button", { name: "+ Submit a cocktail" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "+ Add to a venue" })).not.toBeInTheDocument();
+  });
+});
+
+describe("head office edits and deletes a venue's entry", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.role = "admin";
+    h.page = { headOffice: true, venues: [{ venue: abz, rows: [fav({ status: "approved", note: null })] }, { venue: sw, rows: [fav({ id: "f9", venueId: "sw", venueName: "Somewhere Byres Road", status: "approved" })] }] };
+  });
+
+  it("edits the name, creator, title and recipe of that venue's entry only", async () => {
+    wrap();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Bramble Twist at Six by Nico Aberdeen" }));
+    expect(screen.getByLabelText("Cocktail name")).toHaveValue("Bramble Twist");
+    expect(screen.getByLabelText("Their title")).toHaveValue("Head Bartender");
+    expect(screen.queryByLabelText("Venue")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Cocktail name"), { target: { value: "Bramble Twist No.2" } });
+    fireEvent.change(screen.getByLabelText("Created by (bartender's name)"), { target: { value: "Samira" } });
+    fireEvent.change(screen.getByLabelText("Their title"), { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Their title"), { target: { value: "Bar Manager" } });
+    fireEvent.change(screen.getByLabelText("Amount 1"), { target: { value: "45" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(h.edit).toHaveBeenCalled());
+    const sent = (h.edit.mock.calls[0] as unknown as [{ data: { submissionId: string; name: string; createdBy: string; createdByTitle: string; recipe: { ingredients: { amount: number }[] } } }])[0].data;
+    expect([sent.submissionId, sent.name, sent.createdBy, sent.createdByTitle, sent.recipe.ingredients[0]!.amount]).toEqual(["f1", "Bramble Twist No.2", "Samira", "Bar Manager", 45]);
+    expect(h.success).toHaveBeenCalledWith("Saved changes to Bramble Twist No.2 at Six by Nico Aberdeen", { description: "That venue's page and QR menu show the change; no other venue's do." });
+    expect(h.ping).toHaveBeenCalled();
+    // The form closes back to the card.
+    expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
+  });
+
+  it("deletes after confirming, from that venue only; cancelling does nothing", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    wrap();
+    const button = await screen.findByRole("button", { name: "Delete Bramble Twist from Six by Nico Aberdeen" });
+    fireEvent.click(button);
+    expect(h.del).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() => expect(h.del).toHaveBeenCalledWith({ data: { submissionId: "f1" } }));
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringMatching(/Other venues and the cocktail list aren't affected/));
+    expect(h.success).toHaveBeenCalledWith("Deleted Bramble Twist from Six by Nico Aberdeen's Bartenders' Favourites", expect.anything());
+    confirm.mockRestore();
+  });
+
+  it("hides deleted entries unless Deleted is chosen, and they can't be changed", async () => {
+    h.page = { headOffice: true, venues: [{ venue: abz, rows: [fav({ status: "approved" }), fav({ id: "gone", name: "Old Flame", status: "removed", removedAt: "2026-11-09T12:00:00Z", removerEmail: "hq@sbn.test" })] }] };
+    wrap();
+    expect(await screen.findByText("Bramble Twist")).toBeInTheDocument();
+    expect(screen.queryByText("Old Flame")).not.toBeInTheDocument();
+    expect(screen.getByText(/1 in the list/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "removed" } });
+    expect(screen.getByText("Old Flame")).toBeInTheDocument();
+    expect(screen.getByText(/Deleted from Six by Nico Aberdeen's Bartenders' Favourites by hq@sbn.test/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Edit Old Flame/ })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Photo for Old Flame")).not.toBeInTheDocument();
+  });
+
+  it("Venue Managers can't edit or delete", async () => {
+    h.role = "venue_manager";
+    h.page = { headOffice: false, venues: [{ venue: abz, rows: [fav({ status: "approved" })] }] };
+    wrap();
+    expect(await screen.findByText("Bramble Twist")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Delete / })).not.toBeInTheDocument();
   });
 });
 

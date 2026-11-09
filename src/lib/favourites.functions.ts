@@ -40,3 +40,15 @@ export const setFavouritePhoto = createServerFn({ method: "POST" })
     return { submissionId: id(d.submissionId, "cocktail"), path: d.path };
   })
   .handler(async ({ data, context }) => (await import("./favourites.server")).setFavouritePhotoAs(context, data));
+
+/** Head office edits one venue's entry. */
+export const editFavourite = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: FavouriteInput & { submissionId: string }) => ({ ...cleanFavourite(d), submissionId: id(d?.submissionId, "cocktail") }))
+  .handler(async ({ data, context }) => (await import("./favourites.server")).editFavouriteAs(context, data));
+
+/** Head office deletes one venue's entry. */
+export const removeFavourite = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: { submissionId: string }) => ({ submissionId: id(d?.submissionId, "cocktail") }))
+  .handler(async ({ data, context }) => (await import("./favourites.server")).removeFavouriteAs(context, data));

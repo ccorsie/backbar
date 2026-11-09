@@ -57,7 +57,8 @@ const allowed: Record<Action, readonly Role[]> = {
   reviewClassics: ["admin", "user_admin"],
   /** Bartenders' Favourites (0045): submit a cocktail the venue's bartenders created, for their own venue's collection, and see their venue's. */
   submitFavourites: ["venue_manager", "supervisor"],
-  /** Bartenders' Favourites at every venue: approve or reject submissions, and add a cocktail straight to a venue's collection (0046). Head office. */
+  /** Bartenders' Favourites at every venue: approve or reject submissions, add a cocktail straight to a venue's collection (0046), and edit or delete
+   *  any venue's entry (0049). Head office. */
   reviewFavourites: ["admin", "user_admin"],
 };
 

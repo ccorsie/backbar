@@ -7,8 +7,9 @@ import type { State } from "./store";
 // venue's drinks and menus (withFavourites, favouriteMenus) before venueView and customerMenu, so they never enter bar_state, the bar's cocktail list
 // or any other venue. Pure.
 
-export type FavouriteStatus = "pending" | "approved" | "rejected";
-export const favouriteStatusLabel: Record<FavouriteStatus, string> = { pending: "Waiting for head office", approved: "Approved", rejected: "Rejected" };
+/** removed: deleted from the venue's collection by head office (0049); the record stays as history. */
+export type FavouriteStatus = "pending" | "approved" | "rejected" | "removed";
+export const favouriteStatusLabel: Record<FavouriteStatus, string> = { pending: "Waiting for head office", approved: "Approved", rejected: "Rejected", removed: "Deleted" };
 
 export const FAVOURITE_UNITS: Unit[] = ["ml", "dash", "pc", "leaf", "top", "barspoon", "slice", "pinch", "tbc"];
 export const FAVOURITE_METHODS = ["Shake", "Stir", "Build", "Blend", "Throw"];
@@ -38,6 +39,12 @@ export type Favourite = Omit<FavouriteInput, "note"> & {
   addedDirectly: boolean;
   /** This entry's own photo (0048), in the venue's own folder; null for none. */
   photoPath: string | null;
+  /** Last edited by head office (0049), when it has been. */
+  updatedAt: string | null;
+  updaterEmail: string | null;
+  /** Deleted from the venue's collection by head office (0049): status removed. */
+  removedAt: string | null;
+  removerEmail: string | null;
 };
 
 /** Where a venue's Bartenders' Favourites photos are stored: its own folder, so one venue's photo never belongs to another's entry. */
@@ -123,11 +130,12 @@ export function withFavourites<S extends Pick<State, "cocktails" | "sections">>(
 export const favouriteMenus = (menus: readonly string[], favourites: readonly Listed[]): string[] =>
   favourites.some((f) => f.status === "approved") && !menus.includes(FAVOURITES_MENU) ? [...menus, FAVOURITES_MENU] : [...menus];
 
-/** Waiting ones first (oldest on top), then decided ones newest first. */
-export function sortFavourites<T extends Pick<Favourite, "status" | "createdAt" | "reviewedAt">>(rows: readonly T[]): T[] {
+/** Waiting ones first (oldest on top), then decided ones newest first, then deleted ones (newest deletion first). */
+export function sortFavourites<T extends Pick<Favourite, "status" | "createdAt" | "reviewedAt"> & { removedAt?: string | null }>(rows: readonly T[]): T[] {
   const pending = rows.filter((r) => r.status === "pending").sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const done = rows.filter((r) => r.status !== "pending").sort((a, b) => (b.reviewedAt ?? b.createdAt).localeCompare(a.reviewedAt ?? a.createdAt));
-  return [...pending, ...done];
+  const done = rows.filter((r) => r.status === "approved" || r.status === "rejected").sort((a, b) => (b.reviewedAt ?? b.createdAt).localeCompare(a.reviewedAt ?? a.createdAt));
+  const removed = rows.filter((r) => r.status === "removed").sort((a, b) => (b.removedAt ?? "").localeCompare(a.removedAt ?? ""));
+  return [...pending, ...done, ...removed];
 }
 
 /** Every venue given, in name order, each with its own submissions (sortFavourites). A venue with none is still listed. */

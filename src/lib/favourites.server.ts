@@ -8,9 +8,9 @@ import { myVenue } from "./venues.server";
 // The handler logic behind favourites.functions.ts, which stays a thin wrapper. Server only. Reads go through the caller's own client, so row-level
 // security decides whose submissions they get; writes are the database functions, which take person, role and venue from the session.
 
-type Row = { id: string; venue_id: string; name: string; created_by: string; created_by_title: string; photo_path: string | null; recipe: unknown; note: string | null; status: string; requester_email: string;
+type Row = { id: string; venue_id: string; name: string; created_by: string; created_by_title: string; photo_path: string | null; updated_at: string | null; updater_email: string | null; removed_at: string | null; remover_email: string | null; recipe: unknown; note: string | null; status: string; requester_email: string;
   requester_role: string; created_at: string; reviewer_email: string | null; reviewed_at: string | null; review_note: string | null; added_directly: boolean };
-const SELECT = "id, venue_id, name, created_by, created_by_title, photo_path, recipe, note, status, requester_email, requester_role, created_at, reviewer_email, reviewed_at, review_note, added_directly";
+const SELECT = "id, venue_id, name, created_by, created_by_title, photo_path, updated_at, updater_email, removed_at, remover_email, recipe, note, status, requester_email, requester_role, created_at, reviewer_email, reviewed_at, review_note, added_directly";
 const DECIDED = "This submission has already been decided. Reload and try again.";
 
 export type FavouritesPage = { headOffice: boolean; venues: { venue: { id: string; name: string }; rows: Favourite[] }[] };
@@ -39,6 +39,7 @@ export async function listFavouritesAs(ctx: AuthContext): Promise<FavouritesPage
     id: r.id, venueId: r.venue_id, venueName: name.get(r.venue_id) ?? "Removed venue", name: r.name, createdBy: r.created_by, createdByTitle: r.created_by_title ?? "", recipe: readRecipe(r.recipe),
     note: r.note, status: r.status as FavouriteStatus, requesterEmail: r.requester_email, requesterRole: r.requester_role, createdAt: r.created_at,
     reviewerEmail: r.reviewer_email, reviewedAt: r.reviewed_at, reviewNote: r.review_note, addedDirectly: r.added_directly === true, photoPath: r.photo_path,
+    updatedAt: r.updated_at, updaterEmail: r.updater_email, removedAt: r.removed_at, removerEmail: r.remover_email,
   }));
   return { headOffice, venues: byVenue(venues, rows) };
 }
@@ -79,4 +80,22 @@ export async function setFavouritePhotoAs(ctx: AuthContext, d: { submissionId: s
   const { data, error } = await ctx.supabase.rpc("set_venue_favourite_photo" as never, { _submission: d.submissionId, _path: d.path } as never);
   if (error) throw mapInventoryError(error);
   return (data as unknown as string | null) ?? null;
+}
+
+/** Head office edits one venue's entry (0049): name, creator and title, recipe, note. Only that row changes, so only that venue's page and QR menu. */
+export async function editFavouriteAs(ctx: AuthContext, d: FavouriteInput & { submissionId: string }): Promise<void> {
+  const role = await myRole(ctx.supabase);
+  if (!can(role, "reviewFavourites")) throw new Error("Only head office can edit Bartenders' Favourites.");
+  const { error } = await ctx.supabase.rpc("edit_venue_favourite" as never, {
+    _submission: d.submissionId, _name: d.name, _created_by: d.createdBy, _created_by_title: d.createdByTitle, _recipe: d.recipe, _note: d.note ?? null,
+  } as never);
+  if (error) throw mapInventoryError(error, "save", "This cocktail has been deleted. Reload the page.");
+}
+
+/** Head office deletes one venue's entry (0049): it leaves that venue's collection and QR menu; the record stays as history. */
+export async function removeFavouriteAs(ctx: AuthContext, d: { submissionId: string }): Promise<void> {
+  const role = await myRole(ctx.supabase);
+  if (!can(role, "reviewFavourites")) throw new Error("Only head office can delete Bartenders' Favourites.");
+  const { error } = await ctx.supabase.rpc("remove_venue_favourite" as never, { _submission: d.submissionId } as never);
+  if (error) throw mapInventoryError(error, "save", "This cocktail has already been deleted. Reload the page.");
 }

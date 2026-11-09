@@ -7,7 +7,7 @@ import { customerMenu, venueView } from "@/lib/venue";
 const recipe = { glass: "Coupe", method: "Shake", garnish: "Lemon twist", steps: "Shake hard", ingredients: [{ name: "Gin", amount: 50, unit: "ml" as const }, { name: "Lime Juice", amount: 20, unit: "ml" as const }] };
 const fav = (p: Partial<Favourite>): Favourite => ({
   id: "f1", venueId: "abz", venueName: "Six by Nico Aberdeen", name: "Bramble Twist", createdBy: "Sam", createdByTitle: "Head Bartender", recipe, note: null, status: "approved",
-  requesterEmail: "m@sbn.test", requesterRole: "venue_manager", createdAt: "2026-11-09T10:00:00Z", reviewerEmail: "hq@sbn.test", reviewedAt: "2026-11-09T11:00:00Z", reviewNote: null, addedDirectly: false, photoPath: null, ...p,
+  requesterEmail: "m@sbn.test", requesterRole: "venue_manager", createdAt: "2026-11-09T10:00:00Z", reviewerEmail: "hq@sbn.test", reviewedAt: "2026-11-09T11:00:00Z", reviewNote: null, addedDirectly: false, photoPath: null, updatedAt: null, updaterEmail: null, removedAt: null, removerEmail: null, ...p,
 });
 const negroni: Cocktail = { id: "negroni", name: "Negroni", glass: "Rocks", method: "Stir", tags: [], ingredients: [{ name: "Gin", amount: 30, unit: "ml" }], steps: "", section: "Classics" };
 const bar = normalize({ ...initialState, cocktails: [negroni], sections: ["Classics"] });
@@ -44,6 +44,11 @@ describe("a venue's favourites are its own Bartenders' Favourites section", () =
   const at = (favs: Favourite[], menus: string[]) => customerMenu(withFavourites(bar, favs), favouriteMenus(menus, favs), "org-sbn");
   it("becomes a drink in that section, credited to its creator, with an id that can't clash", () => {
     expect(favouriteCocktail(fav({}))).toMatchObject({ id: "fav-f1", name: "Bramble Twist", section: FAVOURITES_MENU, garnish: "Lemon twist", creator: { name: "Sam", title: "Head Bartender" }, source: "Bartenders' Favourite. Created by Sam · Head Bartender" });
+  });
+  it("a deleted entry is out of the venue's drinks and QR menu", () => {
+    const s = withFavourites(bar, [fav({ status: "removed", removedAt: "2026-11-09T12:00:00Z" })]);
+    expect(s).toBe(bar);
+    expect(favouriteMenus(["Classics"], [fav({ status: "removed" })])).toEqual(["Classics"]);
   });
   it("only approved ones join the venue's drinks, and the section only exists once there is one", () => {
     const s = withFavourites(bar, [fav({}), fav({ id: "f2", name: "Waiting", status: "pending" }), fav({ id: "f3", name: "No", status: "rejected" })]);
@@ -99,5 +104,8 @@ describe("the review page groups by venue", () => {
     const venues = [{ id: "two", name: "Somewhere Byres Road" }, { id: "abz", name: "Six by Nico Aberdeen" }];
     const rows = [fav({ id: "a", status: "approved" }), fav({ id: "b", status: "pending", createdAt: "2026-11-09T12:00:00Z", reviewedAt: null }), fav({ id: "c", venueId: "x" })];
     expect(byVenue(venues, rows).map((g) => [g.venue.name, g.rows.map((r) => r.id)])).toEqual([["Six by Nico Aberdeen", ["b", "a"]], ["Somewhere Byres Road", []]]);
+    // Deleted ones go last.
+    const withDeleted = [...rows, fav({ id: "d", status: "removed", removedAt: "2026-11-09T13:00:00Z" })];
+    expect(byVenue(venues, withDeleted)[0]!.rows.map((r) => r.id)).toEqual(["b", "a", "d"]);
   });
 });
