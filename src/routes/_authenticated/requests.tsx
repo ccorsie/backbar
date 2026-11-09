@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { PageTitle } from "@/components/AppNav";
 import { NoVenue } from "@/components/PurchasingGate";
+import { ClassicsRequestsPanel } from "@/components/ClassicsRequests";
 import { usePickerData, VenuePicker } from "@/components/VenuePicker";
 import { meta } from "@/lib/meta";
 import { supabase } from "@/integrations/supabase/client";
@@ -78,6 +79,9 @@ function RequestQueue() {
         {headOffice && <VenuePicker value={scope} onChange={(v) => void navigate({ search: { venue: scopeParam(v) } })} orgs={orgs} venues={venues} loading={pickerQ.isLoading} />}
       </PageTitle>
       {headOffice && pickerQ.isError && <p className="panel mb-6 text-destructive">Couldn't load the venue list. {(pickerQ.error as Error).message} <button className="underline" onClick={() => void pickerQ.refetch()}>Try again</button></p>}
+      {/* Classics requests: head office reviews them (one venue when one is picked, else every venue's); Venue Managers and Supervisors follow their own. */}
+      <ClassicsRequestsPanel role={role} venueId={scope.kind === "venue" ? scope.id : undefined} />
+      <h2 className="mb-3 font-display text-2xl">Supply requests</h2>
       <div className="panel mb-6 grid gap-3 sm:grid-cols-3">{controls}</div>
       {lines.isLoading && <p className="text-muted-foreground">Loading…</p>}
       {lines.isError && <p className="panel text-destructive">Couldn't load requests. {(lines.error as Error).message} <button className="underline" onClick={() => void lines.refetch()}>Try again</button></p>}

@@ -27,6 +27,9 @@ export type State = {
   menuName: string;
   currency: string;
   sections: string[];
+  /** A venue's view only: the bar's whole cocktail list (no prices, no restaurant limits), read live from bar_state, so a drink the Super Admin adds or
+   *  deletes is in or out of every venue's list at once. cocktails stays what the venue's menus list. Never saved (toDocument drops it). */
+  library?: Cocktail[] | undefined;
 };
 
 const KEY = "backbar-state-v1";
@@ -63,8 +66,8 @@ export function fromDocument(raw: Record<string, unknown>): State {
   return { ...normalize(rest as Partial<State>), ingredients: [], venueStock: null };
 }
 /** What a save writes to bar_state: everything but ingredients and stock. (save_bar_state also strips them server-side and keeps the old document's own copies.) */
-export function toDocument(s: State): Omit<State, "ingredients" | "venueStock"> {
-  const { ingredients: _i, venueStock: _v, ...doc } = s as State & { stock?: unknown };
+export function toDocument(s: State): Omit<State, "ingredients" | "venueStock" | "library"> {
+  const { ingredients: _i, venueStock: _v, library: _l, ...doc } = s as State & { stock?: unknown };
   delete (doc as { stock?: unknown }).stock;
   return doc;
 }

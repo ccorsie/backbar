@@ -13,16 +13,16 @@ import { assertCanSubmit, customerMenu, myRole, requestItemName, snapshotBasket,
 /** organisation_id decides which drinks limited to some restaurants (Cocktail.brands) the venue serves. */
 type Venue = { id: string; name: string; menus: string[]; organisation_id: string | null; menu_removed?: unknown; menu_added?: unknown };
 /** The venue's own menu edits (Venues → Edit), read leniently: a malformed row lists nothing extra and hides nothing. */
-const editsOf = (v: { menu_removed?: unknown; menu_added?: unknown }) => readEdits(v.menu_removed, v.menu_added);
+export const editsOf = (v: { menu_removed?: unknown; menu_added?: unknown }) => readEdits(v.menu_removed, v.menu_added);
 
-async function myVenue(supabase: any) {
+export async function myVenue(supabase: any) {
   const { data: id } = await supabase.rpc("my_venue_id");
   if (!id) return null;
   const { data } = await supabase.from("venues").select("id, name, menus, organisation_id, menu_removed, menu_added").eq("id", id).maybeSingle();
   return data as Venue | null;
 }
 /** Recipes, menus and wines from bar_state. Its old ingredients and stock, if still there, are ignored. */
-async function loadState(): Promise<State> {
+export async function loadState(): Promise<State> {
   const { data } = await supabaseAdmin.from("bar_state").select("data").eq("id", 1).maybeSingle();
   return fromDocument((data?.data ?? {}) as Record<string, unknown>);
 }
@@ -92,7 +92,7 @@ export async function venueBarFor(ctx: AuthContext, venueId?: string) {
   const role = await myRole(ctx.supabase);
   const venue = venueId ? await chosenVenue(ctx, role, venueId) : await myVenue(ctx.supabase);
   if (!venue) return { venue: null, state: null, role };
-  return { venue: { id: venue.id, name: venue.name }, role, state: await (async () => { const v = await viewFor(ctx, role, venue, can(role, "seeCosts")); return JSON.parse(JSON.stringify({ ...v, cocktails: await signImages(v.cocktails), wines: await signImages(v.wines) })) as State; })() };
+  return { venue: { id: venue.id, name: venue.name }, role, state: await (async () => { const v = await viewFor(ctx, role, venue, can(role, "seeCosts")); return JSON.parse(JSON.stringify({ ...v, cocktails: await signImages(v.cocktails), library: await signImages(v.library ?? []), wines: await signImages(v.wines) })) as State; })() };
 }
 
 /** Sends a basket. Staff: always their own venue (any venueId sent is ignored). Head office has no venue, so it names the one the request is for (venueId), which must be
@@ -140,8 +140,9 @@ export async function removeVenueAs(ctx: AuthContext, d: { venueId: string }): P
     return n ?? 0;
   };
   // Compliance checks (archived ones too) keep their entries' venue, so a venue with any is archived like one holding stock.
-  const [requests, stockRequests, inventory, compliance] = await Promise.all([count("venue_requests"), count("stock_item_requests"), count("venue_ingredients"), count("compliance_checks")]);
-  if (venueRemoval({ requests, stockRequests, inventory, compliance }) === "archive") {
+  // Classics requests (0044) are history too: a venue with any is archived, so they keep their venue.
+  const [requests, stockRequests, inventory, compliance, classics] = await Promise.all([count("venue_requests"), count("stock_item_requests"), count("venue_ingredients"), count("compliance_checks"), count("classics_requests")]);
+  if (venueRemoval({ requests, stockRequests, inventory, compliance, classics }) === "archive") {
     const { data, error } = await ctx.supabase.from("venues").update({ active: false, deleted_at: new Date().toISOString(), public_token: crypto.randomUUID() }).eq("id", d.venueId).select("id");
     if (error) throw new Error(error.message);
     if (!data?.length) throw new Error("That venue wasn't found.");

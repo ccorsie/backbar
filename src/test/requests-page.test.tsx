@@ -11,6 +11,8 @@ const plain = vi.hoisted(() => ({ from: vi.fn() }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: plain }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (f: unknown) => f }));
 vi.mock("@/lib/purchasing.functions", () => fns);
+// The Classics requests panel at the top of the page (0044): none here.
+vi.mock("@/lib/classics.functions", () => ({ getClassicsRequests: async () => [], requestClassics: vi.fn(), reviewClassics: vi.fn() }));
 vi.mock("@/lib/live", () => ({ announceBarChange: vi.fn() }));
 vi.mock("@/components/VenuePicker", () => ({ usePickerData: () => ({ q: { isLoading: false, isError: false }, orgs: [], venues: [] }), VenuePicker: () => <button>Venue picker</button> }));
 vi.mock("@/lib/store", async (real) => ({ ...(await real<typeof import("@/lib/store")>()), useVenue: () => ({ id: "v1", name: "Test One" }) }));

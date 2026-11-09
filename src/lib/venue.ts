@@ -45,12 +45,15 @@ export function venueView(s: State, menus: string[], venue?: { id: string; name:
     shelf: venue ? (own?.rows ?? []).filter((r) => isInStock(r.status)).map((r) => r.name) : s.shelf.filter((n) => used.has(n)),
     sections: s.sections.filter((x) => menus.includes(x)),
     venueStock: own ? { asOf: own.asOf, rows: own.rows.map((r) => { const { price, ...rest } = r; return costs ? r : rest; }) } : null, collections: [], menu: [], shopping: [], favs: [], ratings: {}, notes: {},
+    // The bar's whole cocktail list, so every venue's list has every drink the Super Admin adds and none it deletes. Which restaurants a drink is limited
+    // to stays head office's (brands dropped); there are no prices on cocktails.
+    library: s.cocktails.map(({ brands: _b, ...c }) => c),
   };
 }
 
 /** A venue that holds inventory or has any request is archived (kept for history and the database's links), never deleted. */
-export const venueRemoval = (held: { requests: number; stockRequests: number; inventory: number; compliance: number }): "archive" | "delete" =>
-  held.requests || held.stockRequests || held.inventory || held.compliance ? "archive" : "delete";
+export const venueRemoval = (held: { requests: number; stockRequests: number; inventory: number; compliance: number; classics?: number }): "archive" | "delete" =>
+  held.requests || held.stockRequests || held.inventory || held.compliance || held.classics ? "archive" : "delete";
 
 /** The caller's role, read from the verified session. Anything unrecognised is treated as the least powerful role. */
 export async function myRole(supabase: any): Promise<Role> {

@@ -4,7 +4,7 @@ export type Role = (typeof ROLES)[number];
 
 export const roleLabel: Record<Role, string> = { admin: "Super Admin", user_admin: "User Admin", venue_manager: "Venue Manager", supervisor: "Supervisor", bartender: "Bartender", viewer: "Viewer" };
 
-export type Action = "anyVenue" | "manageVenues" | "submitRequests" | "seeCosts" | "seeStockPrices" | "reviewStockItems" | "manageStaff" | "editBar" | "editRecipes" | "editStock" | "reviewRequests" | "editCatalogue" | "placeOrders" | "manageSuppliers" | "editVenueSupplier" | "seeAllCompliance" | "manageCompliance" | "completeCompliance" | "complianceTemplates" | "signOffChecklists" | "enableChecklists" | "seeNotifications";
+export type Action = "anyVenue" | "manageVenues" | "submitRequests" | "seeCosts" | "seeStockPrices" | "reviewStockItems" | "manageStaff" | "editBar" | "editRecipes" | "editStock" | "reviewRequests" | "editCatalogue" | "placeOrders" | "manageSuppliers" | "editVenueSupplier" | "seeAllCompliance" | "manageCompliance" | "completeCompliance" | "complianceTemplates" | "signOffChecklists" | "enableChecklists" | "seeNotifications" | "requestClassics" | "reviewClassics";
 
 const allowed: Record<Action, readonly Role[]> = {
   /** Head office (Super Admin, User Admin): no venue of their own, so stock, purchasing, requests, the basket and "View as venue" work through the venue dropdown, at every venue. */
@@ -51,6 +51,10 @@ const allowed: Record<Action, readonly Role[]> = {
   enableChecklists: ["admin", "user_admin", "venue_manager"],
   /** The notifications bell (Plan D): every role but Viewer. What each role sees in it is decided by buildAlerts. */
   seeNotifications: ["admin", "user_admin", "venue_manager", "supervisor", "bartender"],
+  /** Ask for a drink from the bar's cocktail list on their own venue's Classics menu (0044). Head office has no venue: it edits a venue's menu directly. */
+  requestClassics: ["venue_manager", "supervisor"],
+  /** Approve or reject Classics requests from every venue (0044): head office. */
+  reviewClassics: ["admin", "user_admin"],
 };
 
 /** Full access: every page and action at every venue, prices included, and any action added later, since can() lets these through whatever its own

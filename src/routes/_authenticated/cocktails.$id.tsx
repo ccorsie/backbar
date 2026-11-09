@@ -3,6 +3,7 @@ import { useState } from "react";
 import { meta } from "@/lib/meta";
 import { fmtAmount, menusOf } from "@/lib/cocktails";
 import { CocktailImage } from "@/components/CocktailImage";
+import { ClassicsRequestButton } from "@/components/ClassicsRequests";
 import { deleteCocktailImage } from "@/lib/images";
 import { priceMenusOf, shownPrice } from "@/lib/prices";
 import { BATCH_LITRES, editsRecipes, servingScale, type Serving, useAccess, abvOf, costKnown, costOf, hasIngredient, hasTbc, missingFor, money, pct, setState, toggleIn, toMarkdown, useStore, volumeOf } from "@/lib/store";
@@ -14,6 +15,7 @@ export const Route = createFileRoute("/_authenticated/cocktails/$id")({
 
 function Detail() {
   const { id } = Route.useParams();
+  const { role } = Route.useRouteContext();
   const s = useStore();
   const nav = useNavigate();
   const [serving, setServing] = useState<Serving>({ kind: "servings", n: 1 });
@@ -22,7 +24,9 @@ function Detail() {
   // A User Admin never handles prices or the Super Admin's lists: no price list or shopping list here.
   const priceFree = access === "editor";
   const [copied, setCopied] = useState(false);
-  const c = s.cocktails.find((x) => x.id === id);
+  // A venue's own menus first (its copy carries where it's listed here), else the bar's whole cocktail list (library), which every venue can read.
+  const onMenu = s.cocktails.find((x) => x.id === id);
+  const c = onMenu ?? s.library?.find((x) => x.id === id);
   if (!c) return <main className="mx-auto max-w-3xl px-5 py-10"><p>Cocktail not found. <Link to="/cocktails" className="text-primary">Back</Link></p></main>;
 
   const miss = missingFor(c, s);
@@ -49,7 +53,7 @@ function Detail() {
         <CocktailImage c={c} className="aspect-square w-full max-w-56" />
         <div className="flex-1">
           <h1 className="font-display text-5xl md:text-6xl">{c.name}</h1>
-          <p className="label mt-2">{[`${menusOf(c).join(", ")} ${menusOf(c).length > 1 ? "menus" : "menu"}`, c.method, c.glass, c.tags.join(", ")].filter(Boolean).join(" · ")}</p>
+          <p className="label mt-2">{[onMenu ? `${menusOf(c).join(", ")} ${menusOf(c).length > 1 ? "menus" : "menu"}` : "Not on your menu", c.method, c.glass, c.tags.join(", ")].filter(Boolean).join(" · ")}</p>
         </div>
         <div className="no-print flex gap-1 text-2xl">
           {[1, 2, 3, 4, 5].map((n) => (
@@ -130,6 +134,8 @@ function Detail() {
         </section>
       </div>
 
+      <ClassicsRequestButton c={c} s={s} role={role} />
+
       <div className="no-print mt-6 flex flex-wrap gap-2">
         <button className="btn" onClick={() => setState((st) => ({ favs: toggleIn(st.favs, c.id) }))}>{fav ? "★ Favorited" : "☆ Favorite"}</button>
         <select className="field" value="" onChange={(e) => e.target.value && setState((st) => ({ collections: st.collections.map((col) => col.id === e.target.value ? { ...col, cocktailIds: toggleIn(col.cocktailIds, c.id) } : col) }))}>
@@ -139,7 +145,7 @@ function Detail() {
         <button className="btn-ghost" onClick={share}>{copied ? "Copied!" : "Copy recipe"}</button>
         <button className="btn-ghost" onClick={() => window.print()}>Print</button>
         {admin && <Link to="/edit/$id" params={{ id: c.id }} className="btn-ghost">Edit</Link>}
-        {admin && <button className="btn-ghost" onClick={() => { if (confirm(`Delete ${c.name}?`)) { setState((st) => ({ cocktails: st.cocktails.filter((x) => x.id !== c.id) })); deleteCocktailImage(c.image); nav({ to: "/cocktails" }); } }}>Delete</button>}
+        {admin && <button className="btn-ghost" onClick={() => { if (confirm(`Delete ${c.name} from the cocktail list? It comes off every venue's list and menus. Past requests, prices and notes that name it are kept.`)) { setState((st) => ({ cocktails: st.cocktails.filter((x) => x.id !== c.id) })); deleteCocktailImage(c.image); nav({ to: "/cocktails" }); } }}>Delete</button>}
       </div>
     </main>
   );

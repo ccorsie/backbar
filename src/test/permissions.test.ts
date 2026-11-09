@@ -21,6 +21,9 @@ const table: Record<Exclude<Action, "editRecipes" | ComplianceAction | "anyVenue
   manageSuppliers: { admin: true, venue_manager: false, supervisor: false, bartender: false, viewer: false },
   editVenueSupplier: { admin: true, venue_manager: true, supervisor: false, bartender: false, viewer: false },
   manageVenues: { admin: true, venue_manager: false, supervisor: false, bartender: false, viewer: false },
+  // Classics requests (0044): Venue Managers and Supervisors ask for their own venue; head office decides. Bartenders and Viewers neither.
+  requestClassics: { admin: true, venue_manager: true, supervisor: true, bartender: false, viewer: false },
+  reviewClassics: { admin: true, venue_manager: false, supervisor: false, bartender: false, viewer: false },
 };
 
 describe("permissions", () => {
