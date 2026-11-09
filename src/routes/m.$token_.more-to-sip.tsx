@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { onBarChange } from "@/lib/live";
+import { shareTags } from "@/lib/meta";
 import { formatMoney } from "@/lib/prices";
 import { getPublicMoreToSip } from "@/lib/venues.functions";
 
@@ -13,8 +14,7 @@ export const Route = createFileRoute("/m/$token_/more-to-sip")({
     return {
       meta: [
         { title }, { name: "description", content: description },
-        { property: "og:title", content: title }, { property: "og:description", content: description },
-        { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" },
+        ...shareTags(title, description),
         { name: "robots", content: "noindex" },
       ],
     };

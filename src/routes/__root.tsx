@@ -13,10 +13,8 @@ import { useEffect, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { resetBar } from "@/lib/store";
+import { shareTags } from "@/lib/meta";
 import appCss from "../styles.css?url";
-
-// Link previews (iMessage, WhatsApp, Safari) need absolute image URLs.
-const SITE = "https://backbar.uk";
 
 function NotFoundComponent() {
   return (
@@ -82,21 +80,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "Back Bar" },
       { name: "description", content: "Your cocktail assistant" },
-      { property: "og:title", content: "Back Bar" },
-      { property: "og:description", content: "Your cocktail assistant" },
-      { property: "og:type", content: "website" },
-      { property: "og:site_name", content: "Back Bar" },
-      { property: "og:image", content: `${SITE}/og-image.png?v=4` },
-      { property: "og:image:secure_url", content: `${SITE}/og-image.png?v=4` },
-      { property: "og:image:type", content: "image/png" },
-      { property: "og:image:width", content: "1200" },
-      { property: "og:image:height", content: "630" },
-      { property: "og:image:alt", content: "Back Bar logo" },
-      { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:title", content: "Back Bar" },
-      { name: "twitter:description", content: "Your cocktail assistant" },
-      { name: "twitter:image", content: `${SITE}/og-image.png?v=4` },
-      { name: "twitter:image:alt", content: "Back Bar logo" },
+      ...shareTags("Back Bar", "Your cocktail assistant"),
       { name: "apple-mobile-web-app-title", content: "Back Bar" },
       { name: "application-name", content: "Back Bar" },
       { name: "theme-color", content: "#ffffff" },

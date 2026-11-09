@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { CocktailImage } from "@/components/CocktailImage";
+import { shareTags } from "@/lib/meta";
 import { formatMoney } from "@/lib/prices";
 import { creatorLine } from "@/lib/favourites";
 import type { CustomerDrink } from "@/lib/venue";
@@ -14,8 +15,7 @@ export const Route = createFileRoute("/m/$token")({
     return {
       meta: [
         { title }, { name: "description", content: description },
-        { property: "og:title", content: title }, { property: "og:description", content: description },
-        { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" },
+        ...shareTags(title, description),
         { name: "robots", content: "noindex" },
       ],
     };
