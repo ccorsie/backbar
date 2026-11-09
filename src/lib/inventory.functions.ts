@@ -47,6 +47,12 @@ export const setMoreToSip = createServerFn({ method: "POST" }).middleware([requi
     return { ingredientId: id(d.ingredientId, "ingredient"), on: d.on, price };
   })
   .handler(async ({ data, context }) => (await server()).setMoreToSipAs(context, data));
+export const setMoreToSipMenus = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
+  .inputValidator((d: { ingredientId: string; menus: string[] }) => {
+    if (!Array.isArray(d?.menus) || d.menus.length > 50 || d.menus.some((m) => typeof m !== "string" || m.length > 200)) throw new Error("Invalid menus.");
+    return { ingredientId: id(d.ingredientId, "ingredient"), menus: d.menus };
+  })
+  .handler(async ({ data, context }) => (await server()).setMoreToSipMenusAs(context, data));
 
 type ItemInput = { venueId: string; name: string; category?: string | null; product?: string | null; unit?: string | null; note?: string | null };
 export const requestStockItem = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])

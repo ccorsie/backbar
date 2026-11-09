@@ -15,7 +15,7 @@ import { toast } from "sonner";
 import { getSuppliers, setItemSupplier } from "@/lib/purchasing.functions";
 import { supplierChoices } from "@/lib/purchasing";
 import type { SupplierRow } from "@/lib/purchasing.server";
-import { addLibraryIngredients, getCatalogue, getOverview, removeVenueIngredient, renameImpact, renameIngredient, restoreVenueIngredient, setMoreToSip, updateIngredient, updateVenueIngredient } from "@/lib/inventory.functions";
+import { addLibraryIngredients, getCatalogue, getOverview, removeVenueIngredient, renameImpact, renameIngredient, restoreVenueIngredient, setMoreToSip, setMoreToSipMenus, updateIngredient, updateVenueIngredient } from "@/lib/inventory.functions";
 import { byIngredient, holdersByName, holdingLabel, menuIngredientNames, missingAction, missingFromCatalogue, normName, parseScope, recipesUsing, scopeParam, type CatalogueRow, type OverviewRow, type VenueScope } from "@/lib/inventory";
 import { scopeLabel, type PickerOrg, type PickerVenue } from "@/lib/venue-picker";
 import { isInStock, stockStatus, stockStatusLabel } from "@/lib/stock";
@@ -112,9 +112,9 @@ function Ingredients() {
 }
 
 // ---- Super Admin: shared definitions (never the venue's own fields) ----
-function DefinitionEditor({ id, name, category, abv, bottleMl, referencePrice, substitutes, onMoreToSip, sellPrice, onChanged }: { id: string; name: string; category: string | null; abv: number | null; bottleMl: number | null; referencePrice: number | null | undefined; substitutes: string[]; onMoreToSip: boolean | null; sellPrice: number | null; onChanged: () => Promise<void> | void }) {
+function DefinitionEditor({ id, name, category, abv, bottleMl, referencePrice, substitutes, onMoreToSip, sellPrice, sipMenus, onChanged }: { id: string; name: string; category: string | null; abv: number | null; bottleMl: number | null; referencePrice: number | null | undefined; substitutes: string[]; onMoreToSip: boolean | null; sellPrice: number | null; sipMenus: string[]; onChanged: () => Promise<void> | void }) {
   const s = useStore();
-  const updFn = useServerFn(updateIngredient), renameFn = useServerFn(renameIngredient), impactFn = useServerFn(renameImpact), sipFn = useServerFn(setMoreToSip);
+  const updFn = useServerFn(updateIngredient), renameFn = useServerFn(renameIngredient), impactFn = useServerFn(renameImpact), sipFn = useServerFn(setMoreToSip), menusFn = useServerFn(setMoreToSipMenus);
   const [st, setSt] = useState<string>("");
   const upd = async (fields: Record<string, unknown>) => {
     setSt("saving");
@@ -130,6 +130,14 @@ function DefinitionEditor({ id, name, category, abv, bottleMl, referencePrice, s
     catch (e) { setSt((e as Error).message); toast.error(`${name} not saved`, { description: (e as Error).message }); }
     await onChanged();
   };
+  /** The menus it's on for the More to Sip page's filters (per brand). All lists it whatever is ticked here. */
+  const saveMenus = async (menus: string[]) => {
+    setSt("saving");
+    try { await menusFn({ data: { ingredientId: id, menus } }); setSt("saved"); toast.success(`${name} saved`); }
+    catch (e) { setSt((e as Error).message); toast.error(`${name} not saved`, { description: (e as Error).message }); }
+    await onChanged();
+  };
+  const onMenu = (m: string) => sipMenus.some((x) => x.trim().toLowerCase() === m.trim().toLowerCase());
   /** Recipes link by name, so a rename changes every recipe using it in the same database step, after a warning. */
   const rename = async (to: string) => {
     const next = to.trim();
@@ -150,7 +158,7 @@ function DefinitionEditor({ id, name, category, abv, bottleMl, referencePrice, s
     void announceBarChange();
     await onChanged();
   };
-  const k = `${id}-${name}-${category}-${abv}-${bottleMl}-${referencePrice}-${substitutes.join(",")}-${onMoreToSip}-${sellPrice}`;
+  const k = `${id}-${name}-${category}-${abv}-${bottleMl}-${referencePrice}-${substitutes.join(",")}-${onMoreToSip}-${sellPrice}-${sipMenus.join("|")}`;
   return (
     <div key={k} className="mt-3 grid grid-cols-2 gap-2 border-t border-border pt-3">
       <p className="label col-span-2">Shared definition (Super Admin)</p>
@@ -169,6 +177,22 @@ function DefinitionEditor({ id, name, category, abv, bottleMl, referencePrice, s
         </select>
       </label>
       <label><span className="label">Selling price (QR menu)</span><input type="number" min={0} step="any" className="field mt-1 w-full" placeholder="None" defaultValue={sellPrice ?? ""} onBlur={(e) => num(e.target.value) !== sellPrice && void sip(onMoreToSip, num(e.target.value))} /></label>
+      {s.sections.length > 0 && (
+        <fieldset className="col-span-2">
+          <legend className="label">More to Sip menus (filters on the QR menu; All shows it anyway)</legend>
+          <div className="mt-1 flex flex-wrap gap-2">
+            {s.sections.map((m) => (
+              <label key={m} className={`chip cursor-pointer ${onMenu(m) ? "chip-on" : ""}`}>
+                <input type="checkbox" className="sr-only" checked={onMenu(m)} onChange={(e) => void saveMenus(e.target.checked ? [...sipMenus, m] : sipMenus.filter((x) => x.trim().toLowerCase() !== m.trim().toLowerCase()))} />
+                {m}
+              </label>
+            ))}
+          </div>
+          {sipMenus.filter((x) => !s.sections.some((m) => m.trim().toLowerCase() === x.trim().toLowerCase())).map((x) => (
+            <p key={x} className="mt-1 text-xs text-muted-foreground">Also on "{x}", which isn't a menu any more. <button type="button" className="underline" onClick={() => void saveMenus(sipMenus.filter((y) => y !== x))}>Remove</button></p>
+          ))}
+        </fieldset>
+      )}
       <Status st={st} />
     </div>
   );
@@ -254,7 +278,7 @@ function LibraryCard({ i, holders, open, onToggle, onPick }: { i: Ingredient; ho
         <button className="text-muted-foreground hover:text-primary" onClick={onToggle}>Edit</button>
         <button className="text-muted-foreground hover:text-primary" onClick={() => setState((st) => ({ shopping: toggleIn(st.shopping, i.name) }))}>{s.shopping.includes(i.name) ? "Remove from list" : "Add to list"}</button>
       </div>
-      {open && i.id && <DefinitionEditor id={i.id} name={i.name} category={i.category} abv={i.abv} bottleMl={i.bottleMl} referencePrice={i.price} substitutes={i.substitutes ?? []} onMoreToSip={i.onMoreToSip ?? null} sellPrice={i.sellPrice ?? null} onChanged={refreshIngredients} />}
+      {open && i.id && <DefinitionEditor id={i.id} name={i.name} category={i.category} abv={i.abv} bottleMl={i.bottleMl} referencePrice={i.price} substitutes={i.substitutes ?? []} onMoreToSip={i.onMoreToSip ?? null} sellPrice={i.sellPrice ?? null} sipMenus={i.sipMenus ?? []} onChanged={refreshIngredients} />}
     </div>
   );
 }
@@ -480,7 +504,7 @@ function VenueCard({ r, venueName, suppliers, suppliersError, showCosts, editor,
               <Status st={st} />
             </div>
           )}
-          {isAdmin && <DefinitionEditor id={r.ingredientId} name={r.name} category={r.category} abv={r.abv} bottleMl={r.ingredientBottleMl} referencePrice={r.referencePrice} substitutes={r.substitutes} onMoreToSip={r.onMoreToSip ?? null} sellPrice={r.sellPrice ?? null} onChanged={() => { onChanged(); return refreshIngredients(); }} />}
+          {isAdmin && <DefinitionEditor id={r.ingredientId} name={r.name} category={r.category} abv={r.abv} bottleMl={r.ingredientBottleMl} referencePrice={r.referencePrice} substitutes={r.substitutes} onMoreToSip={r.onMoreToSip ?? null} sellPrice={r.sellPrice ?? null} sipMenus={r.sipMenus ?? []} onChanged={() => { onChanged(); return refreshIngredients(); }} />}
         </>
       )}
     </div>

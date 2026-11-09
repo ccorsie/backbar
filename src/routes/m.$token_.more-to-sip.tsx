@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { onBarChange } from "@/lib/live";
+import { sipFilter } from "@/lib/more-to-sip";
 import { formatMoney } from "@/lib/prices";
 import { getPublicMoreToSip } from "@/lib/venues.functions";
 
@@ -44,8 +45,12 @@ function useLiveRefresh() {
 function MoreToSipPage() {
   const m = Route.useLoaderData();
   const { token } = Route.useParams();
+  const [menu, setMenu] = useState("");
   useLiveRefresh();
   if (!m) return <Unavailable />;
+  // A chosen menu that has since lost its last drink (stock changed on refresh) falls back to All rather than an empty list.
+  const chosen = m.menus.includes(menu) ? menu : "";
+  const groups = sipFilter(m.groups, chosen);
   return (
     <main className="mx-auto max-w-2xl px-4 pb-16 pt-4">
       <div className="flex min-h-11">
@@ -56,8 +61,15 @@ function MoreToSipPage() {
         <h1 className="mt-2 font-display text-5xl">More to Sip</h1>
         <p className="mt-2 text-muted-foreground">{m.venue}</p>
       </header>
+      {/* The cocktail page's menu filters: All, then each of the venue's menus that has a drink here. All is every item; a menu, the items assigned to it. */}
+      {m.menus.length > 0 && (
+        <nav className="mt-6 flex flex-wrap justify-center gap-2">
+          <button className={`chip ${chosen === "" ? "chip-on" : ""}`} onClick={() => setMenu("")}>All</button>
+          {m.menus.map((x) => <button key={x} className={`chip ${chosen === x ? "chip-on" : ""}`} onClick={() => setMenu(x)}>{x}</button>)}
+        </nav>
+      )}
       <div className="mt-8 space-y-8">
-        {m.groups.map((g) => (
+        {groups.map((g) => (
           <section key={g.category} aria-labelledby={`sip-${g.category}`}>
             <h2 id={`sip-${g.category}`} className="label mb-3 text-primary">{g.category}</h2>
             <ul className="space-y-2">

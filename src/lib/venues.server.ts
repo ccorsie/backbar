@@ -1,7 +1,7 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { fromDocument, type State } from "./store";
 import { loadInventory, num } from "./inventory.server";
-import { moreToSip, type SipGroup } from "./more-to-sip";
+import { moreToSip, sipMenuFilters, type SipGroup } from "./more-to-sip";
 import { id, mapInventoryError, text } from "./inventory";
 import { can, type Role } from "./permissions";
 import type { AuthContext } from "./users.server";
@@ -54,24 +54,28 @@ export async function publicMenu(token: string) {
   return { venue: v.name, sections: m.sections, currency: m.currency, menuPrices: m.menuPrices, drinks: await signImages(m.drinks), hasMoreToSip: sip.length > 0 };
 }
 
-/** The public More to Sip page behind the same token: what the venue has in stock now (moreToSip), names and selling prices only. */
+/** The public More to Sip page behind the same token: what the venue has in stock now (moreToSip), names, selling prices and the venue menus each is on only.
+ *  menus: the filters after All, the venue's menus with at least one listed item. */
 export async function publicMoreToSip(token: string) {
   const v = await publicVenue(token);
   if (!v) return null;
-  const [s, groups] = await Promise.all([loadState(), venueMoreToSip(v.id)]);
-  return { venue: v.name, currency: s.currency, groups };
+  const s = await loadState();
+  // The venue's menus as the cocktail page orders them (venueView: the bar's menu order, only those switched on here).
+  const venueMenus = s.sections.filter((m) => v.menus.includes(m));
+  const groups = await venueMoreToSip(v.id, venueMenus);
+  return { venue: v.name, currency: s.currency, menus: sipMenuFilters(groups, venueMenus), groups };
 }
 
 /** A venue's More to Sip list from its own active stock rows and the shared definitions' category, override and selling price (moreToSip decides). Never the
  *  cost tables. A failed read gives an empty list, so the cocktail menu still loads. */
-async function venueMoreToSip(venueId: string): Promise<SipGroup[]> {
-  const select = "qty, min_qty, removed_at, ingredients!inner(name, category, on_more_to_sip, sell_price)";
+async function venueMoreToSip(venueId: string, venueMenus: readonly string[] = []): Promise<SipGroup[]> {
+  const select = "qty, min_qty, removed_at, ingredients!inner(name, category, on_more_to_sip, sell_price, sip_menus)";
   const { data, error } = await (supabaseAdmin as any).from("venue_ingredients").select(select).eq("venue_id", venueId).is("removed_at", null).gt("qty", 0).limit(1000);
   if (error) { console.error("More to Sip read failed", error.message); return []; }
   return moreToSip((data as any[]).map((r) => ({
     name: r.ingredients.name, category: r.ingredients.category, onMoreToSip: typeof r.ingredients.on_more_to_sip === "boolean" ? r.ingredients.on_more_to_sip : null, sellPrice: num(r.ingredients.sell_price),
-    qty: num(r.qty), minQty: num(r.min_qty), removedAt: r.removed_at,
-  })));
+    sipMenus: Array.isArray(r.ingredients.sip_menus) ? r.ingredients.sip_menus : [], qty: num(r.qty), minQty: num(r.min_qty), removedAt: r.removed_at,
+  })), venueMenus);
 }
 
 /** Head office (anyVenue) only: a venue it names, if it exists and isn't deleted. Staff never get another venue this way. */

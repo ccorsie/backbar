@@ -55,6 +55,8 @@ export type Ingredient = {
   /** The QR menu's More to Sip override (per brand): true on, false off, null follow the category. sellPrice: its selling price, null = none. */
   onMoreToSip?: boolean | null | undefined;
   sellPrice?: number | null | undefined;
+  /** The menus this item is on for the More to Sip page's filters (per brand). */
+  sipMenus?: string[] | undefined;
 };
 
 const i = (name: string, amount: number, unit: Unit = "ml", optional = false): RecipeIngredient => ({ name, amount, unit, optional });

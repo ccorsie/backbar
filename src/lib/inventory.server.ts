@@ -48,7 +48,7 @@ export async function getCatalogueAs(ctx: AuthContext, venueId: string): Promise
 
 /** Every row a venue holds, removed ones included, through the given client (so row-level security decides, including which costs come back). */
 async function readCatalogue(supabase: any, venueId: string): Promise<CatalogueRow[]> {
-  const select = "id, venue_id, ingredient_id, product, bottle_ml, unit, qty, min_qty, par_qty, counted_at, removed_at, venue_ingredient_costs(price, item_code, supplier_id, suppliers(name)), ingredients!inner(name, category, abv, substitutes, bottle_ml, on_more_to_sip, sell_price, ingredient_costs(reference_price))";
+  const select = "id, venue_id, ingredient_id, product, bottle_ml, unit, qty, min_qty, par_qty, counted_at, removed_at, venue_ingredient_costs(price, item_code, supplier_id, suppliers(name)), ingredients!inner(name, category, abv, substitutes, bottle_ml, on_more_to_sip, sell_price, sip_menus, ingredient_costs(reference_price))";
   const rows = await fetchAll<any>((from, to) => supabase.from("venue_ingredients").select(select).eq("venue_id", venueId).order("id").range(from, to));
   return rows
     .map((r): CatalogueRow => {
@@ -59,15 +59,15 @@ async function readCatalogue(supabase: any, venueId: string): Promise<CatalogueR
         // The supplier is the linked one (supplier_id); its name comes through the suppliers relation, for display.
         ...(c ? { price: num(c.price), supplierId: c.supplier_id ?? null, supplier: c.suppliers?.name ?? null, itemCode: c.item_code ?? null } : {}),
         ...(ref ? { referencePrice: num(ref.reference_price) } : {}),
-        onMoreToSip: sipOverride(r.ingredients.on_more_to_sip), sellPrice: num(r.ingredients.sell_price),
+        onMoreToSip: sipOverride(r.ingredients.on_more_to_sip), sellPrice: num(r.ingredients.sell_price), sipMenus: r.ingredients.sip_menus ?? [],
       };
     });
 }
 
 /** An organisation's shared definitions through the given client; reference prices come back only where row-level security allows them. */
 async function readDefinitions(supabase: any, organisationId: string): Promise<DefinitionRow[]> {
-  const rows = await fetchAll<any>((from, to) => supabase.from("ingredients").select("id, name, category, abv, substitutes, bottle_ml, on_more_to_sip, sell_price, ingredient_costs(reference_price)").eq("organisation_id", organisationId).order("id").range(from, to));
-  return rows.map((d) => ({ id: d.id, name: d.name, category: d.category, abv: num(d.abv), substitutes: d.substitutes ?? [], bottleMl: num(d.bottle_ml), onMoreToSip: sipOverride(d.on_more_to_sip), sellPrice: num(d.sell_price), ...(d.ingredient_costs ? { referencePrice: num(d.ingredient_costs.reference_price) } : {}) }));
+  const rows = await fetchAll<any>((from, to) => supabase.from("ingredients").select("id, name, category, abv, substitutes, bottle_ml, on_more_to_sip, sell_price, sip_menus, ingredient_costs(reference_price)").eq("organisation_id", organisationId).order("id").range(from, to));
+  return rows.map((d) => ({ id: d.id, name: d.name, category: d.category, abv: num(d.abv), substitutes: d.substitutes ?? [], bottleMl: num(d.bottle_ml), onMoreToSip: sipOverride(d.on_more_to_sip), sellPrice: num(d.sell_price), sipMenus: d.sip_menus ?? [], ...(d.ingredient_costs ? { referencePrice: num(d.ingredient_costs.reference_price) } : {}) }));
 }
 
 /** The recipe library's organisation (Six by Nico), found by name. Fails clearly when it isn't there rather than guessing. */
@@ -186,6 +186,8 @@ export const updateIngredientAs = async (ctx: AuthContext, d: { ingredientId: st
 };
 /** Super Admin only (the database checks): a shared definition's More to Sip override for its brand (true on, false off, null follow the category) and its selling price (null = none). */
 export const setMoreToSipAs = (ctx: AuthContext, d: { ingredientId: string; on: boolean | null; price: number | null }) => call<void>(ctx, "set_more_to_sip", { _id: d.ingredientId, _on: d.on, _price: d.price });
+/** Super Admin only (the database checks): the menus a shared definition is on for the More to Sip page's filters, per brand. */
+export const setMoreToSipMenusAs = (ctx: AuthContext, d: { ingredientId: string; menus: string[] }) => call<void>(ctx, "set_more_to_sip_menus", { _id: d.ingredientId, _menus: d.menus });
 /** Super Admin only. Renames a shared definition and the same-named one in every other organisation, and every recipe line, stock wine link, shelf and shopping entry using the old name, in one database transaction; refused as a whole if the new name exists in any of those organisations. Returns how many recipes changed. */
 export const renameIngredientAs = (ctx: AuthContext, d: { ingredientId: string; name: string }) => call<number>(ctx, "rename_ingredient", { _id: d.ingredientId, _name: d.name });
 

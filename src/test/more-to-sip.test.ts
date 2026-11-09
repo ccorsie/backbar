@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { customerFacingCategory, isCustomerDrink, moreToSip, sipCategory, type SipSource } from "@/lib/more-to-sip";
+import { customerFacingCategory, isCustomerDrink, moreToSip, sipCategory, sipFilter, sipMenuFilters, type SipSource } from "@/lib/more-to-sip";
 
 const row = (name: string, o: Partial<SipSource> = {}): SipSource =>
   ({ name, category: "Beer & Cider", onMoreToSip: null, sellPrice: null, qty: 5, minQty: null, removedAt: null, ...o });
@@ -7,7 +7,7 @@ const row = (name: string, o: Partial<SipSource> = {}): SipSource =>
 describe("More to Sip", () => {
   it("lists customer drinks the venue has: In stock or Running low, the Stock page's rule", () => {
     const g = moreToSip([row("Peroni", { qty: 12 }), row("Asahi", { qty: 1, minQty: 6 })]);
-    expect(g).toEqual([{ category: "Beer & Cider", items: [{ name: "Asahi", price: null }, { name: "Peroni", price: null }] }]);
+    expect(g).toEqual([{ category: "Beer & Cider", items: [{ name: "Asahi", price: null, menus: [] }, { name: "Peroni", price: null, menus: [] }] }]);
   });
   it("leaves out Out of stock, Not counted, removed, syrups and items set to Never", () => {
     expect(moreToSip([
@@ -16,7 +16,7 @@ describe("More to Sip", () => {
   });
   it("uses the selling price when one is set, never a guess", () => {
     const g = moreToSip([row("Peroni", { sellPrice: 5.5 }), row("Asahi")]);
-    expect(g[0]!.items).toEqual([{ name: "Asahi", price: null }, { name: "Peroni", price: 5.5 }]);
+    expect(g[0]!.items).toEqual([{ name: "Asahi", price: null, menus: [] }, { name: "Peroni", price: 5.5, menus: [] }]);
   });
   it("groups by category in name order and gives nothing but names and prices", () => {
     const g = moreToSip([row("Diet Coke", { category: "Mixers" }), row("Pinotage", { category: "Wine / Red" }), row("Peroni"), row("Water", { category: null })]);
@@ -48,5 +48,29 @@ describe("More to Sip", () => {
   it("turns a sub-category into a heading", () => {
     expect(sipCategory("Wine / Sparkling")).toBe("Wine · Sparkling");
     expect(sipCategory("  ")).toBe("Other");
+  });
+  describe("menu filters", () => {
+    const venueMenus = ["Classics", "American Murder Mystery", "Guilty Pleasures"];
+    const g = moreToSip([
+      row("Peroni", { sipMenus: ["Guilty Pleasures", "classics "] }), row("Asahi"), row("Pinotage", { category: "Wine / Red", sipMenus: ["Guilty Pleasures", "Not here"] }),
+      row("Out beer", { qty: 0, sipMenus: ["American Murder Mystery"] }),
+    ], venueMenus);
+    it("each item carries only this venue's menus it's assigned to, in the venue's order, matched ignoring case and spacing", () => {
+      expect(g.flatMap((x) => x.items.map((i) => [i.name, i.menus]))).toEqual([["Asahi", []], ["Peroni", ["Classics", "Guilty Pleasures"]], ["Pinotage", ["Guilty Pleasures"]]]);
+    });
+    it("a filter for each venue menu with a listed item, none for an empty one or one the venue doesn't have", () => {
+      expect(sipMenuFilters(g, venueMenus)).toEqual(["Classics", "Guilty Pleasures"]);
+      expect(sipMenuFilters(moreToSip([row("Asahi")], venueMenus), venueMenus)).toEqual([]);
+    });
+    it("All is every item; a menu is only its items, with empty categories dropped", () => {
+      expect(sipFilter(g, "")).toEqual(g);
+      expect(sipFilter(g, "Classics").flatMap((x) => x.items.map((i) => i.name))).toEqual(["Peroni"]);
+      expect(sipFilter(g, "Classics").map((x) => x.category)).toEqual(["Beer & Cider"]);
+      expect(sipFilter(g, "Guilty Pleasures").flatMap((x) => x.items.map((i) => i.name))).toEqual(["Peroni", "Pinotage"]);
+    });
+    it("a name listed twice keeps the menus of both", () => {
+      const twice = moreToSip([row("Peroni", { sipMenus: ["Classics"] }), row("peroni", { sipMenus: ["Guilty Pleasures"] })], venueMenus);
+      expect(twice[0]!.items).toEqual([{ name: "Peroni", price: null, menus: ["Classics", "Guilty Pleasures"] }]);
+    });
   });
 });

@@ -260,6 +260,13 @@
       "when": 1793700029000,
       "tag": "0038_more_to_sip_by_category",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1793700030000,
+      "tag": "0039_more_to_sip_menus",
+      "breakpoints": true
     }
   ]
 }
