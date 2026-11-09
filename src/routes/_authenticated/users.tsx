@@ -9,7 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { announceBarChange } from "@/lib/live";
 import { assignableRoles, can, canManageRole, roleLabel, ROLES, type Role } from "@/lib/permissions";
 import { createStaff, deleteUser, listUsers, setStaffRole } from "@/lib/users.functions";
-import { PASSWORD_ROLES_FOR_USER_ADMIN } from "@/lib/staff-rules";
+import { lastLoginText, PASSWORD_ROLES_FOR_USER_ADMIN } from "@/lib/staff-rules";
 
 export const Route = createFileRoute("/_authenticated/users")({
   head: () => meta("Accounts", "Add and manage your team's accounts."),
@@ -129,7 +129,7 @@ function Users() {
               <div className="min-w-0">
                 <p className="truncate">{u.email}</p>
                 <p className="text-xs text-muted-foreground">
-                  {uRole ? roleLabel[uRole] : "No role"}{u.lastSignIn ? ` · last in ${new Date(u.lastSignIn).toLocaleDateString("en-GB")}` : " · never signed in"}
+                  {uRole ? roleLabel[uRole] : "No role"}{isAdmin && ` · Last login: ${lastLoginText(u.lastSignIn)}`}
                 </p>
                 {anyVenue && !admin && uRole !== "user_admin" && !u.venueId && <p className="text-xs text-primary">Not linked to a venue: they can't see any menus yet.</p>}
               </div>

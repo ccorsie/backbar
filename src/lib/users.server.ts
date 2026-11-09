@@ -82,8 +82,25 @@ export async function listUsersAs(ctx: AuthContext) {
     email: u.email ?? "",
     role: roles?.find((r) => r.user_id === u.id)?.role ?? "none",
     venueId: members?.find((m) => m.user_id === u.id)?.venue_id ?? null,
-    lastSignIn: u.last_sign_in_at ?? null,
+    // Last successful login goes to the Super Admin only: nobody else receives it, whatever the page shows.
+    lastSignIn: actor.role === "admin" ? (u.last_sign_in_at ?? null) : null,
   }));
+}
+
+/**
+ * "Forgot password?" on the sign-in page: asks Supabase Auth to email a single-use, time-limited reset link leading to /set-password.
+ * Public, so it never says whether the email has an account: every outcome returns the same answer and failures are only logged.
+ * The link's site comes from the server allowlist (inviteRedirectBase), never the browser's origin. No password is read or returned.
+ */
+export async function requestPasswordResetAs(data: { email: string; origin: string }): Promise<{ ok: true }> {
+  try {
+    const redirectTo = `${inviteRedirectBase(data.origin, process.env["SITE_URL"])}/set-password`;
+    const { error } = await supabaseAdmin.auth.resetPasswordForEmail(data.email.trim(), { redirectTo });
+    if (error) console.error("[accounts] password reset email failed", { status: error.status, code: error.code });
+  } catch (e) {
+    console.error("[accounts] password reset email failed", { message: (e as Error).message });
+  }
+  return { ok: true };
 }
 
 export async function createStaffAs(ctx: AuthContext, data: CreateStaffInput) {

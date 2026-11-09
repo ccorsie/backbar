@@ -10,7 +10,16 @@ export const listUsers = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => (await import("./users.server")).listUsersAs(context));
 
-export const createStaff = createServerFn({ method: "POST" })
+/** Public (no session): the sign-in page's "Forgot password?". Always answers the same, so it never reveals whether an email has an account. */
+export const requestPasswordReset = createServerFn({ method: "POST" })
+  .inputValidator((d: { email: string; origin: string }) => {
+    if (typeof d?.email !== "string" || d.email.length > 320 || !/^\S+@\S+\.\S+$/.test(d.email)) throw new Error("Enter a valid email.");
+    if (typeof d.origin !== "string" || !/^https?:\/\/[^/\s]+$/.test(d.origin)) throw new Error("Invalid site address.");
+    return { email: d.email, origin: d.origin };
+  })
+  .handler(async ({ data }) => (await import("./users.server")).requestPasswordResetAs(data));
+
+export const createStaff =createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: CreateStaffInput) => {
     if (!/^\S+@\S+\.\S+$/.test(d.email)) throw new Error("Enter a valid email.");

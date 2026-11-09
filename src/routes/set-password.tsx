@@ -35,7 +35,7 @@ function SetPassword() {
         <p className="label text-primary">Back Bar</p>
         <h1 className="font-display text-3xl">Choose your password</h1>
         {ready === false ? (
-          <p className="text-sm text-muted-foreground">This link has expired or was already used. Ask the bar admin to send a new invite.</p>
+          <p className="text-sm text-muted-foreground">This link has expired or was already used. Use "Forgot password?" on the sign-in page for a new one, or ask the bar admin to send a new invite.</p>
         ) : (
           <>
             <input className="field w-full" type="password" required minLength={6} placeholder="New password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />

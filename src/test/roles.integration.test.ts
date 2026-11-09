@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Role } from "@/lib/permissions";
 import { replaceRole } from "@/lib/staff-rules";
-import { createStaffAs, deleteUserAs, listUsersAs, setStaffRoleAs, setStaffVenueAs, type AuthContext } from "@/lib/users.server";
+import { createStaffAs, deleteUserAs, listUsersAs, requestPasswordResetAs, setStaffRoleAs, setStaffVenueAs, type AuthContext } from "@/lib/users.server";
 import { getOrdersAs, reviewRequestLineAs } from "@/lib/purchasing.server";
 import { addLibraryIngredientsAs, getCatalogueAs, getIngredientsAs, getOverviewAs, importLibraryAs } from "@/lib/inventory.server";
 import { publicMenu, publicMoreToSip, submitRequestAs, venueBarFor } from "@/lib/venues.server";
@@ -493,6 +493,31 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
       it("as a Super Admin returns every venue", async () => {
         const rows = await listUsersAs(await as("admin"));
         for (const a of testAccounts) expect(rows.find((r) => r.id === ids.get(a.key))?.role, a.key).toBe(a.role);
+      });
+      it("gives last login to the Super Admin only", async () => {
+        // Every test account signed in during beforeAll, so each has a last login.
+        const admin = await listUsersAs(await as("admin"));
+        expect(typeof admin.find((r) => r.id === ids.get("bartender1"))?.lastSignIn).toBe("string");
+        for (const k of ["useradmin", "manager1"]) {
+          const rows = await listUsersAs(await as(k));
+          expect(rows.length, k).toBeGreaterThan(0);
+          expect(rows.every((r) => r.lastSignIn === null), k).toBe(true);
+        }
+      });
+    });
+
+    describe("forgot password", () => {
+      it("answers the same for a known and an unknown email, with the allowlisted /set-password link", async () => {
+        const send = vi.spyOn(supabaseAdmin.auth, "resetPasswordForEmail").mockImplementation(async (to) =>
+          to === accountEmail("bartender1") ? { data: {}, error: null } : ({ data: null, error: { status: 400, code: "x", message: "no such user" } } as never));
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        try {
+          expect(await requestPasswordResetAs({ email: accountEmail("bartender1"), origin: "https://evil.example" })).toEqual({ ok: true });
+          expect(await requestPasswordResetAs({ email: `${TMP}nobody@test.invalid`, origin: "https://evil.example" })).toEqual({ ok: true });
+          expect(send).toHaveBeenCalledWith(accountEmail("bartender1"), { redirectTo: `${(process.env["SITE_URL"] || "https://backbar.uk").replace(/\/+$/, "")}/set-password` });
+        } finally {
+          send.mockRestore(); log.mockRestore();
+        }
       });
     });
 

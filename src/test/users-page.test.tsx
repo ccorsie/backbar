@@ -37,6 +37,25 @@ describe("Accounts page", () => {
     expect(emails).toEqual(["sa@test", "ua@test", "vm@test", "bar@test"]);
   });
 
+  it("a Super Admin sees each account's last login date and time, or Never", async () => {
+    fns.listUsers.mockResolvedValue([{ ...person("bar", "bartender", "v1"), lastSignIn: "2026-11-08T14:32:00Z" }, person("vm", "venue_manager", "v1")]);
+    show();
+    expect(await screen.findByText("Bartender · Last login: 8 Nov 2026, 14:32")).toBeInTheDocument();
+    expect(screen.getByText("Venue Manager · Last login: Never")).toBeInTheDocument();
+  });
+
+  it.each(["user_admin", "venue_manager"])("a %s sees no last login at all", async (role) => {
+    Object.assign(context, { role, isAdmin: false });
+    try {
+      fns.listUsers.mockResolvedValue([{ ...person("bar", "bartender", "v1"), lastSignIn: "2026-11-08T14:32:00Z" }]);
+      show();
+      await screen.findByText("bar@test");
+      expect(screen.queryByText(/Last login|Never|last in|never signed in/)).not.toBeInTheDocument();
+    } finally {
+      Object.assign(context, { role: "admin", isAdmin: true });
+    }
+  });
+
   it("a Super Admin can give User Admin, listed directly under Super Admin's level", async () => {
     show();
     const role = await screen.findByRole("combobox", { name: "Role" });

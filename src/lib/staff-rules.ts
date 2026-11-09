@@ -48,6 +48,13 @@ export function inviteRedirectBase(origin: string, siteUrl?: string): string {
   return allowed.includes(origin) ? origin : allowed[0]!;
 }
 
+/** An account's last successful login for the Accounts page (Super Admin only): date and time in UK time, or "Never". */
+export function lastLoginText(lastSignIn: string | null | undefined): string {
+  const at = lastSignIn ? new Date(lastSignIn) : null;
+  if (!at || Number.isNaN(at.getTime())) return "Never";
+  return at.toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
 /** Minimal slice of a Supabase client that replaceRole needs. */
 type RolesDb = { from: (t: "user_roles") => any };
 
