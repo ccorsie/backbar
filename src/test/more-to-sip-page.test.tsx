@@ -56,10 +56,16 @@ describe("More to Sip page", () => {
     expect(screen.getAllByRole("listitem").map((li) => li.firstChild!.textContent)).toEqual(["Asahi", "Peroni", "Pinotage"]);
   });
 
-  it("has no pills when no drink is assigned to a menu", () => {
-    h.page = { venue: "Test Venue", currency: "£", menus: [], groups } satisfies Page;
+  it("is one selector: All and every menu the venue has, even one with no drink assigned yet, which says so", async () => {
+    h.page = { venue: "Test Venue", currency: "£", menus: ["Classics", "Guilty Pleasures", "Christmas"], groups } satisfies Page;
     render(<Sip />);
-    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("navigation")).toHaveLength(1);
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("navigation")).getAllByRole("button").map((b) => b.textContent)).toEqual(["All", "Classics", "Guilty Pleasures", "Christmas"]);
+    await act(async () => screen.getByRole("button", { name: "Christmas" }).click());
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+    expect(screen.getByText(/No drinks on the Christmas menu right now/)).toBeInTheDocument();
+    await act(async () => screen.getByRole("button", { name: "All" }).click());
     expect(screen.getAllByRole("listitem")).toHaveLength(3);
   });
 

@@ -87,10 +87,6 @@ export function moreToSip(rows: readonly SipSource[], venueMenus: readonly strin
   return [...groups].sort(([a], [b]) => byName(a, b)).map(([category, items]) => ({ category, items: [...items.values()].sort((a, b) => byName(a.name, b.name)) }));
 }
 
-/** The menu filters after All: the venue's menus (in its order) with at least one listed item. A menu with none gets no filter. */
-export const sipMenuFilters = (groups: readonly SipGroup[], venueMenus: readonly string[]) =>
-  venueMenus.filter((m) => groups.some((g) => g.items.some((i) => i.menus.includes(m))));
-
 /** The groups under one filter: "" (All) is every item; a menu is the items on it, empty categories dropped. */
 export const sipFilter = (groups: readonly SipGroup[], menu: string): SipGroup[] =>
   !menu ? [...groups] : groups.map((g) => ({ ...g, items: g.items.filter((i) => i.menus.includes(menu)) })).filter((g) => g.items.length);

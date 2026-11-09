@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { customerFacingCategory, isCustomerDrink, moreToSip, NO_SIP_EDITS, readSipEdits, sipAddHere, sipCategory, sipEditorItems, sipFilter, sipMenuFilters, sipRemoveHere, type SipSource } from "@/lib/more-to-sip";
+import { customerFacingCategory, isCustomerDrink, moreToSip, NO_SIP_EDITS, readSipEdits, sipAddHere, sipCategory, sipEditorItems, sipFilter, sipRemoveHere, type SipSource } from "@/lib/more-to-sip";
 
 const row = (name: string, o: Partial<SipSource> = {}): SipSource =>
   ({ name, category: "Beer & Cider", onMoreToSip: null, sellPrice: null, qty: 5, minQty: null, removedAt: null, ...o });
@@ -57,10 +57,6 @@ describe("More to Sip", () => {
     ], venueMenus);
     it("each item carries only this venue's menus it's assigned to, in the venue's order, matched ignoring case and spacing", () => {
       expect(g.flatMap((x) => x.items.map((i) => [i.name, i.menus]))).toEqual([["Asahi", []], ["Peroni", ["Classics", "Guilty Pleasures"]], ["Pinotage", ["Guilty Pleasures"]]]);
-    });
-    it("a filter for each venue menu with a listed item, none for an empty one or one the venue doesn't have", () => {
-      expect(sipMenuFilters(g, venueMenus)).toEqual(["Classics", "Guilty Pleasures"]);
-      expect(sipMenuFilters(moreToSip([row("Asahi")], venueMenus), venueMenus)).toEqual([]);
     });
     it("All is every item; a menu is only its items, with empty categories dropped", () => {
       expect(sipFilter(g, "")).toEqual(g);

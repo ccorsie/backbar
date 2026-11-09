@@ -1007,8 +1007,9 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         const m = await publicMoreToSip(await tokenOf("one"));
         expect(Object.keys(m!).sort()).toEqual(["currency", "groups", "menus", "venue"]);
         for (const g of m!.groups) for (const i of g.items) expect(Object.keys(i).sort()).toEqual(["menus", "name", "price"]);
-        // Nothing in the seed is assigned to a menu, so there are no menu filters.
-        expect(m!.menus).toEqual([]);
+        // The filters are every menu the venue has switched on, assigned drinks or not.
+        expect(m!.menus.every((x) => typeof x === "string")).toBe(true);
+        expect((await publicMenu(await tokenOf("one")))!.sections).toEqual(expect.arrayContaining(m!.menus));
         expect((await publicMenu(await tokenOf("one")))!.hasMoreToSip).toBe(m!.groups.length > 0);
         const json = JSON.stringify(m);
         for (const s of [...PUBLIC_MENU_FORBIDDEN, TEST_TWO_ITEM.name]) expect(json).not.toContain(s);

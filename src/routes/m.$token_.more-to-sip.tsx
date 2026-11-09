@@ -48,7 +48,7 @@ function MoreToSipPage() {
   const [menu, setMenu] = useState("");
   useLiveRefresh();
   if (!m) return <Unavailable />;
-  // A chosen menu that has since lost its last drink (stock changed on refresh) falls back to All rather than an empty list.
+  // A chosen menu the venue has since switched off falls back to All.
   const chosen = m.menus.includes(menu) ? menu : "";
   const groups = sipFilter(m.groups, chosen);
   return (
@@ -61,7 +61,7 @@ function MoreToSipPage() {
         <h1 className="mt-2 font-display text-5xl">More to Sip</h1>
         <p className="mt-2 text-muted-foreground">{m.venue}</p>
       </header>
-      {/* The cocktail page's menu filters: All, then each of the venue's menus that has a drink here. All is every item; a menu, the items assigned to it. */}
+      {/* The one menu selector, the cocktail page's pills: All, then every menu the venue has switched on. All is every eligible drink; a menu, those assigned to it. */}
       {m.menus.length > 0 && (
         <nav className="mt-6 flex flex-wrap justify-center gap-2">
           <button className={`chip ${chosen === "" ? "chip-on" : ""}`} onClick={() => setMenu("")}>All</button>
@@ -83,6 +83,7 @@ function MoreToSipPage() {
           </section>
         ))}
         {m.groups.length === 0 && <p className="text-center text-muted-foreground">Nothing else is available right now. Please ask a member of staff.</p>}
+        {m.groups.length > 0 && groups.length === 0 && <p className="text-center text-muted-foreground">No drinks on the {chosen} menu right now. Choose All to see everything available.</p>}
       </div>
     </main>
   );

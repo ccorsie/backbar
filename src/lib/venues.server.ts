@@ -1,7 +1,7 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { fromDocument, type State } from "./store";
 import { loadInventory, num } from "./inventory.server";
-import { moreToSip, readSipEdits, sipMenuFilters, type SipGroup, type VenueSipEdits } from "./more-to-sip";
+import { moreToSip, readSipEdits, type SipGroup, type VenueSipEdits } from "./more-to-sip";
 import { readEdits } from "./venue-menu";
 import { id, mapInventoryError, text } from "./inventory";
 import { can, type Role } from "./permissions";
@@ -58,7 +58,7 @@ export async function publicMenu(token: string) {
 }
 
 /** The public More to Sip page behind the same token: what the venue has in stock now (moreToSip), names, selling prices and the venue menus each is on only.
- *  menus: the filters after All, the venue's menus with at least one listed item. */
+ *  menus: the filters after All, every menu the venue has switched on (the bar's order), whether or not a drink is assigned to it yet. */
 export async function publicMoreToSip(token: string) {
   const v = await publicVenue(token);
   if (!v) return null;
@@ -66,7 +66,7 @@ export async function publicMoreToSip(token: string) {
   // The venue's menus as the cocktail page orders them (venueView: the bar's menu order, only those switched on here).
   const venueMenus = s.sections.filter((m) => v.menus.includes(m));
   const groups = await venueMoreToSip(v.id, venueMenus, readSipEdits(v.sip_removed, v.sip_added));
-  return { venue: v.name, currency: s.currency, menus: sipMenuFilters(groups, venueMenus), groups };
+  return { venue: v.name, currency: s.currency, menus: venueMenus, groups };
 }
 
 /** A venue's More to Sip list from its own active stock rows and the shared definitions' category, override and selling price (moreToSip decides). Never the
