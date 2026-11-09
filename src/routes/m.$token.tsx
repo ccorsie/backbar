@@ -102,7 +102,8 @@ function CustomerMenu() {
                   {c.drinks.map(({ d, alts }) => (
                     <li key={d.id} className="panel p-3">
                       <div className="flex gap-4">
-                        <CocktailImage c={d} src={d.imageUrl ?? null} className="h-24 w-24 shrink-0" />
+                        {/* Only a drink with a photo has an image block; one without lets its text use the card's full width. */}
+                        <CocktailImage c={d} src={d.imageUrl ?? null} placeholder={false} className="h-24 w-24 shrink-0" />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-baseline justify-between gap-3">
                             <h4 className="font-display text-2xl">{d.name}</h4>

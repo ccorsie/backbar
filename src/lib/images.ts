@@ -35,13 +35,15 @@ function sign(path: string) {
 }
 
 /** Image link for a cocktail: the server-provided one for venues, or a signed link for the admin. */
-export function useCocktailImage(c: Pick<Cocktail, "image" | "imageUrl">) {
-  const [url, setUrl] = useState<string | null>(c.imageUrl ?? null);
+export function useCocktailImage(c: Pick<Cocktail, "image" | "imageUrl">): string | null | undefined {
+  // undefined while a stored photo's link is being signed; null when there's no photo or it couldn't be signed.
+  const [url, setUrl] = useState<string | null | undefined>(c.imageUrl ?? (c.image ? undefined : null));
   useEffect(() => {
     if (c.imageUrl) { setUrl(c.imageUrl); return; }
     if (!c.image) { setUrl(null); return; }
     let live = true;
-    sign(c.image).then((u) => live && setUrl(u));
+    setUrl(undefined);
+    sign(c.image).then((u) => live && setUrl(u), () => live && setUrl(null));
     return () => { live = false; };
   }, [c.image, c.imageUrl]);
   return url;

@@ -50,7 +50,7 @@ function Detail() {
     <main className="mx-auto max-w-4xl px-5 py-10">
       <Link to="/cocktails" className="no-print text-sm text-muted-foreground hover:text-primary">← All cocktails</Link>
       <div className="mt-4 flex flex-wrap items-start justify-between gap-4">
-        <CocktailImage c={c} className="aspect-square w-full max-w-56" />
+        <CocktailImage c={c} placeholder={false} className="aspect-square w-full max-w-56" />
         <div className="flex-1">
           <h1 className="font-display text-5xl md:text-6xl">{c.name}</h1>
           <p className="label mt-2">{[onMenu ? `${menusOf(c).join(", ")} ${menusOf(c).length > 1 ? "menus" : "menu"}` : "Not on your menu", c.method, c.glass, c.tags.join(", ")].filter(Boolean).join(" · ")}</p>
