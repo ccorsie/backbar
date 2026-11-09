@@ -3,7 +3,7 @@ import { fromDocument, type State } from "./store";
 import { loadInventory, num } from "./inventory.server";
 import { moreToSip, readSipEdits, type SipGroup, type VenueSipEdits } from "./more-to-sip";
 import { readEdits } from "./venue-menu";
-import { readRecipe, withFavourites, type Favourite } from "./favourites";
+import { favouriteMenus, readRecipe, withFavourites, type Favourite } from "./favourites";
 import { id, mapInventoryError, text } from "./inventory";
 import { can, type Role } from "./permissions";
 import type { AuthContext } from "./users.server";
@@ -38,9 +38,9 @@ export async function approvedFavourites(venueId: string): Promise<Pick<Favourit
 /** A venue's view: bar_state for recipes, and its own inventory records (read through the caller's client, so row-level security decides costs) for ingredients and stock. */
 async function viewFor(ctx: AuthContext, role: Role, venue: Venue, costs: boolean): Promise<State> {
   const [bar, inv, favs] = await Promise.all([loadState(), loadInventory(ctx.supabase, role, venue.id), approvedFavourites(venue.id)]);
-  // This venue's own approved Bartenders' Favourites join its drinks here only (on Classics), never the bar's list.
+  // This venue's own approved Bartenders' Favourites join its drinks here only, in their own section after its menus, never the bar's list.
   const s = withFavourites(bar, favs);
-  return venueView({ ...s, ingredients: inv.ingredients }, venue.menus, venue, { costs, stock: inv.stock, organisationId: venue.organisation_id, edits: editsOf(venue) });
+  return venueView({ ...s, ingredients: inv.ingredients }, favouriteMenus(venue.menus, favs), venue, { costs, stock: inv.stock, organisationId: venue.organisation_id, edits: editsOf(venue) });
 }
 
 /** Swap private photo paths for signed links (valid a day) so venues and customers can load them. */
@@ -64,7 +64,7 @@ export async function publicMenu(token: string) {
   const v = await publicVenue(token);
   if (!v) return null;
   const [bar, sip, favs] = await Promise.all([loadState(), venueMoreToSip(v.id, [], readSipEdits(v.sip_removed, v.sip_added)), approvedFavourites(v.id)]);
-  const m = customerMenu(withFavourites(bar, favs), v.menus, v.organisation_id, editsOf(v));
+  const m = customerMenu(withFavourites(bar, favs), favouriteMenus(v.menus, favs), v.organisation_id, editsOf(v));
   return { venue: v.name, sections: m.sections, currency: m.currency, menuPrices: m.menuPrices, drinks: await signImages(m.drinks), hasMoreToSip: sip.length > 0 };
 }
 

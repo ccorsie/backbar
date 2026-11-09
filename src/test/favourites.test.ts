@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Cocktail } from "@/lib/cocktails";
-import { byVenue, cleanFavourite, favouriteCocktail, readRecipe, withFavourites, type Favourite } from "@/lib/favourites";
+import { byVenue, cleanFavourite, favouriteCocktail, favouriteMenus, FAVOURITES_MENU, readRecipe, withFavourites, type Favourite } from "@/lib/favourites";
 import { initialState, normalize } from "@/lib/store";
 import { customerMenu, venueView } from "@/lib/venue";
 
 const recipe = { glass: "Coupe", method: "Shake", garnish: "Lemon twist", steps: "Shake hard", ingredients: [{ name: "Gin", amount: 50, unit: "ml" as const }, { name: "Lime Juice", amount: 20, unit: "ml" as const }] };
 const fav = (p: Partial<Favourite>): Favourite => ({
   id: "f1", venueId: "abz", venueName: "Six by Nico Aberdeen", name: "Bramble Twist", createdBy: "Sam", recipe, note: null, status: "approved",
-  requesterEmail: "m@sbn.test", requesterRole: "venue_manager", createdAt: "2026-11-09T10:00:00Z", reviewerEmail: "hq@sbn.test", reviewedAt: "2026-11-09T11:00:00Z", reviewNote: null, ...p,
+  requesterEmail: "m@sbn.test", requesterRole: "venue_manager", createdAt: "2026-11-09T10:00:00Z", reviewerEmail: "hq@sbn.test", reviewedAt: "2026-11-09T11:00:00Z", reviewNote: null, addedDirectly: false, ...p,
 });
 const negroni: Cocktail = { id: "negroni", name: "Negroni", glass: "Rocks", method: "Stir", tags: [], ingredients: [{ name: "Gin", amount: 30, unit: "ml" }], steps: "", section: "Classics" };
 const bar = normalize({ ...initialState, cocktails: [negroni], sections: ["Classics"] });
@@ -34,23 +34,34 @@ describe("submitting", () => {
   });
 });
 
-describe("an approved favourite is on its own venue's Classics only", () => {
-  it("becomes a Classics drink credited to its creator, with an id that can't clash", () => {
-    expect(favouriteCocktail(fav({}))).toMatchObject({ id: "fav-f1", name: "Bramble Twist", section: "Classics", garnish: "Lemon twist", source: "Bartenders' Favourite, created by Sam" });
+describe("a venue's favourites are its own Bartenders' Favourites section", () => {
+  // What venues.server.ts does for one venue: its favourites join its drinks and its menus (withFavourites, favouriteMenus).
+  const at = (favs: Favourite[], menus: string[]) => customerMenu(withFavourites(bar, favs), favouriteMenus(menus, favs), "org-sbn");
+  it("becomes a drink in that section, credited to its creator, with an id that can't clash", () => {
+    expect(favouriteCocktail(fav({}))).toMatchObject({ id: "fav-f1", name: "Bramble Twist", section: FAVOURITES_MENU, garnish: "Lemon twist", source: "Bartenders' Favourite, created by Sam" });
   });
-  it("only approved ones join the venue's drinks", () => {
+  it("only approved ones join the venue's drinks, and the section only exists once there is one", () => {
     const s = withFavourites(bar, [fav({}), fav({ id: "f2", name: "Waiting", status: "pending" }), fav({ id: "f3", name: "No", status: "rejected" })]);
     expect(s.cocktails.map((c) => c.name)).toEqual(["Negroni", "Bramble Twist"]);
+    expect(s.sections).toEqual(["Classics", FAVOURITES_MENU]);
+    expect(withFavourites(bar, [fav({ status: "pending" })])).toBe(bar);
+    expect(favouriteMenus(["Classics"], [fav({ status: "rejected" })])).toEqual(["Classics"]);
     expect(bar.cocktails.map((c) => c.name)).toEqual(["Negroni"]);
   });
-  it("its venue's staff view and QR menu list it on Classics; another venue's don't", () => {
-    const own = withFavourites(bar, [fav({})]);
-    expect(venueView(own, ["Classics"], undefined, { organisationId: "org-sbn" }).cocktails.map((c) => c.id)).toContain("fav-f1");
-    expect(customerMenu(own, ["Classics"], "org-sbn").drinks.find((d) => d.id === "fav-f1")?.section).toBe("Classics");
+  it("the QR menu lists it in its own section after the venue's menus; another venue's QR menu doesn't", () => {
+    const m = at([fav({}), fav({ id: "f9", name: "Added By HQ", addedDirectly: true })], ["Classics"]);
+    expect(m.sections).toEqual(["Classics", FAVOURITES_MENU]);
+    expect(m.drinks.filter((d) => d.section === FAVOURITES_MENU).map((d) => d.name)).toEqual(["Bramble Twist", "Added By HQ"]);
+    expect(m.drinks.filter((d) => d.section === "Classics").map((d) => d.name)).toEqual(["Negroni"]);
     expect(customerMenu(bar, ["Classics"], "org-sbn").drinks.map((d) => d.id)).not.toContain("fav-f1");
   });
-  it("needs Classics switched on at the venue to show", () => {
-    expect(customerMenu(withFavourites(bar, [fav({})]), ["Guilty Pleasures"], "org-sbn").drinks).toEqual([]);
+  it("shows whichever menus the venue has switched on, even none", () => {
+    expect(at([fav({})], []).drinks.map((d) => [d.section, d.name])).toEqual([[FAVOURITES_MENU, "Bramble Twist"]]);
+  });
+  it("its staff screens list it too, under the same section", () => {
+    const v = venueView(withFavourites(bar, [fav({})]), favouriteMenus(["Classics"], [fav({})]), undefined, { organisationId: "org-sbn" });
+    expect(v.cocktails.find((c) => c.id === "fav-f1")?.section).toBe(FAVOURITES_MENU);
+    expect(v.sections).toEqual(["Classics", FAVOURITES_MENU]);
   });
 });
 

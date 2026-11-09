@@ -25,3 +25,9 @@ export const reviewFavourite = createServerFn({ method: "POST" })
     return { submissionId: id(d.submissionId, "submission"), approve: d.approve, note: d.note };
   })
   .handler(async ({ data, context }) => (await import("./favourites.server")).reviewFavouriteAs(context, data));
+
+/** Head office adds a cocktail straight to the venue it chose. */
+export const addFavourite = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: FavouriteInput & { venueId: string }) => ({ ...cleanFavourite(d), venueId: id(d?.venueId, "venue") }))
+  .handler(async ({ data, context }) => (await import("./favourites.server")).addFavouriteAs(context, data));

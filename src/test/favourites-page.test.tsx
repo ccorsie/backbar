@@ -9,15 +9,16 @@ const h = vi.hoisted(() => ({
   role: "user_admin",
   page: { headOffice: true, venues: [] } as FavouritesPage,
   submit: vi.fn(async () => "new"),
+  add: vi.fn(async () => "added"),
   review: vi.fn(async () => undefined),
   success: vi.fn(),
   ping: vi.fn(),
 }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
-vi.mock("@/lib/favourites.functions", () => ({ getFavourites: "list", submitFavourite: "submit", reviewFavourite: "review" }));
+vi.mock("@/lib/favourites.functions", () => ({ getFavourites: "list", submitFavourite: "submit", reviewFavourite: "review", addFavourite: "add" }));
 vi.mock("@tanstack/react-start", async (real) => ({
   ...(await real<typeof import("@tanstack/react-start")>()),
-  useServerFn: (fn: string) => (fn === "list" ? async () => h.page : fn === "submit" ? h.submit : h.review),
+  useServerFn: (fn: string) => (fn === "list" ? async () => h.page : fn === "submit" ? h.submit : fn === "add" ? h.add : h.review),
 }));
 vi.mock("@tanstack/react-router", async (real) => ({
   ...(await real<typeof import("@tanstack/react-router")>()),
@@ -26,6 +27,12 @@ vi.mock("@tanstack/react-router", async (real) => ({
 }));
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { success: h.success, error: vi.fn() }) }));
 vi.mock("@/lib/live", () => ({ announceBarChange: h.ping }));
+// Head office's own bar: the cocktail list the "Start from" choice copies from.
+const negroni = vi.hoisted(() => ({ id: "negroni", name: "Negroni", glass: "Rocks", method: "Stir", tags: [], garnish: "Orange peel", steps: "Stir", section: "Classics", ingredients: [{ name: "Gin", amount: 30, unit: "ml" }, { name: "Campari", amount: 30, unit: "ml" }] }));
+vi.mock("@/lib/store", async (real) => {
+  const m = await real<typeof import("@/lib/store")>();
+  return { ...m, useStore: () => ({ ...m.initialState, cocktails: [negroni], ingredients: [] }) };
+});
 
 import { Route } from "@/routes/_authenticated/favourites";
 
@@ -34,7 +41,7 @@ const wrap = () => render(<QueryClientProvider client={new QueryClient({ default
 const recipe = { glass: "Coupe", method: "Shake", garnish: "Lemon twist", steps: "Shake hard", ingredients: [{ name: "Gin", amount: 50, unit: "ml" as const }] };
 const fav = (p: Partial<Favourite>): Favourite => ({
   id: "f1", venueId: "abz", venueName: "Six by Nico Aberdeen", name: "Bramble Twist", createdBy: "Sam", recipe, note: "Our best seller", status: "pending",
-  requesterEmail: "manager@sbn.test", requesterRole: "venue_manager", createdAt: "2026-11-09T10:00:00Z", reviewerEmail: null, reviewedAt: null, reviewNote: null, ...p,
+  requesterEmail: "manager@sbn.test", requesterRole: "venue_manager", createdAt: "2026-11-09T10:00:00Z", reviewerEmail: null, reviewedAt: null, reviewNote: null, addedDirectly: false, ...p,
 });
 const abz = { id: "abz", name: "Six by Nico Aberdeen" };
 const sw = { id: "sw", name: "Somewhere Byres Road" };
@@ -44,7 +51,8 @@ describe("Bartenders' Favourites for head office", () => {
     vi.clearAllMocks();
     h.role = "user_admin";
     h.page = { headOffice: true, venues: [
-      { venue: abz, rows: [fav({}), fav({ id: "f2", name: "Old Pal Remix", status: "approved", reviewedAt: "2026-11-08T10:00:00Z", reviewerEmail: "hq@sbn.test" }), fav({ id: "f3", name: "Nope", status: "rejected", reviewedAt: "2026-11-07T10:00:00Z", reviewNote: "Too sweet" })] },
+      { venue: abz, rows: [fav({}), fav({ id: "f2", name: "Old Pal Remix", status: "approved", reviewedAt: "2026-11-08T10:00:00Z", reviewerEmail: "hq@sbn.test" }), fav({ id: "f3", name: "Nope", status: "rejected", reviewedAt: "2026-11-07T10:00:00Z", reviewNote: "Too sweet" }),
+        fav({ id: "f4", name: "HQ Special", status: "approved", addedDirectly: true, requesterEmail: "hq@sbn.test", requesterRole: "user_admin", reviewedAt: "2026-11-09T09:00:00Z", reviewerEmail: "hq@sbn.test" })] },
       { venue: sw, rows: [] },
     ] };
   });
@@ -56,13 +64,14 @@ describe("Bartenders' Favourites for head office", () => {
     expect(s.getByText("Bramble Twist")).toBeInTheDocument();
     expect(s.getAllByText("Sam").length).toBeGreaterThan(0);
     expect(s.getAllByText(/Submitted by manager@sbn.test \(Venue Manager\)/).length).toBe(3);
+    expect(s.getByText(/Added by head office: hq@sbn.test \(User Admin\)/)).toBeInTheDocument();
     expect(s.getAllByText("Gin").length).toBeGreaterThan(0);
     expect(s.getByText("Old Pal Remix")).toBeInTheDocument();
     expect(s.getByText(/Rejected by head office.*Too sweet/)).toBeInTheDocument();
     // Venues with nothing submitted are hidden until the box is unticked.
     expect(screen.queryByRole("region", { name: "Somewhere Byres Road" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText("Only venues with submissions"));
-    expect(within(screen.getByRole("region", { name: "Somewhere Byres Road" })).getByText("No submissions yet.")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Only venues with favourites"));
+    expect(within(screen.getByRole("region", { name: "Somewhere Byres Road" })).getByText("No favourites yet.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "+ Submit a cocktail" })).not.toBeInTheDocument();
   });
 
@@ -70,7 +79,7 @@ describe("Bartenders' Favourites for head office", () => {
     wrap();
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
     await waitFor(() => expect(h.review).toHaveBeenCalledWith({ data: { submissionId: "f1", approve: true } }));
-    expect(h.success).toHaveBeenCalledWith("Bramble Twist is on Six by Nico Aberdeen's Classics menu", { description: "Only that venue's menu and QR menu show it." });
+    expect(h.success).toHaveBeenCalledWith("Bramble Twist is in Six by Nico Aberdeen's Bartenders' Favourites", { description: "Only that venue's page and QR menu show it." });
     expect(h.ping).toHaveBeenCalled();
   });
 
@@ -80,6 +89,44 @@ describe("Bartenders' Favourites for head office", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reject" }));
     await waitFor(() => expect(h.review).toHaveBeenCalledWith({ data: { submissionId: "f1", approve: false, note: "Try less sugar" } }));
     expect(screen.getAllByRole("button", { name: "Approve" })).toHaveLength(1);
+  });
+});
+
+describe("head office adds straight to a venue", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.role = "admin";
+    h.page = { headOffice: true, venues: [{ venue: abz, rows: [] }, { venue: sw, rows: [] }] };
+  });
+
+  it("chooses the venue, starts from a cocktail in the list, and adds it", async () => {
+    wrap();
+    // The venue list comes from the page's own read; wait for it.
+    await screen.findByText("No venue has any favourites yet.");
+    fireEvent.click(screen.getByRole("button", { name: "+ Add to a venue" }));
+    const add = screen.getByRole("button", { name: "Add to venue" });
+    fireEvent.change(screen.getByLabelText("Start from a cocktail (optional)"), { target: { value: "negroni" } });
+    expect(screen.getByLabelText("Cocktail name")).toHaveValue("Negroni");
+    expect(screen.getByLabelText("Ingredient 2")).toHaveValue("Campari");
+    fireEvent.change(screen.getByLabelText("Created by (bartender)"), { target: { value: "Head office" } });
+    // No venue chosen yet: nothing can be added.
+    expect(add).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Venue"), { target: { value: "sw" } });
+    fireEvent.click(add);
+    await waitFor(() => expect(h.add).toHaveBeenCalled());
+    const sent = (h.add.mock.calls[0] as unknown as [{ data: { venueId: string; name: string; createdBy: string; recipe: { garnish: string; ingredients: { name: string }[] } } }])[0].data;
+    expect([sent.venueId, sent.name, sent.createdBy, sent.recipe.garnish, sent.recipe.ingredients.map((i) => i.name)]).toEqual(["sw", "Negroni", "Head office", "Orange peel", ["Gin", "Campari"]]);
+    expect(h.success).toHaveBeenCalledWith("Negroni added to Somewhere Byres Road's Bartenders' Favourites", { description: "Its page and QR menu show it now; no other venue's do." });
+    expect(h.ping).toHaveBeenCalled();
+    expect(h.submit).not.toHaveBeenCalled();
+  });
+
+  it("isn't offered to a Venue Manager", async () => {
+    h.role = "venue_manager";
+    h.page = { headOffice: false, venues: [{ venue: abz, rows: [] }] };
+    wrap();
+    expect(await screen.findByRole("button", { name: "+ Submit a cocktail" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "+ Add to a venue" })).not.toBeInTheDocument();
   });
 });
 

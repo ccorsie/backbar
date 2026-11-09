@@ -1,10 +1,11 @@
 import type { Cocktail, RecipeIngredient, Unit } from "./cocktails";
-import { CLASSICS } from "./prices";
 import type { State } from "./store";
 
-// Bartenders' Favourites (migration 0045): a cocktail a venue's bartenders created, submitted by the Venue Manager or Supervisor for that venue's own
-// menu and approved or rejected by head office. An approved one is served on that venue's Classics only: the server adds it to that venue's drinks
-// (withFavourites) before venueView and customerMenu, so it never enters bar_state, the bar's cocktail list or any other venue. Pure.
+// Bartenders' Favourites (migrations 0045, 0046): one venue's own collection of cocktails. A Venue Manager or Supervisor submits one their bartenders
+// created and head office approves or rejects it; head office can also add one straight to a venue (added directly, approved at once). The approved
+// ones are listed in that venue's own Bartenders' Favourites section (FAVOURITES_MENU) on its staff screens and QR menu: the server adds them to that
+// venue's drinks and menus (withFavourites, favouriteMenus) before venueView and customerMenu, so they never enter bar_state, the bar's cocktail list
+// or any other venue. Pure.
 
 export type FavouriteStatus = "pending" | "approved" | "rejected";
 export const favouriteStatusLabel: Record<FavouriteStatus, string> = { pending: "Waiting for head office", approved: "Approved", rejected: "Rejected" };
@@ -12,6 +13,8 @@ export const favouriteStatusLabel: Record<FavouriteStatus, string> = { pending: 
 export const FAVOURITE_UNITS: Unit[] = ["ml", "dash", "pc", "leaf", "top", "barspoon", "slice", "pinch", "tbc"];
 export const FAVOURITE_METHODS = ["Shake", "Stir", "Build", "Blend", "Throw"];
 export const FAVOURITE_TAG = "bartenders-favourite";
+/** The section a venue's favourites are listed under, after its own menus. Not one of the bar's menus: it exists only at a venue with favourites. */
+export const FAVOURITES_MENU = "Bartenders' Favourites";
 
 export type FavouriteRecipe = { glass: string; method: string; garnish: string; steps: string; ingredients: RecipeIngredient[] };
 export type FavouriteInput = { name: string; createdBy: string; recipe: FavouriteRecipe; note?: string | undefined };
@@ -27,6 +30,8 @@ export type Favourite = Omit<FavouriteInput, "note"> & {
   reviewerEmail: string | null;
   reviewedAt: string | null;
   reviewNote: string | null;
+  /** Added straight to the venue by head office (0046), not submitted by the venue. */
+  addedDirectly: boolean;
 };
 
 const str = (v: unknown, what: string, max: number, required: boolean): string => {
@@ -77,20 +82,26 @@ export function readRecipe(v: unknown): FavouriteRecipe {
   return { glass: s("glass"), method: s("method"), garnish: s("garnish"), steps: s("steps"), ingredients };
 }
 
-/** The drink an approved favourite becomes at its own venue: on Classics, credited to its creators. Its id can't clash with the bar's. */
+/** The drink an approved favourite becomes at its own venue: in its Bartenders' Favourites section, credited to its creators. Its id can't clash with the bar's. */
 export function favouriteCocktail(f: Pick<Favourite, "id" | "name" | "createdBy" | "recipe">): Cocktail {
   return {
     id: `fav-${f.id}`, name: f.name, glass: f.recipe.glass, method: f.recipe.method, steps: f.recipe.steps, ingredients: f.recipe.ingredients,
     ...(f.recipe.garnish ? { garnish: f.recipe.garnish } : {}),
-    tags: [FAVOURITE_TAG], section: CLASSICS, custom: true, source: `Bartenders' Favourite, created by ${f.createdBy}`,
+    tags: [FAVOURITE_TAG], section: FAVOURITES_MENU, custom: true, source: `Bartenders' Favourite, created by ${f.createdBy}`,
   };
 }
 
-/** One venue's bar with its approved favourites added to the drinks list (pending and rejected ones never count). Only ever for that one venue. */
-export function withFavourites<S extends Pick<State, "cocktails">>(s: S, favourites: readonly Pick<Favourite, "id" | "name" | "createdBy" | "recipe" | "status">[]): S {
+type Listed = Pick<Favourite, "id" | "name" | "createdBy" | "recipe" | "status">;
+/** One venue's bar with its approved favourites added to the drinks list and the Bartenders' Favourites section added after its menus (pending and
+ *  rejected ones never count). Only ever for that one venue. */
+export function withFavourites<S extends Pick<State, "cocktails" | "sections">>(s: S, favourites: readonly Listed[]): S {
   const approved = favourites.filter((f) => f.status === "approved").map(favouriteCocktail);
-  return approved.length ? { ...s, cocktails: [...s.cocktails, ...approved] } : s;
+  if (!approved.length) return s;
+  return { ...s, cocktails: [...s.cocktails, ...approved], sections: s.sections.includes(FAVOURITES_MENU) ? s.sections : [...s.sections, FAVOURITES_MENU] };
 }
+/** The venue's menus plus its Bartenders' Favourites section, when it has any approved favourite: what venueView and customerMenu list for it. */
+export const favouriteMenus = (menus: readonly string[], favourites: readonly Listed[]): string[] =>
+  favourites.some((f) => f.status === "approved") && !menus.includes(FAVOURITES_MENU) ? [...menus, FAVOURITES_MENU] : [...menus];
 
 /** Waiting ones first (oldest on top), then decided ones newest first. */
 export function sortFavourites<T extends Pick<Favourite, "status" | "createdAt" | "reviewedAt">>(rows: readonly T[]): T[] {

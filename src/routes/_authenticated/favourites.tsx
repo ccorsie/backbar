@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { PageTitle } from "@/components/AppNav";
 import { fmtAmount, GLASSES, type RecipeIngredient, type Unit } from "@/lib/cocktails";
 import { FAVOURITE_METHODS, FAVOURITE_UNITS, favouriteStatusLabel, type Favourite, type FavouriteStatus } from "@/lib/favourites";
-import { getFavourites, reviewFavourite, submitFavourite } from "@/lib/favourites.functions";
+import { addFavourite, getFavourites, reviewFavourite, submitFavourite } from "@/lib/favourites.functions";
 import { announceBarChange } from "@/lib/live";
 import { meta } from "@/lib/meta";
 import { can, roleLabel, type Role } from "@/lib/permissions";
@@ -21,8 +21,8 @@ const KEY = ["favourites"] as const;
 const stamp = (iso: string) => new Date(iso).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
 const statusClass: Record<FavouriteStatus, string> = { pending: "chip", approved: "chip chip-on", rejected: "chip text-destructive" };
 
-/** Head office: every venue, each with its submissions, to approve or reject. Venue Managers and Supervisors: submit for their own venue and follow its
- *  submissions. Nobody else (the server refuses them too). */
+/** Head office: every venue, each with its Bartenders' Favourites, to approve or reject submissions and to add a cocktail straight to a venue. Venue
+ *  Managers and Supervisors: submit for their own venue and follow its collection. Nobody else (the server refuses them too). */
 function Favourites() {
   const { role } = Route.useRouteContext();
   const headOffice = can(role, "reviewFavourites");
@@ -39,15 +39,15 @@ function Favourites() {
     <main className="mx-auto max-w-5xl px-5 py-10">
       <Link to="/cocktails" className="text-sm text-muted-foreground hover:text-primary">← Cocktails</Link>
       <PageTitle title="Bartenders' Favourites" sub={headOffice
-        ? `Cocktails each venue's bartenders created, submitted for that venue's own menu.${waiting ? ` ${waiting} waiting for a decision.` : ""} Approving puts it on that venue's Classics menu and QR menu only.`
-        : "Cocktails your bartenders created, submitted for your venue's own Classics menu. Head office approves or rejects each one."} />
-      {!headOffice && <SubmitForm />}
+        ? `Each venue's own collection of cocktails.${waiting ? ` ${waiting} waiting for a decision.` : ""} Approved and added ones show in that venue's Bartenders' Favourites, on its pages and QR menu, and nowhere else.`
+        : "Your venue's own collection: cocktails your bartenders created. Submit one and head office approves or rejects it; approved ones show in your Bartenders' Favourites, on your menu and QR menu."} />
+      {headOffice ? <RecipeForm mode="add" venues={(q.data?.venues ?? []).map((g) => g.venue)} /> : <RecipeForm mode="submit" />}
       <div className="panel mb-6 flex flex-wrap items-center gap-3">
         <select className="field" aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value as FavouriteStatus | "")}>
           <option value="">All statuses</option>
           {(["pending", "approved", "rejected"] as const).map((k) => <option key={k} value={k}>{favouriteStatusLabel[k]}</option>)}
         </select>
-        {headOffice && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-primary" checked={onlyWith} onChange={(e) => setOnlyWith(e.target.checked)} />Only venues with submissions</label>}
+        {headOffice && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-primary" checked={onlyWith} onChange={(e) => setOnlyWith(e.target.checked)} />Only venues with favourites</label>}
       </div>
       {q.isLoading && <p className="text-muted-foreground">Loading…</p>}
       {q.error && <p className="panel text-destructive">Couldn't load Bartenders' Favourites: {(q.error as Error).message} <button className="underline" onClick={() => void q.refetch()}>Try again</button></p>}
@@ -55,13 +55,13 @@ function Favourites() {
       <div className="space-y-6">
         {groups.filter((g) => !headOffice || !onlyWith || g.rows.length > 0).map((g) => (
           <section key={g.venue.id} aria-label={g.venue.name}>
-            <h2 className="mb-3 font-display text-3xl">{g.venue.name} <span className="text-base text-muted-foreground">{g.rows.length} submitted{g.rows.some((r) => r.status === "pending") ? `, ${g.rows.filter((r) => r.status === "pending").length} waiting` : ""}</span></h2>
-            {g.shown.length === 0 ? <p className="text-sm text-muted-foreground">{g.rows.length ? "None with this status." : "No submissions yet."}</p> : (
+            <h2 className="mb-3 font-display text-3xl">{g.venue.name} <span className="text-base text-muted-foreground">{g.rows.length} in the list{g.rows.some((r) => r.status === "pending") ? `, ${g.rows.filter((r) => r.status === "pending").length} waiting` : ""}</span></h2>
+            {g.shown.length === 0 ? <p className="text-sm text-muted-foreground">{g.rows.length ? "None with this status." : "No favourites yet."}</p> : (
               <ul className="grid gap-3">{g.shown.map((f) => <FavouriteCard key={f.id} f={f} reviewer={headOffice} />)}</ul>
             )}
           </section>
         ))}
-        {headOffice && onlyWith && q.data && groups.every((g) => g.rows.length === 0) && <p className="text-muted-foreground">No venue has submitted a cocktail yet.</p>}
+        {headOffice && onlyWith && q.data && groups.every((g) => g.rows.length === 0) && <p className="text-muted-foreground">No venue has any favourites yet.</p>}
       </div>
     </main>
   );
@@ -74,7 +74,7 @@ function FavouriteCard({ f, reviewer }: { f: Favourite; reviewer: boolean }) {
   const m = useMutation({
     mutationFn: (approve: boolean) => review({ data: { submissionId: f.id, approve, ...(note.trim() ? { note: note.trim() } : {}) } }),
     onSuccess: (_, approve) => {
-      toast.success(approve ? `${f.name} is on ${f.venueName}'s Classics menu` : `Rejected ${f.name} for ${f.venueName}`, approve ? { description: "Only that venue's menu and QR menu show it." } : undefined);
+      toast.success(approve ? `${f.name} is in ${f.venueName}'s Bartenders' Favourites` : `Rejected ${f.name} for ${f.venueName}`, approve ? { description: "Only that venue's page and QR menu show it." } : undefined);
       void qc.invalidateQueries({ queryKey: KEY });
       if (approve) void announceBarChange();
     },
@@ -87,9 +87,9 @@ function FavouriteCard({ f, reviewer }: { f: Favourite; reviewer: boolean }) {
         <div className="min-w-0">
           <h3 className="font-display text-2xl">{f.name}</h3>
           <p className="text-sm">Created by <strong>{f.createdBy}</strong> · <span className="label">Venue</span> {f.venueName}</p>
-          <p className="text-sm text-muted-foreground">Submitted by {f.requesterEmail || "unknown"} ({roleLabel[f.requesterRole as Role] ?? f.requesterRole}), {stamp(f.createdAt)}</p>
+          <p className="text-sm text-muted-foreground">{f.addedDirectly ? "Added by head office:" : "Submitted by"} {f.requesterEmail || "unknown"} ({roleLabel[f.requesterRole as Role] ?? f.requesterRole}), {stamp(f.createdAt)}</p>
         </div>
-        <span className={statusClass[f.status]}>{favouriteStatusLabel[f.status]}</span>
+        <span className={statusClass[f.status]}>{f.addedDirectly ? "Added by head office" : favouriteStatusLabel[f.status]}</span>
       </div>
       <div className="mt-3 grid gap-4 md:grid-cols-[1fr_1fr]">
         <div>
@@ -106,7 +106,7 @@ function FavouriteCard({ f, reviewer }: { f: Favourite; reviewer: boolean }) {
           {f.note && <p>"{f.note}"</p>}
         </div>
       </div>
-      {f.reviewedAt && <p className="mt-3 text-xs text-muted-foreground">{favouriteStatusLabel[f.status]} by {f.reviewerEmail || "head office"}, {stamp(f.reviewedAt)}{f.reviewNote ? `: ${f.reviewNote}` : ""}</p>}
+      {f.reviewedAt && !f.addedDirectly && <p className="mt-3 text-xs text-muted-foreground">{favouriteStatusLabel[f.status]} by {f.reviewerEmail || "head office"}, {stamp(f.reviewedAt)}{f.reviewNote ? `: ${f.reviewNote}` : ""}</p>}
       {reviewer && f.status === "pending" && (
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
           <input className="field min-w-0 flex-1 py-1 text-sm" aria-label={`Note for ${f.venueName} about ${f.name}`} maxLength={1000} placeholder="Note for the venue (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
@@ -120,12 +120,16 @@ function FavouriteCard({ f, reviewer }: { f: Favourite; reviewer: boolean }) {
 
 const blankLine = (): RecipeIngredient => ({ name: "", amount: 25, unit: "ml" });
 
-/** A Venue Manager or Supervisor submits a cocktail their bartenders created. Their venue comes from their sign-in, never from this form. */
-function SubmitForm() {
+/** submit: a Venue Manager or Supervisor sends a cocktail their bartenders created; their venue comes from their sign-in, never from this form.
+ *  add: head office chooses a venue and adds a cocktail straight to its collection (approved at once), optionally starting from one in the bar's list. */
+function RecipeForm({ mode, venues = [] }: { mode: "submit" | "add"; venues?: readonly { id: string; name: string }[] }) {
   const s = useStore();
   const qc = useQueryClient();
   const submit = useServerFn(submitFavourite);
+  const add = useServerFn(addFavourite);
   const [open, setOpen] = useState(false);
+  const [venueId, setVenueId] = useState("");
+  const [from, setFrom] = useState("");
   const [name, setName] = useState("");
   const [createdBy, setCreatedBy] = useState("");
   const [glass, setGlass] = useState("");
@@ -135,17 +139,49 @@ function SubmitForm() {
   const [note, setNote] = useState("");
   const [lines, setLines] = useState<RecipeIngredient[]>([blankLine(), blankLine()]);
   const upd = (i: number, p: Partial<RecipeIngredient>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l)));
-  const reset = () => { setName(""); setCreatedBy(""); setGlass(""); setMethod("Shake"); setGarnish(""); setSteps(""); setNote(""); setLines([blankLine(), blankLine()]); };
+  const reset = () => { setName(""); setCreatedBy(""); setGlass(""); setMethod("Shake"); setGarnish(""); setSteps(""); setNote(""); setFrom(""); setLines([blankLine(), blankLine()]); };
+  // Head office may start from a drink in the bar's list: its recipe is copied into the form, and the venue's copy is its own from then on.
+  const startFrom = (id: string) => {
+    setFrom(id);
+    const c = s.cocktails.find((x) => x.id === id);
+    if (!c) return;
+    setName(c.name); setGlass(c.glass); setMethod(FAVOURITE_METHODS.includes(c.method) ? c.method : "Shake"); setGarnish(c.garnish ?? ""); setSteps(c.steps);
+    setLines(c.ingredients.length ? c.ingredients.map((i) => ({ name: i.name, amount: i.amount, unit: FAVOURITE_UNITS.includes(i.unit) ? i.unit : "tbc" })) : [blankLine()]);
+  };
+  const venueName = venues.find((v) => v.id === venueId)?.name ?? "";
   const m = useMutation({
-    mutationFn: () => submit({ data: { name, createdBy, recipe: { glass, method, garnish, steps, ingredients: lines }, ...(note.trim() ? { note } : {}) } }),
-    onSuccess: () => { toast.success(`${name.trim()} sent to head office`, { description: "It's listed below until they approve or reject it." }); reset(); setOpen(false); void qc.invalidateQueries({ queryKey: KEY }); },
-    onError: (e) => toast.error("Not sent", { description: (e as Error).message }),
+    mutationFn: () => {
+      const data = { name, createdBy, recipe: { glass, method, garnish, steps, ingredients: lines }, ...(note.trim() ? { note } : {}) };
+      return mode === "add" ? add({ data: { ...data, venueId } }) : submit({ data });
+    },
+    onSuccess: () => {
+      if (mode === "add") { toast.success(`${name.trim()} added to ${venueName}'s Bartenders' Favourites`, { description: "Its page and QR menu show it now; no other venue's do." }); void announceBarChange(); }
+      else toast.success(`${name.trim()} sent to head office`, { description: "It's listed below until they approve or reject it." });
+      reset(); setOpen(false); void qc.invalidateQueries({ queryKey: KEY });
+    },
+    onError: (e) => toast.error(mode === "add" ? "Not added" : "Not sent", { description: (e as Error).message }),
   });
-  const ready = name.trim() && createdBy.trim() && lines.some((l) => l.name.trim());
-  if (!open) return <div className="mb-6"><button className="btn" onClick={() => setOpen(true)}>+ Submit a cocktail</button></div>;
+  const ready = name.trim() && createdBy.trim() && lines.some((l) => l.name.trim()) && (mode === "submit" || !!venueId);
+  if (!open) return <div className="mb-6"><button className="btn" onClick={() => setOpen(true)}>{mode === "add" ? "+ Add to a venue" : "+ Submit a cocktail"}</button></div>;
   return (
     <form className="panel mb-6 space-y-4" onSubmit={(e) => { e.preventDefault(); if (ready) m.mutate(); }}>
-      <h2 className="font-display text-2xl">Submit a cocktail</h2>
+      <h2 className="font-display text-2xl">{mode === "add" ? "Add to a venue's Bartenders' Favourites" : "Submit a cocktail"}</h2>
+      {mode === "add" && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block"><span className="label">Venue</span>
+            <select className="field mt-1 w-full" value={venueId} onChange={(e) => setVenueId(e.target.value)}>
+              <option value="">Choose a venue…</option>
+              {venues.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+            </select>
+          </label>
+          <label className="block"><span className="label">Start from a cocktail (optional)</span>
+            <select className="field mt-1 w-full" value={from} onChange={(e) => startFrom(e.target.value)}>
+              <option value="">A new recipe</option>
+              {[...s.cocktails].sort((a, b) => a.name.localeCompare(b.name)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
+        </div>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block"><span className="label">Cocktail name</span><input className="field mt-1 w-full" maxLength={200} value={name} onChange={(e) => setName(e.target.value)} /></label>
         <label className="block"><span className="label">Created by (bartender)</span><input className="field mt-1 w-full" maxLength={200} placeholder="e.g. Sam" value={createdBy} onChange={(e) => setCreatedBy(e.target.value)} /></label>
@@ -170,12 +206,14 @@ function SubmitForm() {
       </div>
       <label className="block"><span className="label">Garnish</span><input className="field mt-1 w-full" maxLength={200} value={garnish} onChange={(e) => setGarnish(e.target.value)} /></label>
       <label className="block"><span className="label">Method / steps</span><textarea className="field mt-1 h-24 w-full" maxLength={2000} value={steps} onChange={(e) => setSteps(e.target.value)} /></label>
-      <label className="block"><span className="label">Note for head office (optional)</span><textarea className="field mt-1 w-full" rows={2} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} /></label>
+      <label className="block"><span className="label">{mode === "add" ? "Note (optional)" : "Note for head office (optional)"}</span><textarea className="field mt-1 w-full" rows={2} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} /></label>
       <div className="flex gap-2">
-        <button className="btn" disabled={!ready || m.isPending}>{m.isPending ? "Sending…" : "Send to head office"}</button>
+        <button className="btn" disabled={!ready || m.isPending}>{m.isPending ? "Saving…" : mode === "add" ? "Add to venue" : "Send to head office"}</button>
         <button type="button" className="btn-ghost" onClick={() => setOpen(false)}>Cancel</button>
       </div>
-      <p className="text-xs text-muted-foreground">If approved it goes on your venue's Classics menu and QR menu only, credited to who created it. Your venue needs Classics switched on.</p>
+      <p className="text-xs text-muted-foreground">{mode === "add"
+        ? "It goes straight into that venue's Bartenders' Favourites, on its page and QR menu, credited to who created it. No other venue gets it, and the bar's cocktail list doesn't change."
+        : "If approved it goes into your venue's Bartenders' Favourites, on your menu and QR menu only, credited to who created it."}</p>
     </form>
   );
 }
