@@ -106,6 +106,8 @@ export function requestItemName(line: RequestItem, s: State): string | null {
 export type CustomerDrink = {
   id: string; name: string; section: string; course: string | null; nonAlcoholic: boolean; alternativeFor: string | null; hasAlternative: boolean;
   glass: string; garnish: string; ingredients: string[]; price: number | null; image?: string | undefined; imageUrl?: string | undefined;
+  /** Bartenders' Favourites only: who created it and their title, shown beside it. Every other drink has null. */
+  creator: { name: string; title: string } | null;
 };
 /** menuPrices: the flat price of each of the venue's menus priced as one menu, only once it is set. */
 export type CustomerMenu = { sections: string[]; drinks: CustomerDrink[]; currency: string; menuPrices: Record<string, number> };
@@ -134,7 +136,7 @@ export function customerMenu(s: State, menus: string[], organisationId?: string 
       id: c.id, name: c.name, section: c.section, course: courseOf(c), nonAlcoholic: isNonAlcoholic(c),
       alternativeFor: pairs.get(`${c.section}\u0000${c.id}`) ?? null, hasAlternative: withAlt.has(`${c.section}\u0000${c.id}`),
       glass: c.glass, garnish: c.garnish ?? "",
-      ingredients: c.ingredients.filter((r) => !r.optional).map((r) => r.name), price: priceAt(c.id, c.section), image: c.image,
+      ingredients: c.ingredients.filter((r) => !r.optional).map((r) => r.name), price: priceAt(c.id, c.section), image: c.image, creator: c.creator ?? null,
     })),
   };
 }

@@ -35,6 +35,8 @@ export type Cocktail = {
   source?: string;
   /** What the source leaves out, shown to staff on the recipe page. */
   specNote?: string;
+  /** Who created it and their title: Bartenders' Favourites drinks only (src/lib/favourites.ts), shown on the venue's QR menu. */
+  creator?: { name: string; title: string } | undefined;
 };
 
 export const GLASSES = ["Highball", "Collins", "Coupe", "Rocks", "Martini", "Nick & Nora", "Wine", "Flute", "Hurricane", "Copper mug", "Tiki", "Shot", "Teacup and saucer"];

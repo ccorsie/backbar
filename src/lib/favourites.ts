@@ -17,7 +17,11 @@ export const FAVOURITE_TAG = "bartenders-favourite";
 export const FAVOURITES_MENU = "Bartenders' Favourites";
 
 export type FavouriteRecipe = { glass: string; method: string; garnish: string; steps: string; ingredients: RecipeIngredient[] };
-export type FavouriteInput = { name: string; createdBy: string; recipe: FavouriteRecipe; note?: string | undefined };
+/** Suggested creator titles; any other title up to 100 characters can be typed. */
+export const CREATOR_TITLES = ["Bartender", "Head Bartender", "Senior Bartender", "Bar Supervisor", "Bar Manager"];
+
+/** createdBy and createdByTitle: the bartender who created it and their title, both required (0047). */
+export type FavouriteInput = { name: string; createdBy: string; createdByTitle: string; recipe: FavouriteRecipe; note?: string | undefined };
 export type Favourite = Omit<FavouriteInput, "note"> & {
   id: string;
   venueId: string;
@@ -65,7 +69,8 @@ export function cleanFavourite(d: unknown): FavouriteInput {
   const note = str(o["note"], "Note", 1000, false);
   return {
     name: str(o["name"], "Cocktail name", 200, true),
-    createdBy: str(o["createdBy"], "Created by", 200, true),
+    createdBy: str(o["createdBy"], "The name of the bartender who created it", 200, true),
+    createdByTitle: str(o["createdByTitle"], "Their title", 100, true),
     recipe: { glass: str(r["glass"], "Glass", 100, false), method, garnish: str(r["garnish"], "Garnish", 200, false), steps: str(r["steps"], "Steps", 2000, false), ingredients },
     ...(note ? { note } : {}),
   };
@@ -82,16 +87,21 @@ export function readRecipe(v: unknown): FavouriteRecipe {
   return { glass: s("glass"), method: s("method"), garnish: s("garnish"), steps: s("steps"), ingredients };
 }
 
-/** The drink an approved favourite becomes at its own venue: in its Bartenders' Favourites section, credited to its creators. Its id can't clash with the bar's. */
-export function favouriteCocktail(f: Pick<Favourite, "id" | "name" | "createdBy" | "recipe">): Cocktail {
+/** "Created by Sam · Head Bartender": the attribution shown with a Bartenders' Favourites drink. */
+export const creatorLine = (c: { name: string; title: string }) => `Created by ${c.name}${c.title ? ` · ${c.title}` : ""}`;
+
+/** The drink an approved favourite becomes at its own venue: in its Bartenders' Favourites section, credited to its creator and their title (creator,
+ *  which only these drinks carry). Its id can't clash with the bar's. */
+export function favouriteCocktail(f: Pick<Favourite, "id" | "name" | "createdBy" | "createdByTitle" | "recipe">): Cocktail {
+  const creator = { name: f.createdBy, title: f.createdByTitle };
   return {
     id: `fav-${f.id}`, name: f.name, glass: f.recipe.glass, method: f.recipe.method, steps: f.recipe.steps, ingredients: f.recipe.ingredients,
     ...(f.recipe.garnish ? { garnish: f.recipe.garnish } : {}),
-    tags: [FAVOURITE_TAG], section: FAVOURITES_MENU, custom: true, source: `Bartenders' Favourite, created by ${f.createdBy}`,
+    tags: [FAVOURITE_TAG], section: FAVOURITES_MENU, custom: true, creator, source: `Bartenders' Favourite. ${creatorLine(creator)}`,
   };
 }
 
-type Listed = Pick<Favourite, "id" | "name" | "createdBy" | "recipe" | "status">;
+type Listed = Pick<Favourite, "id" | "name" | "createdBy" | "createdByTitle" | "recipe" | "status">;
 /** One venue's bar with its approved favourites added to the drinks list and the Bartenders' Favourites section added after its menus (pending and
  *  rejected ones never count). Only ever for that one venue. */
 export function withFavourites<S extends Pick<State, "cocktails" | "sections">>(s: S, favourites: readonly Listed[]): S {

@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { CocktailImage } from "@/components/CocktailImage";
 import { formatMoney } from "@/lib/prices";
+import { creatorLine } from "@/lib/favourites";
 import type { CustomerDrink } from "@/lib/venue";
 import { getPublicMenu } from "@/lib/venues.functions";
 
@@ -107,6 +108,7 @@ function CustomerMenu() {
                             <h4 className="font-display text-2xl">{d.name}</h4>
                             {price(d)}
                           </div>
+                          {d.creator && <p className="mt-1 text-sm italic text-muted-foreground">{creatorLine(d.creator)}</p>}
                           {d.nonAlcoholic && <p className="label mt-1 text-primary">Non-alcoholic</p>}
                           {alts.length > 0 && <p className="label mt-1 text-primary">Non-alcoholic option available</p>}
                           {d.glass && <p className="label mt-1 text-glass">{d.glass} glass</p>}

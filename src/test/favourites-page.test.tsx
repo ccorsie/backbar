@@ -40,7 +40,7 @@ const Page = (Route as unknown as { component: ComponentType }).component;
 const wrap = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Page /></QueryClientProvider>);
 const recipe = { glass: "Coupe", method: "Shake", garnish: "Lemon twist", steps: "Shake hard", ingredients: [{ name: "Gin", amount: 50, unit: "ml" as const }] };
 const fav = (p: Partial<Favourite>): Favourite => ({
-  id: "f1", venueId: "abz", venueName: "Six by Nico Aberdeen", name: "Bramble Twist", createdBy: "Sam", recipe, note: "Our best seller", status: "pending",
+  id: "f1", venueId: "abz", venueName: "Six by Nico Aberdeen", name: "Bramble Twist", createdBy: "Sam", createdByTitle: "Head Bartender", recipe, note: "Our best seller", status: "pending",
   requesterEmail: "manager@sbn.test", requesterRole: "venue_manager", createdAt: "2026-11-09T10:00:00Z", reviewerEmail: null, reviewedAt: null, reviewNote: null, addedDirectly: false, ...p,
 });
 const abz = { id: "abz", name: "Six by Nico Aberdeen" };
@@ -62,7 +62,7 @@ describe("Bartenders' Favourites for head office", () => {
     const section = await screen.findByRole("region", { name: "Six by Nico Aberdeen" });
     const s = within(section);
     expect(s.getByText("Bramble Twist")).toBeInTheDocument();
-    expect(s.getAllByText("Sam").length).toBeGreaterThan(0);
+    expect(s.getAllByText("Created by Sam · Head Bartender").length).toBeGreaterThan(0);
     expect(s.getAllByText(/Submitted by manager@sbn.test \(Venue Manager\)/).length).toBe(3);
     expect(s.getByText(/Added by head office: hq@sbn.test \(User Admin\)/)).toBeInTheDocument();
     expect(s.getAllByText("Gin").length).toBeGreaterThan(0);
@@ -108,14 +108,19 @@ describe("head office adds straight to a venue", () => {
     fireEvent.change(screen.getByLabelText("Start from a cocktail (optional)"), { target: { value: "negroni" } });
     expect(screen.getByLabelText("Cocktail name")).toHaveValue("Negroni");
     expect(screen.getByLabelText("Ingredient 2")).toHaveValue("Campari");
-    fireEvent.change(screen.getByLabelText("Created by (bartender)"), { target: { value: "Head office" } });
-    // No venue chosen yet: nothing can be added.
+    fireEvent.change(screen.getByLabelText("Created by (bartender's name)"), { target: { value: "Alex" } });
+    fireEvent.change(screen.getByLabelText("Venue"), { target: { value: "sw" } });
+    // No title yet: nothing can be added.
+    expect(add).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Their title"), { target: { value: "Head Bartender" } });
+    fireEvent.change(screen.getByLabelText("Venue"), { target: { value: "" } });
+    // No venue chosen: nothing can be added.
     expect(add).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Venue"), { target: { value: "sw" } });
     fireEvent.click(add);
     await waitFor(() => expect(h.add).toHaveBeenCalled());
-    const sent = (h.add.mock.calls[0] as unknown as [{ data: { venueId: string; name: string; createdBy: string; recipe: { garnish: string; ingredients: { name: string }[] } } }])[0].data;
-    expect([sent.venueId, sent.name, sent.createdBy, sent.recipe.garnish, sent.recipe.ingredients.map((i) => i.name)]).toEqual(["sw", "Negroni", "Head office", "Orange peel", ["Gin", "Campari"]]);
+    const sent = (h.add.mock.calls[0] as unknown as [{ data: { venueId: string; name: string; createdBy: string; createdByTitle: string; recipe: { garnish: string; ingredients: { name: string }[] } } }])[0].data;
+    expect([sent.venueId, sent.name, sent.createdBy, sent.createdByTitle, sent.recipe.garnish, sent.recipe.ingredients.map((i) => i.name)]).toEqual(["sw", "Negroni", "Alex", "Head Bartender", "Orange peel", ["Gin", "Campari"]]);
     expect(h.success).toHaveBeenCalledWith("Negroni added to Somewhere Byres Road's Bartenders' Favourites", { description: "Its page and QR menu show it now; no other venue's do." });
     expect(h.ping).toHaveBeenCalled();
     expect(h.submit).not.toHaveBeenCalled();
@@ -143,12 +148,15 @@ describe("Bartenders' Favourites for a venue", () => {
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "+ Submit a cocktail" }));
     fireEvent.change(screen.getByLabelText("Cocktail name"), { target: { value: "Garden Fizz" } });
-    fireEvent.change(screen.getByLabelText("Created by (bartender)"), { target: { value: "Jo" } });
+    fireEvent.change(screen.getByLabelText("Created by (bartender's name)"), { target: { value: "Jo" } });
     fireEvent.change(screen.getByLabelText("Ingredient 1"), { target: { value: "Gin" } });
+    // Without a title it can't be sent.
+    expect(screen.getByRole("button", { name: "Send to head office" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Their title"), { target: { value: "Bartender" } });
     fireEvent.click(screen.getByRole("button", { name: "Send to head office" }));
     await waitFor(() => expect(h.submit).toHaveBeenCalled());
-    const sent = (h.submit.mock.calls[0] as unknown as [{ data: { name: string; createdBy: string; recipe: { ingredients: { name: string }[] } } }])[0].data;
-    expect([sent.name, sent.createdBy, sent.recipe.ingredients[0]!.name]).toEqual(["Garden Fizz", "Jo", "Gin"]);
+    const sent = (h.submit.mock.calls[0] as unknown as [{ data: { name: string; createdBy: string; createdByTitle: string; recipe: { ingredients: { name: string }[] } } }])[0].data;
+    expect([sent.name, sent.createdBy, sent.createdByTitle, sent.recipe.ingredients[0]!.name]).toEqual(["Garden Fizz", "Jo", "Bartender", "Gin"]);
   });
 
   it("Bartenders and Viewers are told it isn't for them", () => {

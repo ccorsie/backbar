@@ -6,7 +6,7 @@ import { customerMenu, venueView } from "@/lib/venue";
 
 const recipe = { glass: "Coupe", method: "Shake", garnish: "Lemon twist", steps: "Shake hard", ingredients: [{ name: "Gin", amount: 50, unit: "ml" as const }, { name: "Lime Juice", amount: 20, unit: "ml" as const }] };
 const fav = (p: Partial<Favourite>): Favourite => ({
-  id: "f1", venueId: "abz", venueName: "Six by Nico Aberdeen", name: "Bramble Twist", createdBy: "Sam", recipe, note: null, status: "approved",
+  id: "f1", venueId: "abz", venueName: "Six by Nico Aberdeen", name: "Bramble Twist", createdBy: "Sam", createdByTitle: "Head Bartender", recipe, note: null, status: "approved",
   requesterEmail: "m@sbn.test", requesterRole: "venue_manager", createdAt: "2026-11-09T10:00:00Z", reviewerEmail: "hq@sbn.test", reviewedAt: "2026-11-09T11:00:00Z", reviewNote: null, addedDirectly: false, ...p,
 });
 const negroni: Cocktail = { id: "negroni", name: "Negroni", glass: "Rocks", method: "Stir", tags: [], ingredients: [{ name: "Gin", amount: 30, unit: "ml" }], steps: "", section: "Classics" };
@@ -14,19 +14,24 @@ const bar = normalize({ ...initialState, cocktails: [negroni], sections: ["Class
 
 describe("submitting", () => {
   it("tidies the form and drops blank ingredient rows", () => {
-    const c = cleanFavourite({ name: "  Bramble   Twist ", createdBy: " Sam ", note: "", recipe: { ...recipe, ingredients: [...recipe.ingredients, { name: " ", amount: 5, unit: "ml" }, { name: "Soda", amount: 99, unit: "top" }] } });
+    const c = cleanFavourite({ name: "  Bramble   Twist ", createdBy: " Sam ", createdByTitle: " Head  Bartender ", note: "", recipe: { ...recipe, ingredients: [...recipe.ingredients, { name: " ", amount: 5, unit: "ml" }, { name: "Soda", amount: 99, unit: "top" }] } });
     expect(c.name).toBe("Bramble Twist");
     expect(c.createdBy).toBe("Sam");
+    expect(c.createdByTitle).toBe("Head Bartender");
     expect(c.recipe.ingredients).toEqual([...recipe.ingredients, { name: "Soda", amount: 0, unit: "top" }]);
     expect(c).not.toHaveProperty("note");
   });
-  it("needs a name, a creator and an ingredient, and sane amounts and units", () => {
-    expect(() => cleanFavourite({ name: "", createdBy: "Sam", recipe })).toThrow("Cocktail name is needed.");
-    expect(() => cleanFavourite({ name: "X", createdBy: "", recipe })).toThrow("Created by is needed.");
-    expect(() => cleanFavourite({ name: "X", createdBy: "Sam", recipe: { ...recipe, ingredients: [] } })).toThrow("Add at least one ingredient.");
-    expect(() => cleanFavourite({ name: "X", createdBy: "Sam", recipe: { ...recipe, ingredients: [{ name: "Gin", amount: -1, unit: "ml" }] } })).toThrow(/amount/);
-    expect(() => cleanFavourite({ name: "X", createdBy: "Sam", recipe: { ...recipe, ingredients: [{ name: "Gin", amount: 1, unit: "gallon" }] } })).toThrow(/unit/);
-    expect(() => cleanFavourite({ name: "x".repeat(201), createdBy: "Sam", recipe })).toThrow(/200/);
+  it("needs a name, a creator name and title, and an ingredient, and sane amounts and units", () => {
+    const t = { createdByTitle: "Bartender" };
+    expect(() => cleanFavourite({ name: "", createdBy: "Sam", ...t, recipe })).toThrow("Cocktail name is needed.");
+    expect(() => cleanFavourite({ name: "X", createdBy: "", ...t, recipe })).toThrow("The name of the bartender who created it is needed.");
+    expect(() => cleanFavourite({ name: "X", createdBy: "Sam", recipe })).toThrow("Their title is needed.");
+    expect(() => cleanFavourite({ name: "X", createdBy: "Sam", createdByTitle: "   ", recipe })).toThrow("Their title is needed.");
+    expect(() => cleanFavourite({ name: "X", createdBy: "Sam", createdByTitle: "x".repeat(101), recipe })).toThrow(/100/);
+    expect(() => cleanFavourite({ name: "X", createdBy: "Sam", ...t, recipe: { ...recipe, ingredients: [] } })).toThrow("Add at least one ingredient.");
+    expect(() => cleanFavourite({ name: "X", createdBy: "Sam", ...t, recipe: { ...recipe, ingredients: [{ name: "Gin", amount: -1, unit: "ml" }] } })).toThrow(/amount/);
+    expect(() => cleanFavourite({ name: "X", createdBy: "Sam", ...t, recipe: { ...recipe, ingredients: [{ name: "Gin", amount: 1, unit: "gallon" }] } })).toThrow(/unit/);
+    expect(() => cleanFavourite({ name: "x".repeat(201), createdBy: "Sam", ...t, recipe })).toThrow(/200/);
   });
   it("reads a damaged stored recipe without breaking", () => {
     expect(readRecipe(null)).toEqual({ glass: "", method: "", garnish: "", steps: "", ingredients: [] });
@@ -38,7 +43,7 @@ describe("a venue's favourites are its own Bartenders' Favourites section", () =
   // What venues.server.ts does for one venue: its favourites join its drinks and its menus (withFavourites, favouriteMenus).
   const at = (favs: Favourite[], menus: string[]) => customerMenu(withFavourites(bar, favs), favouriteMenus(menus, favs), "org-sbn");
   it("becomes a drink in that section, credited to its creator, with an id that can't clash", () => {
-    expect(favouriteCocktail(fav({}))).toMatchObject({ id: "fav-f1", name: "Bramble Twist", section: FAVOURITES_MENU, garnish: "Lemon twist", source: "Bartenders' Favourite, created by Sam" });
+    expect(favouriteCocktail(fav({}))).toMatchObject({ id: "fav-f1", name: "Bramble Twist", section: FAVOURITES_MENU, garnish: "Lemon twist", creator: { name: "Sam", title: "Head Bartender" }, source: "Bartenders' Favourite. Created by Sam · Head Bartender" });
   });
   it("only approved ones join the venue's drinks, and the section only exists once there is one", () => {
     const s = withFavourites(bar, [fav({}), fav({ id: "f2", name: "Waiting", status: "pending" }), fav({ id: "f3", name: "No", status: "rejected" })]);
@@ -53,6 +58,8 @@ describe("a venue's favourites are its own Bartenders' Favourites section", () =
     expect(m.sections).toEqual(["Classics", FAVOURITES_MENU]);
     expect(m.drinks.filter((d) => d.section === FAVOURITES_MENU).map((d) => d.name)).toEqual(["Bramble Twist", "Added By HQ"]);
     expect(m.drinks.filter((d) => d.section === "Classics").map((d) => d.name)).toEqual(["Negroni"]);
+    // The attribution goes with the favourites only.
+    expect(m.drinks.map((d) => d.creator)).toEqual([null, { name: "Sam", title: "Head Bartender" }, { name: "Sam", title: "Head Bartender" }]);
     expect(customerMenu(bar, ["Classics"], "org-sbn").drinks.map((d) => d.id)).not.toContain("fav-f1");
   });
   it("shows whichever menus the venue has switched on, even none", () => {

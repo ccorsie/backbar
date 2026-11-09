@@ -18,7 +18,7 @@ import { Route } from "@/routes/m.$token";
 
 const Page = (Route as unknown as { component: ComponentType }).component;
 const drink = (id: string, section: string, price: number | null, course: string | null = null): CustomerDrink =>
-  ({ id, name: id, section, course, nonAlcoholic: false, alternativeFor: null, hasAlternative: false, glass: "Coupe", garnish: "", ingredients: ["Gin"], price });
+  ({ id, name: id, section, course, nonAlcoholic: false, alternativeFor: null, hasAlternative: false, glass: "Coupe", garnish: "", ingredients: ["Gin"], price, creator: null });
 const card = (name: string) => screen.getByRole("heading", { level: 4, name }).closest("li")!;
 
 describe("QR menu prices", () => {
@@ -50,6 +50,14 @@ describe("QR menu prices", () => {
     expect(within(classics).getByRole("heading", { level: 3, name: "Aperitifs" })).toBeInTheDocument();
     const names = within(classics).getAllByRole("heading", { level: 4 }).map((x) => x.textContent);
     expect(names).toEqual(["Spritz", "Negroni", "Unpriced"]);
+  });
+
+  it("credits a Bartenders' Favourites drink to its creator and title, and no other drink", () => {
+    h.menu.sections = ["Classics", "Bartenders' Favourites"];
+    h.menu.drinks = [...h.menu.drinks, { ...drink("Garden Fizz", "Bartenders' Favourites", null), creator: { name: "Sam", title: "Head Bartender" } }];
+    render(<Page />);
+    expect(within(card("Garden Fizz")).getByText("Created by Sam · Head Bartender")).toBeInTheDocument();
+    expect(screen.getAllByText(/^Created by/)).toHaveLength(1);
   });
 
   it("shows the glass but never the preparation method", () => {

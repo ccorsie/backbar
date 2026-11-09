@@ -8,9 +8,9 @@ import { myVenue } from "./venues.server";
 // The handler logic behind favourites.functions.ts, which stays a thin wrapper. Server only. Reads go through the caller's own client, so row-level
 // security decides whose submissions they get; writes are the database functions, which take person, role and venue from the session.
 
-type Row = { id: string; venue_id: string; name: string; created_by: string; recipe: unknown; note: string | null; status: string; requester_email: string;
+type Row = { id: string; venue_id: string; name: string; created_by: string; created_by_title: string; recipe: unknown; note: string | null; status: string; requester_email: string;
   requester_role: string; created_at: string; reviewer_email: string | null; reviewed_at: string | null; review_note: string | null; added_directly: boolean };
-const SELECT = "id, venue_id, name, created_by, recipe, note, status, requester_email, requester_role, created_at, reviewer_email, reviewed_at, review_note, added_directly";
+const SELECT = "id, venue_id, name, created_by, created_by_title, recipe, note, status, requester_email, requester_role, created_at, reviewer_email, reviewed_at, review_note, added_directly";
 const DECIDED = "This submission has already been decided. Reload and try again.";
 
 export type FavouritesPage = { headOffice: boolean; venues: { venue: { id: string; name: string }; rows: Favourite[] }[] };
@@ -36,7 +36,7 @@ export async function listFavouritesAs(ctx: AuthContext): Promise<FavouritesPage
   if (error) throw mapInventoryError(error, "read");
   const name = new Map(venues.map((v) => [v.id, v.name]));
   const rows = (data as unknown as Row[]).map((r): Favourite => ({
-    id: r.id, venueId: r.venue_id, venueName: name.get(r.venue_id) ?? "Removed venue", name: r.name, createdBy: r.created_by, recipe: readRecipe(r.recipe),
+    id: r.id, venueId: r.venue_id, venueName: name.get(r.venue_id) ?? "Removed venue", name: r.name, createdBy: r.created_by, createdByTitle: r.created_by_title ?? "", recipe: readRecipe(r.recipe),
     note: r.note, status: r.status as FavouriteStatus, requesterEmail: r.requester_email, requesterRole: r.requester_role, createdAt: r.created_at,
     reviewerEmail: r.reviewer_email, reviewedAt: r.reviewed_at, reviewNote: r.review_note, addedDirectly: r.added_directly === true,
   }));
@@ -48,7 +48,7 @@ export async function submitFavouriteAs(ctx: AuthContext, d: FavouriteInput): Pr
   const role = await myRole(ctx.supabase);
   if (can(role, "anyVenue")) throw new Error("Head office has no venue of its own: a venue's Venue Manager or Supervisor submits these.");
   if (!can(role, "submitFavourites")) throw new Error("Only a Venue Manager or Supervisor can submit a cocktail.");
-  const { data, error } = await ctx.supabase.rpc("submit_venue_cocktail" as never, { _name: d.name, _created_by: d.createdBy, _recipe: d.recipe, _note: d.note ?? null } as never);
+  const { data, error } = await ctx.supabase.rpc("submit_venue_cocktail" as never, { _name: d.name, _created_by: d.createdBy, _created_by_title: d.createdByTitle, _recipe: d.recipe, _note: d.note ?? null } as never);
   if (error) throw error.code === "23505" ? new Error("A cocktail with this name is already waiting for head office.") : mapInventoryError(error);
   return data as unknown as string;
 }
@@ -66,7 +66,7 @@ export async function reviewFavouriteAs(ctx: AuthContext, d: { submissionId: str
 export async function addFavouriteAs(ctx: AuthContext, d: FavouriteInput & { venueId: string }): Promise<string> {
   const role = await myRole(ctx.supabase);
   if (!can(role, "reviewFavourites")) throw new Error("Only head office can add a cocktail straight to a venue's Bartenders' Favourites.");
-  const { data, error } = await ctx.supabase.rpc("add_venue_favourite" as never, { _venue: d.venueId, _name: d.name, _created_by: d.createdBy, _recipe: d.recipe, _note: d.note ?? null } as never);
+  const { data, error } = await ctx.supabase.rpc("add_venue_favourite" as never, { _venue: d.venueId, _name: d.name, _created_by: d.createdBy, _created_by_title: d.createdByTitle, _recipe: d.recipe, _note: d.note ?? null } as never);
   if (error) throw mapInventoryError(error);
   return data as unknown as string;
 }

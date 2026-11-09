@@ -5,7 +5,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { PageTitle } from "@/components/AppNav";
 import { fmtAmount, GLASSES, type RecipeIngredient, type Unit } from "@/lib/cocktails";
-import { FAVOURITE_METHODS, FAVOURITE_UNITS, favouriteStatusLabel, type Favourite, type FavouriteStatus } from "@/lib/favourites";
+import { CREATOR_TITLES, creatorLine, FAVOURITE_METHODS, FAVOURITE_UNITS, favouriteStatusLabel, type Favourite, type FavouriteStatus } from "@/lib/favourites";
 import { addFavourite, getFavourites, reviewFavourite, submitFavourite } from "@/lib/favourites.functions";
 import { announceBarChange } from "@/lib/live";
 import { meta } from "@/lib/meta";
@@ -86,7 +86,8 @@ function FavouriteCard({ f, reviewer }: { f: Favourite; reviewer: boolean }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 className="font-display text-2xl">{f.name}</h3>
-          <p className="text-sm">Created by <strong>{f.createdBy}</strong> · <span className="label">Venue</span> {f.venueName}</p>
+          <p className="text-sm"><strong>{creatorLine({ name: f.createdBy, title: f.createdByTitle })}</strong></p>
+          <p className="text-sm"><span className="label">Venue</span> {f.venueName}</p>
           <p className="text-sm text-muted-foreground">{f.addedDirectly ? "Added by head office:" : "Submitted by"} {f.requesterEmail || "unknown"} ({roleLabel[f.requesterRole as Role] ?? f.requesterRole}), {stamp(f.createdAt)}</p>
         </div>
         <span className={statusClass[f.status]}>{f.addedDirectly ? "Added by head office" : favouriteStatusLabel[f.status]}</span>
@@ -132,6 +133,7 @@ function RecipeForm({ mode, venues = [] }: { mode: "submit" | "add"; venues?: re
   const [from, setFrom] = useState("");
   const [name, setName] = useState("");
   const [createdBy, setCreatedBy] = useState("");
+  const [createdByTitle, setCreatedByTitle] = useState("");
   const [glass, setGlass] = useState("");
   const [method, setMethod] = useState("Shake");
   const [garnish, setGarnish] = useState("");
@@ -139,7 +141,7 @@ function RecipeForm({ mode, venues = [] }: { mode: "submit" | "add"; venues?: re
   const [note, setNote] = useState("");
   const [lines, setLines] = useState<RecipeIngredient[]>([blankLine(), blankLine()]);
   const upd = (i: number, p: Partial<RecipeIngredient>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l)));
-  const reset = () => { setName(""); setCreatedBy(""); setGlass(""); setMethod("Shake"); setGarnish(""); setSteps(""); setNote(""); setFrom(""); setLines([blankLine(), blankLine()]); };
+  const reset = () => { setName(""); setCreatedBy(""); setCreatedByTitle(""); setGlass(""); setMethod("Shake"); setGarnish(""); setSteps(""); setNote(""); setFrom(""); setLines([blankLine(), blankLine()]); };
   // Head office may start from a drink in the bar's list: its recipe is copied into the form, and the venue's copy is its own from then on.
   const startFrom = (id: string) => {
     setFrom(id);
@@ -151,7 +153,7 @@ function RecipeForm({ mode, venues = [] }: { mode: "submit" | "add"; venues?: re
   const venueName = venues.find((v) => v.id === venueId)?.name ?? "";
   const m = useMutation({
     mutationFn: () => {
-      const data = { name, createdBy, recipe: { glass, method, garnish, steps, ingredients: lines }, ...(note.trim() ? { note } : {}) };
+      const data = { name, createdBy, createdByTitle, recipe: { glass, method, garnish, steps, ingredients: lines }, ...(note.trim() ? { note } : {}) };
       return mode === "add" ? add({ data: { ...data, venueId } }) : submit({ data });
     },
     onSuccess: () => {
@@ -161,7 +163,8 @@ function RecipeForm({ mode, venues = [] }: { mode: "submit" | "add"; venues?: re
     },
     onError: (e) => toast.error(mode === "add" ? "Not added" : "Not sent", { description: (e as Error).message }),
   });
-  const ready = name.trim() && createdBy.trim() && lines.some((l) => l.name.trim()) && (mode === "submit" || !!venueId);
+  // A creator name and title are required: nothing is saved to the list without both.
+  const ready = name.trim() && createdBy.trim() && createdByTitle.trim() && lines.some((l) => l.name.trim()) && (mode === "submit" || !!venueId);
   if (!open) return <div className="mb-6"><button className="btn" onClick={() => setOpen(true)}>{mode === "add" ? "+ Add to a venue" : "+ Submit a cocktail"}</button></div>;
   return (
     <form className="panel mb-6 space-y-4" onSubmit={(e) => { e.preventDefault(); if (ready) m.mutate(); }}>
@@ -184,10 +187,12 @@ function RecipeForm({ mode, venues = [] }: { mode: "submit" | "add"; venues?: re
       )}
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block"><span className="label">Cocktail name</span><input className="field mt-1 w-full" maxLength={200} value={name} onChange={(e) => setName(e.target.value)} /></label>
-        <label className="block"><span className="label">Created by (bartender)</span><input className="field mt-1 w-full" maxLength={200} placeholder="e.g. Sam" value={createdBy} onChange={(e) => setCreatedBy(e.target.value)} /></label>
+        <label className="block"><span className="label">Created by (bartender's name)</span><input className="field mt-1 w-full" required maxLength={200} placeholder="e.g. Sam" value={createdBy} onChange={(e) => setCreatedBy(e.target.value)} /></label>
+        <label className="block"><span className="label">Their title</span><input list="fav-titles" className="field mt-1 w-full" required maxLength={100} placeholder="Choose or type, e.g. Head Bartender" value={createdByTitle} onChange={(e) => setCreatedByTitle(e.target.value)} /></label>
         <label className="block"><span className="label">Glass</span><input list="fav-glasses" className="field mt-1 w-full" maxLength={100} value={glass} onChange={(e) => setGlass(e.target.value)} /></label>
         <label className="block"><span className="label">Method</span><select className="field mt-1 w-full" value={method} onChange={(e) => setMethod(e.target.value)}>{FAVOURITE_METHODS.map((x) => <option key={x}>{x}</option>)}</select></label>
       </div>
+      <datalist id="fav-titles">{CREATOR_TITLES.map((t) => <option key={t} value={t} />)}</datalist>
       <datalist id="fav-glasses">{GLASSES.map((g) => <option key={g} value={g} />)}</datalist>
       <datalist id="fav-ings">{s.ingredients.map((x) => <option key={x.name} value={x.name} />)}</datalist>
       <div>

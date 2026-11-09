@@ -29,10 +29,11 @@ export async function loadState(): Promise<State> {
 }
 /** A venue's approved Bartenders' Favourites (0045), read with the service key because the QR menu has no session; only that venue's, approved only.
  *  A failed read gives none, so the menu still loads without them. */
-export async function approvedFavourites(venueId: string): Promise<Pick<Favourite, "id" | "name" | "createdBy" | "recipe" | "status">[]> {
-  const { data, error } = await (supabaseAdmin as any).from("venue_cocktail_submissions").select("id, name, created_by, recipe").eq("venue_id", venueId).eq("status", "approved").order("reviewed_at").limit(200);
+export async function approvedFavourites(venueId: string): Promise<Pick<Favourite, "id" | "name" | "createdBy" | "createdByTitle" | "recipe" | "status">[]> {
+  const { data, error } = await (supabaseAdmin as any).from("venue_cocktail_submissions").select("id, name, created_by, created_by_title, recipe").eq("venue_id", venueId).eq("status", "approved").order("reviewed_at").limit(200);
   if (error) { console.error("Bartenders' Favourites read failed", error.message); return []; }
-  return (data as { id: string; name: string; created_by: string; recipe: unknown }[]).map((r) => ({ id: r.id, name: r.name, createdBy: r.created_by, recipe: readRecipe(r.recipe), status: "approved" as const }));
+  return (data as { id: string; name: string; created_by: string; created_by_title: string | null; recipe: unknown }[])
+    .map((r) => ({ id: r.id, name: r.name, createdBy: r.created_by, createdByTitle: r.created_by_title ?? "", recipe: readRecipe(r.recipe), status: "approved" as const }));
 }
 
 /** A venue's view: bar_state for recipes, and its own inventory records (read through the caller's client, so row-level security decides costs) for ingredients and stock. */
