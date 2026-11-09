@@ -1,0 +1,181 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { useState } from "react";
+import { toast } from "sonner";
+import { PageTitle } from "@/components/AppNav";
+import { fmtAmount, GLASSES, type RecipeIngredient, type Unit } from "@/lib/cocktails";
+import { FAVOURITE_METHODS, FAVOURITE_UNITS, favouriteStatusLabel, type Favourite, type FavouriteStatus } from "@/lib/favourites";
+import { getFavourites, reviewFavourite, submitFavourite } from "@/lib/favourites.functions";
+import { announceBarChange } from "@/lib/live";
+import { meta } from "@/lib/meta";
+import { can, roleLabel, type Role } from "@/lib/permissions";
+import { useStore } from "@/lib/store";
+
+export const Route = createFileRoute("/_authenticated/favourites")({
+  head: () => meta("Bartenders' Favourites", "Cocktails a venue's bartenders created, submitted for that venue's own menu."),
+  component: Favourites,
+});
+
+const KEY = ["favourites"] as const;
+const stamp = (iso: string) => new Date(iso).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
+const statusClass: Record<FavouriteStatus, string> = { pending: "chip", approved: "chip chip-on", rejected: "chip text-destructive" };
+
+/** Head office: every venue, each with its submissions, to approve or reject. Venue Managers and Supervisors: submit for their own venue and follow its
+ *  submissions. Nobody else (the server refuses them too). */
+function Favourites() {
+  const { role } = Route.useRouteContext();
+  const headOffice = can(role, "reviewFavourites");
+  const allowed = headOffice || can(role, "submitFavourites");
+  const list = useServerFn(getFavourites);
+  const q = useQuery({ queryKey: KEY, enabled: allowed, queryFn: () => list() });
+  const [status, setStatus] = useState<FavouriteStatus | "">("");
+  const [onlyWith, setOnlyWith] = useState(true);
+
+  if (!allowed) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Bartenders' Favourites are for Venue Managers, Supervisors and head office.</p></main>;
+  const groups = (q.data?.venues ?? []).map((g) => ({ ...g, shown: g.rows.filter((r) => !status || r.status === status) }));
+  const waiting = groups.reduce((n, g) => n + g.rows.filter((r) => r.status === "pending").length, 0);
+  return (
+    <main className="mx-auto max-w-5xl px-5 py-10">
+      <Link to="/cocktails" className="text-sm text-muted-foreground hover:text-primary">← Cocktails</Link>
+      <PageTitle title="Bartenders' Favourites" sub={headOffice
+        ? `Cocktails each venue's bartenders created, submitted for that venue's own menu.${waiting ? ` ${waiting} waiting for a decision.` : ""} Approving puts it on that venue's Classics menu and QR menu only.`
+        : "Cocktails your bartenders created, submitted for your venue's own Classics menu. Head office approves or rejects each one."} />
+      {!headOffice && <SubmitForm />}
+      <div className="panel mb-6 flex flex-wrap items-center gap-3">
+        <select className="field" aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value as FavouriteStatus | "")}>
+          <option value="">All statuses</option>
+          {(["pending", "approved", "rejected"] as const).map((k) => <option key={k} value={k}>{favouriteStatusLabel[k]}</option>)}
+        </select>
+        {headOffice && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-primary" checked={onlyWith} onChange={(e) => setOnlyWith(e.target.checked)} />Only venues with submissions</label>}
+      </div>
+      {q.isLoading && <p className="text-muted-foreground">Loading…</p>}
+      {q.error && <p className="panel text-destructive">Couldn't load Bartenders' Favourites: {(q.error as Error).message} <button className="underline" onClick={() => void q.refetch()}>Try again</button></p>}
+      {q.data && q.data.venues.length === 0 && <p className="text-muted-foreground">Your account isn't linked to an active venue.</p>}
+      <div className="space-y-6">
+        {groups.filter((g) => !headOffice || !onlyWith || g.rows.length > 0).map((g) => (
+          <section key={g.venue.id} aria-label={g.venue.name}>
+            <h2 className="mb-3 font-display text-3xl">{g.venue.name} <span className="text-base text-muted-foreground">{g.rows.length} submitted{g.rows.some((r) => r.status === "pending") ? `, ${g.rows.filter((r) => r.status === "pending").length} waiting` : ""}</span></h2>
+            {g.shown.length === 0 ? <p className="text-sm text-muted-foreground">{g.rows.length ? "None with this status." : "No submissions yet."}</p> : (
+              <ul className="grid gap-3">{g.shown.map((f) => <FavouriteCard key={f.id} f={f} reviewer={headOffice} />)}</ul>
+            )}
+          </section>
+        ))}
+        {headOffice && onlyWith && q.data && groups.every((g) => g.rows.length === 0) && <p className="text-muted-foreground">No venue has submitted a cocktail yet.</p>}
+      </div>
+    </main>
+  );
+}
+
+function FavouriteCard({ f, reviewer }: { f: Favourite; reviewer: boolean }) {
+  const qc = useQueryClient();
+  const review = useServerFn(reviewFavourite);
+  const [note, setNote] = useState("");
+  const m = useMutation({
+    mutationFn: (approve: boolean) => review({ data: { submissionId: f.id, approve, ...(note.trim() ? { note: note.trim() } : {}) } }),
+    onSuccess: (_, approve) => {
+      toast.success(approve ? `${f.name} is on ${f.venueName}'s Classics menu` : `Rejected ${f.name} for ${f.venueName}`, approve ? { description: "Only that venue's menu and QR menu show it." } : undefined);
+      void qc.invalidateQueries({ queryKey: KEY });
+      if (approve) void announceBarChange();
+    },
+    onError: (e) => { toast.error("Not saved", { description: (e as Error).message }); void qc.invalidateQueries({ queryKey: KEY }); },
+  });
+  const r = f.recipe;
+  return (
+    <li className="panel">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="font-display text-2xl">{f.name}</h3>
+          <p className="text-sm">Created by <strong>{f.createdBy}</strong> · <span className="label">Venue</span> {f.venueName}</p>
+          <p className="text-sm text-muted-foreground">Submitted by {f.requesterEmail || "unknown"} ({roleLabel[f.requesterRole as Role] ?? f.requesterRole}), {stamp(f.createdAt)}</p>
+        </div>
+        <span className={statusClass[f.status]}>{favouriteStatusLabel[f.status]}</span>
+      </div>
+      <div className="mt-3 grid gap-4 md:grid-cols-[1fr_1fr]">
+        <div>
+          <p className="label">Ingredients</p>
+          <ul className="mt-1 divide-y divide-border text-sm">
+            {r.ingredients.map((i, n) => <li key={n} className="flex justify-between gap-3 py-1"><span>{i.name}</span><span className="text-primary">{fmtAmount(i)}</span></li>)}
+          </ul>
+        </div>
+        <div className="space-y-1 text-sm">
+          <p><span className="label">Glass</span> {r.glass || "—"}</p>
+          <p><span className="label">Method</span> {r.method || "—"}</p>
+          <p><span className="label">Garnish</span> {r.garnish || "—"}</p>
+          {r.steps && <p className="text-muted-foreground">{r.steps}</p>}
+          {f.note && <p>"{f.note}"</p>}
+        </div>
+      </div>
+      {f.reviewedAt && <p className="mt-3 text-xs text-muted-foreground">{favouriteStatusLabel[f.status]} by {f.reviewerEmail || "head office"}, {stamp(f.reviewedAt)}{f.reviewNote ? `: ${f.reviewNote}` : ""}</p>}
+      {reviewer && f.status === "pending" && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
+          <input className="field min-w-0 flex-1 py-1 text-sm" aria-label={`Note for ${f.venueName} about ${f.name}`} maxLength={1000} placeholder="Note for the venue (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <button className="btn" disabled={m.isPending} onClick={() => m.mutate(true)}>Approve</button>
+          <button className="btn-ghost" disabled={m.isPending} onClick={() => m.mutate(false)}>Reject</button>
+        </div>
+      )}
+    </li>
+  );
+}
+
+const blankLine = (): RecipeIngredient => ({ name: "", amount: 25, unit: "ml" });
+
+/** A Venue Manager or Supervisor submits a cocktail their bartenders created. Their venue comes from their sign-in, never from this form. */
+function SubmitForm() {
+  const s = useStore();
+  const qc = useQueryClient();
+  const submit = useServerFn(submitFavourite);
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [createdBy, setCreatedBy] = useState("");
+  const [glass, setGlass] = useState("");
+  const [method, setMethod] = useState("Shake");
+  const [garnish, setGarnish] = useState("");
+  const [steps, setSteps] = useState("");
+  const [note, setNote] = useState("");
+  const [lines, setLines] = useState<RecipeIngredient[]>([blankLine(), blankLine()]);
+  const upd = (i: number, p: Partial<RecipeIngredient>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l)));
+  const reset = () => { setName(""); setCreatedBy(""); setGlass(""); setMethod("Shake"); setGarnish(""); setSteps(""); setNote(""); setLines([blankLine(), blankLine()]); };
+  const m = useMutation({
+    mutationFn: () => submit({ data: { name, createdBy, recipe: { glass, method, garnish, steps, ingredients: lines }, ...(note.trim() ? { note } : {}) } }),
+    onSuccess: () => { toast.success(`${name.trim()} sent to head office`, { description: "It's listed below until they approve or reject it." }); reset(); setOpen(false); void qc.invalidateQueries({ queryKey: KEY }); },
+    onError: (e) => toast.error("Not sent", { description: (e as Error).message }),
+  });
+  const ready = name.trim() && createdBy.trim() && lines.some((l) => l.name.trim());
+  if (!open) return <div className="mb-6"><button className="btn" onClick={() => setOpen(true)}>+ Submit a cocktail</button></div>;
+  return (
+    <form className="panel mb-6 space-y-4" onSubmit={(e) => { e.preventDefault(); if (ready) m.mutate(); }}>
+      <h2 className="font-display text-2xl">Submit a cocktail</h2>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block"><span className="label">Cocktail name</span><input className="field mt-1 w-full" maxLength={200} value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <label className="block"><span className="label">Created by (bartender)</span><input className="field mt-1 w-full" maxLength={200} placeholder="e.g. Sam" value={createdBy} onChange={(e) => setCreatedBy(e.target.value)} /></label>
+        <label className="block"><span className="label">Glass</span><input list="fav-glasses" className="field mt-1 w-full" maxLength={100} value={glass} onChange={(e) => setGlass(e.target.value)} /></label>
+        <label className="block"><span className="label">Method</span><select className="field mt-1 w-full" value={method} onChange={(e) => setMethod(e.target.value)}>{FAVOURITE_METHODS.map((x) => <option key={x}>{x}</option>)}</select></label>
+      </div>
+      <datalist id="fav-glasses">{GLASSES.map((g) => <option key={g} value={g} />)}</datalist>
+      <datalist id="fav-ings">{s.ingredients.map((x) => <option key={x.name} value={x.name} />)}</datalist>
+      <div>
+        <span className="label">Ingredients</span>
+        <div className="mt-1 space-y-2">
+          {lines.map((l, i) => (
+            <div key={i} className="flex flex-wrap gap-2">
+              <input list="fav-ings" aria-label={`Ingredient ${i + 1}`} className="field min-w-0 flex-1" placeholder="Ingredient" value={l.name} onChange={(e) => upd(i, { name: e.target.value })} />
+              <input type="number" aria-label={`Amount ${i + 1}`} className="field w-20" min={0} value={l.amount} onChange={(e) => upd(i, { amount: +e.target.value })} />
+              <select aria-label={`Unit ${i + 1}`} className="field" value={l.unit} onChange={(e) => upd(i, { unit: e.target.value as Unit })}>{FAVOURITE_UNITS.map((u) => <option key={u}>{u}</option>)}</select>
+              <button type="button" className="btn-ghost px-2" aria-label={`Remove ingredient ${i + 1}`} onClick={() => setLines(lines.filter((_, j) => j !== i))}>×</button>
+            </div>
+          ))}
+        </div>
+        {lines.length < 30 && <button type="button" className="btn-ghost mt-2" onClick={() => setLines([...lines, blankLine()])}>+ Ingredient</button>}
+      </div>
+      <label className="block"><span className="label">Garnish</span><input className="field mt-1 w-full" maxLength={200} value={garnish} onChange={(e) => setGarnish(e.target.value)} /></label>
+      <label className="block"><span className="label">Method / steps</span><textarea className="field mt-1 h-24 w-full" maxLength={2000} value={steps} onChange={(e) => setSteps(e.target.value)} /></label>
+      <label className="block"><span className="label">Note for head office (optional)</span><textarea className="field mt-1 w-full" rows={2} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} /></label>
+      <div className="flex gap-2">
+        <button className="btn" disabled={!ready || m.isPending}>{m.isPending ? "Sending…" : "Send to head office"}</button>
+        <button type="button" className="btn-ghost" onClick={() => setOpen(false)}>Cancel</button>
+      </div>
+      <p className="text-xs text-muted-foreground">If approved it goes on your venue's Classics menu and QR menu only, credited to who created it. Your venue needs Classics switched on.</p>
+    </form>
+  );
+}

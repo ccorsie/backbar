@@ -4,7 +4,7 @@ export type Role = (typeof ROLES)[number];
 
 export const roleLabel: Record<Role, string> = { admin: "Super Admin", user_admin: "User Admin", venue_manager: "Venue Manager", supervisor: "Supervisor", bartender: "Bartender", viewer: "Viewer" };
 
-export type Action = "anyVenue" | "manageVenues" | "submitRequests" | "seeCosts" | "seeStockPrices" | "reviewStockItems" | "manageStaff" | "editBar" | "editRecipes" | "editStock" | "reviewRequests" | "editCatalogue" | "placeOrders" | "manageSuppliers" | "editVenueSupplier" | "seeAllCompliance" | "manageCompliance" | "completeCompliance" | "complianceTemplates" | "signOffChecklists" | "enableChecklists" | "seeNotifications" | "requestClassics" | "reviewClassics";
+export type Action = "anyVenue" | "manageVenues" | "submitRequests" | "seeCosts" | "seeStockPrices" | "reviewStockItems" | "manageStaff" | "editBar" | "editRecipes" | "editStock" | "reviewRequests" | "editCatalogue" | "placeOrders" | "manageSuppliers" | "editVenueSupplier" | "seeAllCompliance" | "manageCompliance" | "completeCompliance" | "complianceTemplates" | "signOffChecklists" | "enableChecklists" | "seeNotifications" | "requestClassics" | "reviewClassics" | "submitFavourites" | "reviewFavourites";
 
 const allowed: Record<Action, readonly Role[]> = {
   /** Head office (Super Admin, User Admin): no venue of their own, so stock, purchasing, requests, the basket and "View as venue" work through the venue dropdown, at every venue. */
@@ -55,6 +55,10 @@ const allowed: Record<Action, readonly Role[]> = {
   requestClassics: ["venue_manager", "supervisor"],
   /** Approve or reject Classics requests from every venue (0044): head office. */
   reviewClassics: ["admin", "user_admin"],
+  /** Bartenders' Favourites (0045): submit a cocktail the venue's bartenders created, for their own venue's menu, and see their venue's submissions. */
+  submitFavourites: ["venue_manager", "supervisor"],
+  /** Bartenders' Favourites from every venue: approve (on that venue's Classics only) or reject. Head office. */
+  reviewFavourites: ["admin", "user_admin"],
 };
 
 /** Full access: every page and action at every venue, prices included, and any action added later, since can() lets these through whatever its own

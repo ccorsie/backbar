@@ -1,7 +1,7 @@
 import { can, hasFullAccess, roleLabel, type Role } from "@/lib/permissions";
 
 /** Pages the top bar can link to. A union (not `string`) so `<Link to>` type-checks. */
-export type NavTo = "/home" | "/cocktails" | "/wines" | "/ingredients" | "/collections" | "/planner" | "/menu" | "/calculators" | "/stock" | "/shopping" | "/requests" | "/basket" | "/orders" | "/suppliers" | "/venues" | "/users" | "/data" | "/compliance" | "/compliance/templates";
+export type NavTo = "/home" | "/cocktails" | "/favourites" | "/wines" | "/ingredients" | "/collections" | "/planner" | "/menu" | "/calculators" | "/stock" | "/shopping" | "/requests" | "/basket" | "/orders" | "/suppliers" | "/venues" | "/users" | "/data" | "/compliance" | "/compliance/templates";
 export type NavLink = { to: NavTo; label: string };
 export type NavSection = { label: string; links: NavLink[] };
 
@@ -19,14 +19,14 @@ export function navSections(role: Role): NavSection[] {
     // Full access (Super Admin, User Admin): every section and page.
     hasFullAccess(role)
       ? [
-          { label: "Bar", links: [L("/cocktails", "Cocktails"), L("/wines", "Wines"), L("/ingredients", "Ingredients"), L("/collections", "Collections"), L("/planner", "Planner"), L("/menu", "Price list"), L("/calculators", "Calculators")] },
+          { label: "Bar", links: [L("/cocktails", "Cocktails"), L("/favourites", "Bartenders' Favourites"), L("/wines", "Wines"), L("/ingredients", "Ingredients"), L("/collections", "Collections"), L("/planner", "Planner"), L("/menu", "Price list"), L("/calculators", "Calculators")] },
           { label: "Stock & orders", links: [L("/stock", "Stock"), L("/shopping", "Shopping"), L("/basket", "Basket"), L("/requests", "Venue requests")] },
           purchasing,
           compliance,
           { label: "Admin", links: [L("/venues", "Venues"), L("/users", "Accounts"), L("/data", "Import / Export")] },
         ]
       : [
-          { label: "Bar", links: [L("/cocktails", "Our menu"), L("/wines", "Wines"), L("/ingredients", "Ingredients"), L("/calculators", "Calculators")] },
+          { label: "Bar", links: [L("/cocktails", "Our menu"), ...(can(role, "submitFavourites") ? [L("/favourites", "Bartenders' Favourites")] : []), L("/wines", "Wines"), L("/ingredients", "Ingredients"), L("/calculators", "Calculators")] },
           { label: "Stock & orders", links: [L("/stock", "Stock"), ...(role === "viewer" ? [] : [L("/basket", "Basket")]), L("/requests", "Requests")] },
           purchasing,
           compliance,

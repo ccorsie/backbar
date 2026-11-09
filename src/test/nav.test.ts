@@ -3,6 +3,8 @@ import { navSections, venueChipLabel } from "@/lib/nav";
 
 const shape = (role: Parameters<typeof navSections>[0]) => navSections(role).map((s) => [s.label, s.links.map((l) => l.label)]);
 const staffBar = ["Our menu", "Wines", "Ingredients", "Calculators"];
+// Venue Managers and Supervisors also get Bartenders' Favourites, under Our menu (0045).
+const managerBar = ["Our menu", "Bartenders' Favourites", "Wines", "Ingredients", "Calculators"];
 const purchasing = ["Purchasing", ["Orders", "Suppliers"]];
 const compliance = ["Compliance", ["Checks"]];
 const headOffice = ["Compliance", ["Checks", "Templates"]];
@@ -11,7 +13,7 @@ describe("navSections", () => {
   it("admin", () => {
     expect(shape("admin")).toEqual([
       ["Home", ["Home"]],
-      ["Bar", ["Cocktails", "Wines", "Ingredients", "Collections", "Planner", "Price list", "Calculators"]],
+      ["Bar", ["Cocktails", "Bartenders' Favourites", "Wines", "Ingredients", "Collections", "Planner", "Price list", "Calculators"]],
       ["Stock & orders", ["Stock", "Shopping", "Basket", "Venue requests"]],
       purchasing,
       headOffice,
@@ -19,10 +21,10 @@ describe("navSections", () => {
     ]);
   });
   it("venue_manager", () => {
-    expect(shape("venue_manager")).toEqual([["Home", ["Home"]], ["Bar", staffBar], ["Stock & orders", ["Stock", "Basket", "Requests"]], purchasing, compliance, ["Admin", ["Accounts"]]]);
+    expect(shape("venue_manager")).toEqual([["Home", ["Home"]], ["Bar", managerBar], ["Stock & orders", ["Stock", "Basket", "Requests"]], purchasing, compliance, ["Admin", ["Accounts"]]]);
   });
   it("supervisor has Purchasing and no Admin section", () => {
-    expect(shape("supervisor")).toEqual([["Home", ["Home"]], ["Bar", staffBar], ["Stock & orders", ["Stock", "Basket", "Requests"]], purchasing, compliance]);
+    expect(shape("supervisor")).toEqual([["Home", ["Home"]], ["Bar", managerBar], ["Stock & orders", ["Stock", "Basket", "Requests"]], purchasing, compliance]);
   });
   it("bartender has neither Purchasing nor Admin", () => {
     expect(shape("bartender")).toEqual([["Home", ["Home"]], ["Bar", staffBar], ["Stock & orders", ["Stock", "Basket", "Requests"]], compliance]);
@@ -43,11 +45,12 @@ describe("navSections", () => {
   });
   const paths = (role: Parameters<typeof navSections>[0]) => navSections(role).map((s) => s.links.map((l) => l.to));
   const staffPaths = ["/cocktails", "/wines", "/ingredients", "/calculators"];
+  const managerPaths = ["/cocktails", "/favourites", "/wines", "/ingredients", "/calculators"];
   it("venue_manager links go to the expected paths", () => {
-    expect(paths("venue_manager")).toEqual([["/home"], staffPaths, ["/stock", "/basket", "/requests"], ["/orders", "/suppliers"], ["/compliance"], ["/users"]]);
+    expect(paths("venue_manager")).toEqual([["/home"], managerPaths, ["/stock", "/basket", "/requests"], ["/orders", "/suppliers"], ["/compliance"], ["/users"]]);
   });
   it("supervisor and bartender links go to the expected paths", () => {
-    expect(paths("supervisor")).toEqual([["/home"], staffPaths, ["/stock", "/basket", "/requests"], ["/orders", "/suppliers"], ["/compliance"]]);
+    expect(paths("supervisor")).toEqual([["/home"], managerPaths, ["/stock", "/basket", "/requests"], ["/orders", "/suppliers"], ["/compliance"]]);
     expect(paths("bartender")).toEqual([["/home"], staffPaths, ["/stock", "/basket", "/requests"], ["/compliance"]]);
   });
   it("viewer links go to the expected paths, with no way to the basket", () => {

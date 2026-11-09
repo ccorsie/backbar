@@ -3,6 +3,7 @@ import { fromDocument, type State } from "./store";
 import { loadInventory, num } from "./inventory.server";
 import { moreToSip, readSipEdits, type SipGroup, type VenueSipEdits } from "./more-to-sip";
 import { readEdits } from "./venue-menu";
+import { readRecipe, withFavourites, type Favourite } from "./favourites";
 import { id, mapInventoryError, text } from "./inventory";
 import { can, type Role } from "./permissions";
 import type { AuthContext } from "./users.server";
@@ -26,9 +27,19 @@ export async function loadState(): Promise<State> {
   const { data } = await supabaseAdmin.from("bar_state").select("data").eq("id", 1).maybeSingle();
   return fromDocument((data?.data ?? {}) as Record<string, unknown>);
 }
+/** A venue's approved Bartenders' Favourites (0045), read with the service key because the QR menu has no session; only that venue's, approved only.
+ *  A failed read gives none, so the menu still loads without them. */
+export async function approvedFavourites(venueId: string): Promise<Pick<Favourite, "id" | "name" | "createdBy" | "recipe" | "status">[]> {
+  const { data, error } = await (supabaseAdmin as any).from("venue_cocktail_submissions").select("id, name, created_by, recipe").eq("venue_id", venueId).eq("status", "approved").order("reviewed_at").limit(200);
+  if (error) { console.error("Bartenders' Favourites read failed", error.message); return []; }
+  return (data as { id: string; name: string; created_by: string; recipe: unknown }[]).map((r) => ({ id: r.id, name: r.name, createdBy: r.created_by, recipe: readRecipe(r.recipe), status: "approved" as const }));
+}
+
 /** A venue's view: bar_state for recipes, and its own inventory records (read through the caller's client, so row-level security decides costs) for ingredients and stock. */
 async function viewFor(ctx: AuthContext, role: Role, venue: Venue, costs: boolean): Promise<State> {
-  const [s, inv] = await Promise.all([loadState(), loadInventory(ctx.supabase, role, venue.id)]);
+  const [bar, inv, favs] = await Promise.all([loadState(), loadInventory(ctx.supabase, role, venue.id), approvedFavourites(venue.id)]);
+  // This venue's own approved Bartenders' Favourites join its drinks here only (on Classics), never the bar's list.
+  const s = withFavourites(bar, favs);
   return venueView({ ...s, ingredients: inv.ingredients }, venue.menus, venue, { costs, stock: inv.stock, organisationId: venue.organisation_id, edits: editsOf(venue) });
 }
 
@@ -52,8 +63,8 @@ async function publicVenue(token: string) {
 export async function publicMenu(token: string) {
   const v = await publicVenue(token);
   if (!v) return null;
-  const [s, sip] = await Promise.all([loadState(), venueMoreToSip(v.id, [], readSipEdits(v.sip_removed, v.sip_added))]);
-  const m = customerMenu(s, v.menus, v.organisation_id, editsOf(v));
+  const [bar, sip, favs] = await Promise.all([loadState(), venueMoreToSip(v.id, [], readSipEdits(v.sip_removed, v.sip_added)), approvedFavourites(v.id)]);
+  const m = customerMenu(withFavourites(bar, favs), v.menus, v.organisation_id, editsOf(v));
   return { venue: v.name, sections: m.sections, currency: m.currency, menuPrices: m.menuPrices, drinks: await signImages(m.drinks), hasMoreToSip: sip.length > 0 };
 }
 
@@ -140,9 +151,9 @@ export async function removeVenueAs(ctx: AuthContext, d: { venueId: string }): P
     return n ?? 0;
   };
   // Compliance checks (archived ones too) keep their entries' venue, so a venue with any is archived like one holding stock.
-  // Classics requests (0044) are history too: a venue with any is archived, so they keep their venue.
-  const [requests, stockRequests, inventory, compliance, classics] = await Promise.all([count("venue_requests"), count("stock_item_requests"), count("venue_ingredients"), count("compliance_checks"), count("classics_requests")]);
-  if (venueRemoval({ requests, stockRequests, inventory, compliance, classics }) === "archive") {
+  // Classics requests (0044) and Bartenders' Favourites (0045) are history too: a venue with any is archived, so they keep their venue.
+  const [requests, stockRequests, inventory, compliance, classicsRequests, favourites] = await Promise.all([count("venue_requests"), count("stock_item_requests"), count("venue_ingredients"), count("compliance_checks"), count("classics_requests"), count("venue_cocktail_submissions")]);
+  if (venueRemoval({ requests, stockRequests, inventory, compliance, classics: classicsRequests + favourites }) === "archive") {
     const { data, error } = await ctx.supabase.from("venues").update({ active: false, deleted_at: new Date().toISOString(), public_token: crypto.randomUUID() }).eq("id", d.venueId).select("id");
     if (error) throw new Error(error.message);
     if (!data?.length) throw new Error("That venue wasn't found.");
