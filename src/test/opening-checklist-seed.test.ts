@@ -57,3 +57,48 @@ describe("Bar Opening Checklist seed", () => {
     expect(() => seedRows({ name: "x", instruction: "", sections: [{ name: "s", items: ["A", " a "] }] })).toThrow("Duplicate item:  a ");
   });
 });
+
+// The Bar Closing Checklist (supabase/seed/bar-closing-checklist.json): its own template, every item a daily tick in the agreed wording and order,
+// nothing shared with the opening checklist.
+const closing = JSON.parse(readFileSync(new URL("../../supabase/seed/bar-closing-checklist.json", import.meta.url), "utf8")) as ChecklistSeed;
+const closingRows = seedRows(closing);
+
+describe("Bar Closing Checklist seed", () => {
+  it("is its own checklist with its own title and instruction", () => {
+    expect(closing.name).toBe("Bar Closing Checklist");
+    expect(closing.name).not.toBe(seed.name);
+    expect(closing.instruction).toBe("Please complete every check after service ends. Report any issues or shortages to the manager.");
+  });
+
+  it("has exactly the agreed checks, in order, each a daily tick required every day", () => {
+    expect(closingRows.map((r) => r.name)).toEqual([
+      "Cover and refrigerate retained juices, garnishes, and other prepared ingredients",
+      "Empty, wash, and dry ice buckets and scoops",
+      "Wash, dry, and store shakers, strainers, and bar tools",
+      "Clear and clean glassware from the bar; run the final dishwasher cycle",
+      "Take the glass bins to the back",
+      "Clean and store any prep equipment used during service",
+      "Close the till according to venue procedure",
+      "Sweep and mop the bar and back-bar floors",
+      "Switch off the coffee machine, lights, and other equipment according to closing procedure; leave refrigeration running",
+    ]);
+    for (const r of closingRows) expect(r).toMatchObject({ kind: "tick", schedule: "daily", weekday: null, unit: null, min: null, max: null, optionalWeekdays: [] });
+    expect(closingRows.map((r) => r.position)).toEqual(closingRows.map((_, i) => (i + 1) * 10));
+  });
+
+  it("repeats no opening task", () => {
+    const norm = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+    const opening = new Set(rows.map((r) => norm(r.name)));
+    expect(closingRows.filter((r) => opening.has(norm(r.name)))).toEqual([]);
+  });
+
+  it("prints SQL for its own template that only adds what's missing and never touches the opening one", () => {
+    const sql = seedSql(closing, "Six by Nico", "bar-closing-checklist.json");
+    expect(sql).toContain("from supabase/seed/bar-closing-checklist.json");
+    expect(sql).toContain("'Bar Closing Checklist'");
+    expect(sql).not.toContain("Bar Opening Checklist");
+    expect(sql.match(/ON CONFLICT \([^)]*\)+ DO NOTHING/g)).toHaveLength(2);
+    expect(sql).not.toMatch(/DO UPDATE|DELETE|TRUNCATE/);
+    expect(sql).toContain("'Wash, dry, and store shakers, strainers, and bar tools'");
+  });
+});

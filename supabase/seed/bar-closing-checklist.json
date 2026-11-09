@@ -1,0 +1,30 @@
+{
+  "name": "Bar Closing Checklist",
+  "instruction": "Please complete every check after service ends. Report any issues or shortages to the manager.",
+  "sections": [
+    {
+      "name": "Bar clear-down",
+      "items": [
+        "Cover and refrigerate retained juices, garnishes, and other prepared ingredients",
+        "Empty, wash, and dry ice buckets and scoops",
+        "Wash, dry, and store shakers, strainers, and bar tools",
+        "Clear and clean glassware from the bar; run the final dishwasher cycle",
+        "Take the glass bins to the back",
+        "Clean and store any prep equipment used during service"
+      ]
+    },
+    {
+      "name": "Till",
+      "items": [
+        "Close the till according to venue procedure"
+      ]
+    },
+    {
+      "name": "Floors & equipment",
+      "items": [
+        "Sweep and mop the bar and back-bar floors",
+        "Switch off the coffee machine, lights, and other equipment according to closing procedure; leave refrigeration running"
+      ]
+    }
+  ]
+}
