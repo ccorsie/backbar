@@ -55,6 +55,9 @@ function DrinkLines({ d, className }: { d: Pick<CustomerDrink, "ingredients" | "
   );
 }
 
+/** The menu pills, a size up from the app's chip: 14px text with more padding, a little more again on wider screens. */
+const PILL = "px-4 py-1.5 text-sm sm:px-5 sm:py-2";
+
 /** A course heading: the menu's aperitifs, a numbered course, or the rest when the menu has courses. */
 const courseTitle = (course: string | null) => (course === "Aperitif" ? "Aperitifs" : course);
 
@@ -71,7 +74,7 @@ function CustomerMenu() {
     <main className="mx-auto max-w-2xl px-4 pb-16 pt-4">
       {/* Top right, on its own row so it never covers the venue name on a phone. Only when the venue has something to list. */}
       <div className="flex min-h-11 justify-end">
-        {m.hasMoreToSip && <Link to="/m/$token/more-to-sip" params={{ token }} className="chip inline-flex min-h-11 items-center gap-2 px-4">More to Sip <span aria-hidden>→</span></Link>}
+        {m.hasMoreToSip && <Link to="/m/$token/more-to-sip" params={{ token }} className="chip inline-flex min-h-11 items-center gap-2 px-4 text-primary">More to Sip <span aria-hidden>→</span></Link>}
       </div>
       <header className="mt-2 text-center">
         <p className="label text-primary">Cocktail menu</p>
@@ -79,8 +82,8 @@ function CustomerMenu() {
       </header>
       {m.sections.length > 1 && (
         <nav className="mt-6 flex flex-wrap justify-center gap-2">
-          <button className={`chip ${section === "" ? "chip-on" : ""}`} onClick={() => setSection("")}>All</button>
-          {m.sections.map((s) => <button key={s} className={`chip ${section === s ? "chip-on" : ""}`} onClick={() => setSection(s)}>{s}</button>)}
+          <button className={`chip ${PILL} ${section === "" ? "chip-on" : ""}`} onClick={() => setSection("")}>All</button>
+          {m.sections.map((s) => <button key={s} className={`chip ${PILL} ${section === s ? "chip-on" : ""}`} onClick={() => setSection(s)}>{s}</button>)}
         </nav>
       )}
       <div className="mt-8 space-y-10">

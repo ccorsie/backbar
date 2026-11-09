@@ -59,7 +59,16 @@ describe("QR menu prices", () => {
     expect(screen.queryByText(/shake|stir|build/i)).not.toBeInTheDocument();
   });
 
+  it("the menu pills are a size up: bigger text and padding, the same on every pill", () => {
+    render(<Page />);
+    const pills = ["All", "Classics", "Tasting"].map((name) => screen.getByRole("button", { name }));
+    for (const p of pills) for (const c of ["chip", "text-sm", "px-4", "py-1.5"]) expect(p.classList.contains(c)).toBe(true);
+    const sizing = (p: HTMLElement) => [...p.classList].filter((c) => c !== "chip-on").sort().join(" ");
+    expect(new Set(pills.map(sizing)).size).toBe(1);
+  });
+
   it("shows each menu's heading, even when only one menu is chosen", () => {
+
     render(<Page />);
     screen.getByRole("button", { name: "Tasting" }).click();
     expect(screen.getByRole("heading", { level: 2, name: "Tasting" })).toBeInTheDocument();
@@ -110,7 +119,15 @@ describe("QR menu More to Sip button", () => {
     expect(card("Negroni")).toBeInTheDocument();
   });
 
+  it("the More to Sip button keeps its pill style with the menu headings' gold text", () => {
+    render(<Page />);
+    const button = screen.getByRole("link", { name: /More to Sip/ });
+    expect(button.classList.contains("chip")).toBe(true);
+    expect(button.classList.contains("text-primary")).toBe(true);
+  });
+
   it("has no button when the venue has nothing to list", () => {
+
     h.menu.hasMoreToSip = false;
     render(<Page />);
     expect(screen.queryByRole("link", { name: /More to Sip/ })).not.toBeInTheDocument();
