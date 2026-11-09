@@ -52,8 +52,8 @@ export type Ingredient = {
   product?: string | undefined;
   supplier?: string | undefined;
   itemCode?: string | undefined;
-  /** On the QR menu's More to Sip list (per brand), with its selling price; null = none set. Only on the library the Super Admin edits. */
-  onMoreToSip?: boolean | undefined;
+  /** The QR menu's More to Sip override (per brand): true on, false off, null follow the category. sellPrice: its selling price, null = none. */
+  onMoreToSip?: boolean | null | undefined;
   sellPrice?: number | null | undefined;
 };
 

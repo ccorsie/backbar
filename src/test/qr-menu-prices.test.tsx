@@ -55,7 +55,7 @@ describe("QR menu prices", () => {
   it("shows the glass but never the preparation method", () => {
     h.menu.drinks = h.menu.drinks.map((d) => ({ ...d, method: "Shake" }) as CustomerDrink);
     render(<Page />);
-    expect(within(card("Negroni")).getByText("Coupe glass")).toBeInTheDocument();
+    expect(within(card("Negroni")).getByText("Coupe glass")).toHaveClass("text-glass");
     expect(screen.queryByText(/shake|stir|build/i)).not.toBeInTheDocument();
   });
 

@@ -48,14 +48,14 @@ export async function publicMenu(token: string) {
   return { venue: v.name, sections: m.sections, currency: m.currency, menuPrices: m.menuPrices, drinks: await signImages(m.drinks), moreToSip: sip };
 }
 
-/** A venue's More to Sip list from its own stock rows and the shared definitions' tick and selling price. Never the cost tables. A failed read gives an empty
- *  list, so the cocktail menu still loads. */
+/** A venue's More to Sip list from its own active stock rows and the shared definitions' category, override and selling price (moreToSip decides). Never the
+ *  cost tables. A failed read gives an empty list, so the cocktail menu still loads. */
 async function venueMoreToSip(venueId: string): Promise<SipGroup[]> {
   const select = "qty, min_qty, removed_at, ingredients!inner(name, category, on_more_to_sip, sell_price)";
-  const { data, error } = await (supabaseAdmin as any).from("venue_ingredients").select(select).eq("venue_id", venueId).is("removed_at", null).eq("ingredients.on_more_to_sip", true).limit(1000);
+  const { data, error } = await (supabaseAdmin as any).from("venue_ingredients").select(select).eq("venue_id", venueId).is("removed_at", null).gt("qty", 0).limit(1000);
   if (error) { console.error("More to Sip read failed", error.message); return []; }
   return moreToSip((data as any[]).map((r) => ({
-    name: r.ingredients.name, category: r.ingredients.category, onMoreToSip: r.ingredients.on_more_to_sip === true, sellPrice: num(r.ingredients.sell_price),
+    name: r.ingredients.name, category: r.ingredients.category, onMoreToSip: typeof r.ingredients.on_more_to_sip === "boolean" ? r.ingredients.on_more_to_sip : null, sellPrice: num(r.ingredients.sell_price),
     qty: num(r.qty), minQty: num(r.min_qty), removedAt: r.removed_at,
   })));
 }

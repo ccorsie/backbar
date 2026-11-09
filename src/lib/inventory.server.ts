@@ -33,6 +33,8 @@ export async function effectiveScope(ctx: AuthContext, scope: VenueScope): Promi
 type Costs = { price: number | null } | null;
 /** A numeric column as a number; null stays null (unknown), never 0. */
 export const num = (x: unknown): number | null => (x === null || x === undefined ? null : Number(x));
+/** The More to Sip override: true or false as set, null (follow the category) otherwise. */
+const sipOverride = (x: unknown): boolean | null => (typeof x === "boolean" ? x : null);
 
 // ---- Reads ----
 
@@ -57,7 +59,7 @@ async function readCatalogue(supabase: any, venueId: string): Promise<CatalogueR
         // The supplier is the linked one (supplier_id); its name comes through the suppliers relation, for display.
         ...(c ? { price: num(c.price), supplierId: c.supplier_id ?? null, supplier: c.suppliers?.name ?? null, itemCode: c.item_code ?? null } : {}),
         ...(ref ? { referencePrice: num(ref.reference_price) } : {}),
-        onMoreToSip: r.ingredients.on_more_to_sip === true, sellPrice: num(r.ingredients.sell_price),
+        onMoreToSip: sipOverride(r.ingredients.on_more_to_sip), sellPrice: num(r.ingredients.sell_price),
       };
     });
 }
@@ -65,7 +67,7 @@ async function readCatalogue(supabase: any, venueId: string): Promise<CatalogueR
 /** An organisation's shared definitions through the given client; reference prices come back only where row-level security allows them. */
 async function readDefinitions(supabase: any, organisationId: string): Promise<DefinitionRow[]> {
   const rows = await fetchAll<any>((from, to) => supabase.from("ingredients").select("id, name, category, abv, substitutes, bottle_ml, on_more_to_sip, sell_price, ingredient_costs(reference_price)").eq("organisation_id", organisationId).order("id").range(from, to));
-  return rows.map((d) => ({ id: d.id, name: d.name, category: d.category, abv: num(d.abv), substitutes: d.substitutes ?? [], bottleMl: num(d.bottle_ml), onMoreToSip: d.on_more_to_sip === true, sellPrice: num(d.sell_price), ...(d.ingredient_costs ? { referencePrice: num(d.ingredient_costs.reference_price) } : {}) }));
+  return rows.map((d) => ({ id: d.id, name: d.name, category: d.category, abv: num(d.abv), substitutes: d.substitutes ?? [], bottleMl: num(d.bottle_ml), onMoreToSip: sipOverride(d.on_more_to_sip), sellPrice: num(d.sell_price), ...(d.ingredient_costs ? { referencePrice: num(d.ingredient_costs.reference_price) } : {}) }));
 }
 
 /** The recipe library's organisation (Six by Nico), found by name. Fails clearly when it isn't there rather than guessing. */
@@ -182,8 +184,8 @@ export const updateIngredientAs = async (ctx: AuthContext, d: { ingredientId: st
   if ("name" in d.fields) throw new Error("Rename an ingredient with Rename, so recipes that use it change too.");
   return call<void>(ctx, "update_ingredient", { _id: d.ingredientId, _fields: d.fields });
 };
-/** Super Admin only (the database checks): puts a shared definition on or off its brand's More to Sip list, with its selling price (null = none). */
-export const setMoreToSipAs = (ctx: AuthContext, d: { ingredientId: string; on: boolean; price: number | null }) => call<void>(ctx, "set_more_to_sip", { _id: d.ingredientId, _on: d.on, _price: d.price });
+/** Super Admin only (the database checks): a shared definition's More to Sip override for its brand (true on, false off, null follow the category) and its selling price (null = none). */
+export const setMoreToSipAs = (ctx: AuthContext, d: { ingredientId: string; on: boolean | null; price: number | null }) => call<void>(ctx, "set_more_to_sip", { _id: d.ingredientId, _on: d.on, _price: d.price });
 /** Super Admin only. Renames a shared definition and the same-named one in every other organisation, and every recipe line, stock wine link, shelf and shopping entry using the old name, in one database transaction; refused as a whole if the new name exists in any of those organisations. Returns how many recipes changed. */
 export const renameIngredientAs = (ctx: AuthContext, d: { ingredientId: string; name: string }) => call<number>(ctx, "rename_ingredient", { _id: d.ingredientId, _name: d.name });
 
