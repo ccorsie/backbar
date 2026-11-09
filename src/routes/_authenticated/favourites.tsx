@@ -4,9 +4,11 @@ import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 import { toast } from "sonner";
 import { PageTitle } from "@/components/AppNav";
+import { CocktailImage } from "@/components/CocktailImage";
 import { fmtAmount, GLASSES, type RecipeIngredient, type Unit } from "@/lib/cocktails";
-import { CREATOR_TITLES, creatorLine, FAVOURITE_METHODS, FAVOURITE_UNITS, favouriteStatusLabel, type Favourite, type FavouriteStatus } from "@/lib/favourites";
-import { addFavourite, getFavourites, reviewFavourite, submitFavourite } from "@/lib/favourites.functions";
+import { CREATOR_TITLES, creatorLine, favouritePhotoFolder, FAVOURITE_METHODS, FAVOURITE_UNITS, favouriteStatusLabel, type Favourite, type FavouriteStatus } from "@/lib/favourites";
+import { addFavourite, getFavourites, reviewFavourite, setFavouritePhoto, submitFavourite } from "@/lib/favourites.functions";
+import { deleteCocktailImage, MAX_UPLOAD_MB, uploadCocktailImage } from "@/lib/images";
 import { announceBarChange } from "@/lib/live";
 import { meta } from "@/lib/meta";
 import { can, roleLabel, type Role } from "@/lib/permissions";
@@ -84,7 +86,8 @@ function FavouriteCard({ f, reviewer }: { f: Favourite; reviewer: boolean }) {
   return (
     <li className="panel">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
+        <FavouritePhoto f={f} />
+        <div className="min-w-0 flex-1">
           <h3 className="font-display text-2xl">{f.name}</h3>
           <p className="text-sm"><strong>{creatorLine({ name: f.createdBy, title: f.createdByTitle })}</strong></p>
           <p className="text-sm"><span className="label">Venue</span> {f.venueName}</p>
@@ -116,6 +119,55 @@ function FavouriteCard({ f, reviewer }: { f: Favourite; reviewer: boolean }) {
         </div>
       )}
     </li>
+  );
+}
+
+/** This entry's own photo: upload, preview, replace and remove, as on the recipe editor. It's stored in the venue's own folder and shown beside the
+ *  drink on that venue's QR menu only. Everyone who sees the card may change it (head office anywhere, managers and supervisors at their own venue);
+ *  the database checks again. */
+function FavouritePhoto({ f }: { f: Favourite }) {
+  const qc = useQueryClient();
+  const setPhoto = useServerFn(setFavouritePhoto);
+  const [busy, setBusy] = useState(false);
+  // The picked file, shown straight away; the saved photo once the list reloads.
+  const [preview, setPreview] = useState<string | null | undefined>(undefined);
+  const done = (msg: string) => { toast.success(msg, { description: `${f.venueName}'s QR menu shows it now.` }); void qc.invalidateQueries({ queryKey: KEY }); void announceBarChange(); };
+  const pick = async (file?: File) => {
+    if (!file) return;
+    setBusy(true);
+    let uploaded: string | null = null;
+    try {
+      uploaded = await uploadCocktailImage(file, favouritePhotoFolder(f.venueId));
+      const old = await setPhoto({ data: { submissionId: f.id, path: uploaded } });
+      setPreview(URL.createObjectURL(file));
+      if (old) await deleteCocktailImage(old).catch(() => undefined); // no longer used by the entry, so the venue's managers may delete it too
+      done(old ? `Photo replaced for ${f.name}` : `Photo added to ${f.name}`);
+    } catch (e) {
+      if (uploaded) await deleteCocktailImage(uploaded).catch(() => undefined); // an upload the entry never used
+      toast.error("Photo not saved", { description: (e as Error).message });
+    } finally { setBusy(false); }
+  };
+  const remove = async () => {
+    setBusy(true);
+    try {
+      const old = await setPhoto({ data: { submissionId: f.id, path: null } });
+      setPreview(null);
+      if (old) await deleteCocktailImage(old).catch(() => undefined);
+      done(`Photo removed from ${f.name}`);
+    } catch (e) { toast.error("Photo not removed", { description: (e as Error).message }); } finally { setBusy(false); }
+  };
+  const has = preview === undefined ? !!f.photoPath : !!preview;
+  return (
+    <div className="flex shrink-0 flex-col items-start gap-2">
+      <CocktailImage c={{ name: f.name, image: f.photoPath ?? undefined }} src={preview} className="h-28 w-28" />
+      <div className="flex flex-col gap-1">
+        <label className="btn-ghost cursor-pointer px-2 py-1 text-xs">{busy ? "Saving…" : has ? "Replace photo" : "Upload photo"}
+          <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" aria-label={`Photo for ${f.name}`} disabled={busy} onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} />
+        </label>
+        {has && <button type="button" className="btn-ghost px-2 py-1 text-xs" disabled={busy} onClick={() => void remove()}>Remove photo</button>}
+      </div>
+      <p className="max-w-28 text-[10px] leading-tight text-muted-foreground">JPG, PNG or WebP, up to {MAX_UPLOAD_MB} MB. Resized automatically.</p>
+    </div>
   );
 }
 

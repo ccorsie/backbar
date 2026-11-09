@@ -36,7 +36,15 @@ export type Favourite = Omit<FavouriteInput, "note"> & {
   reviewNote: string | null;
   /** Added straight to the venue by head office (0046), not submitted by the venue. */
   addedDirectly: boolean;
+  /** This entry's own photo (0048), in the venue's own folder; null for none. */
+  photoPath: string | null;
 };
+
+/** Where a venue's Bartenders' Favourites photos are stored: its own folder, so one venue's photo never belongs to another's entry. */
+export const favouritePhotoFolder = (venueId: string) => `favourites/${venueId}`;
+/** A photo path the database accepts for this venue (favourite_path_venue in 0048). */
+export const isFavouritePhotoPath = (path: string, venueId?: string) =>
+  /^favourites\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[A-Za-z0-9_-]{1,100}\.webp$/.test(path) && (!venueId || path.split("/")[1] === venueId);
 
 const str = (v: unknown, what: string, max: number, required: boolean): string => {
   if (v === undefined || v === null) v = "";
@@ -92,16 +100,18 @@ export const creatorLine = (c: { name: string; title: string }) => `Created by $
 
 /** The drink an approved favourite becomes at its own venue: in its Bartenders' Favourites section, credited to its creator and their title (creator,
  *  which only these drinks carry). Its id can't clash with the bar's. */
-export function favouriteCocktail(f: Pick<Favourite, "id" | "name" | "createdBy" | "createdByTitle" | "recipe">): Cocktail {
+export function favouriteCocktail(f: Pick<Favourite, "id" | "name" | "createdBy" | "createdByTitle" | "recipe"> & { photoPath?: string | null | undefined }): Cocktail {
   const creator = { name: f.createdBy, title: f.createdByTitle };
   return {
     id: `fav-${f.id}`, name: f.name, glass: f.recipe.glass, method: f.recipe.method, steps: f.recipe.steps, ingredients: f.recipe.ingredients,
     ...(f.recipe.garnish ? { garnish: f.recipe.garnish } : {}),
+    // Its own photo: the server swaps the path for a signed link (signImages) for the venue's screens and QR menu.
+    ...(f.photoPath ? { image: f.photoPath } : {}),
     tags: [FAVOURITE_TAG], section: FAVOURITES_MENU, custom: true, creator, source: `Bartenders' Favourite. ${creatorLine(creator)}`,
   };
 }
 
-type Listed = Pick<Favourite, "id" | "name" | "createdBy" | "createdByTitle" | "recipe" | "status">;
+type Listed = Pick<Favourite, "id" | "name" | "createdBy" | "createdByTitle" | "recipe" | "status"> & { photoPath?: string | null | undefined };
 /** One venue's bar with its approved favourites added to the drinks list and the Bartenders' Favourites section added after its menus (pending and
  *  rejected ones never count). Only ever for that one venue. */
 export function withFavourites<S extends Pick<State, "cocktails" | "sections">>(s: S, favourites: readonly Listed[]): S {

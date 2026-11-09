@@ -10,15 +10,20 @@ const h = vi.hoisted(() => ({
   page: { headOffice: true, venues: [] } as FavouritesPage,
   submit: vi.fn(async () => "new"),
   add: vi.fn(async () => "added"),
+  setPhoto: vi.fn(async (_: unknown): Promise<string | null> => null),
+  upload: vi.fn(async (_f: File, folder: string) => `${folder}/new-photo.webp`),
+  remove: vi.fn(async (_p?: string) => undefined),
   review: vi.fn(async () => undefined),
   success: vi.fn(),
   ping: vi.fn(),
 }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
-vi.mock("@/lib/favourites.functions", () => ({ getFavourites: "list", submitFavourite: "submit", reviewFavourite: "review", addFavourite: "add" }));
+vi.mock("@/lib/favourites.functions", () => ({ getFavourites: "list", submitFavourite: "submit", reviewFavourite: "review", addFavourite: "add", setFavouritePhoto: "photo" }));
+vi.mock("@/lib/images", () => ({ uploadCocktailImage: h.upload, deleteCocktailImage: h.remove, MAX_UPLOAD_MB: 10 }));
+vi.mock("@/components/CocktailImage", () => ({ CocktailImage: ({ c, src }: { c: { name: string; image?: string }; src?: string | null }) => <div data-testid={`photo-${c.name}`}>{src === undefined ? c.image ?? "no photo" : src ?? "no photo"}</div> }));
 vi.mock("@tanstack/react-start", async (real) => ({
   ...(await real<typeof import("@tanstack/react-start")>()),
-  useServerFn: (fn: string) => (fn === "list" ? async () => h.page : fn === "submit" ? h.submit : fn === "add" ? h.add : h.review),
+  useServerFn: (fn: string) => (fn === "list" ? async () => h.page : fn === "submit" ? h.submit : fn === "add" ? h.add : fn === "photo" ? h.setPhoto : h.review),
 }));
 vi.mock("@tanstack/react-router", async (real) => ({
   ...(await real<typeof import("@tanstack/react-router")>()),
@@ -41,7 +46,7 @@ const wrap = () => render(<QueryClientProvider client={new QueryClient({ default
 const recipe = { glass: "Coupe", method: "Shake", garnish: "Lemon twist", steps: "Shake hard", ingredients: [{ name: "Gin", amount: 50, unit: "ml" as const }] };
 const fav = (p: Partial<Favourite>): Favourite => ({
   id: "f1", venueId: "abz", venueName: "Six by Nico Aberdeen", name: "Bramble Twist", createdBy: "Sam", createdByTitle: "Head Bartender", recipe, note: "Our best seller", status: "pending",
-  requesterEmail: "manager@sbn.test", requesterRole: "venue_manager", createdAt: "2026-11-09T10:00:00Z", reviewerEmail: null, reviewedAt: null, reviewNote: null, addedDirectly: false, ...p,
+  requesterEmail: "manager@sbn.test", requesterRole: "venue_manager", createdAt: "2026-11-09T10:00:00Z", reviewerEmail: null, reviewedAt: null, reviewNote: null, addedDirectly: false, photoPath: null, ...p,
 });
 const abz = { id: "abz", name: "Six by Nico Aberdeen" };
 const sw = { id: "sw", name: "Somewhere Byres Road" };
@@ -132,6 +137,60 @@ describe("head office adds straight to a venue", () => {
     wrap();
     expect(await screen.findByRole("button", { name: "+ Submit a cocktail" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "+ Add to a venue" })).not.toBeInTheDocument();
+  });
+});
+
+describe("each entry's photo", () => {
+  const file = new File(["x"], "drink.jpg", { type: "image/jpeg" });
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.role = "venue_manager";
+    globalThis.URL.createObjectURL = vi.fn(() => "blob:preview");
+  });
+
+  it("uploads to the venue's own folder, saves it on the entry and previews it", async () => {
+    h.page = { headOffice: false, venues: [{ venue: abz, rows: [fav({ status: "approved" })] }] };
+    wrap();
+    fireEvent.change(await screen.findByLabelText("Photo for Bramble Twist"), { target: { files: [file] } });
+    await waitFor(() => expect(h.setPhoto).toHaveBeenCalledWith({ data: { submissionId: "f1", path: "favourites/abz/new-photo.webp" } }));
+    expect(h.upload).toHaveBeenCalledWith(file, "favourites/abz");
+    expect(h.remove).not.toHaveBeenCalled();
+    expect(screen.getByTestId("photo-Bramble Twist")).toHaveTextContent("blob:preview");
+    expect(h.success).toHaveBeenCalledWith("Photo added to Bramble Twist", { description: "Six by Nico Aberdeen's QR menu shows it now." });
+    expect(screen.getByRole("button", { name: "Remove photo" })).toBeInTheDocument();
+  });
+
+  it("replaces a photo and deletes the old file once the entry no longer uses it", async () => {
+    h.role = "user_admin";
+    h.page = { headOffice: true, venues: [{ venue: abz, rows: [fav({ status: "approved", photoPath: "favourites/abz/old.webp" })] }] };
+    h.setPhoto.mockResolvedValueOnce("favourites/abz/old.webp");
+    wrap();
+    expect(await screen.findByTestId("photo-Bramble Twist")).toHaveTextContent("favourites/abz/old.webp");
+    expect(screen.getByText("Replace photo")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Photo for Bramble Twist"), { target: { files: [file] } });
+    await waitFor(() => expect(h.remove).toHaveBeenCalledWith("favourites/abz/old.webp"));
+    expect(h.setPhoto).toHaveBeenCalledWith({ data: { submissionId: "f1", path: "favourites/abz/new-photo.webp" } });
+    expect(h.success).toHaveBeenCalledWith("Photo replaced for Bramble Twist", expect.anything());
+  });
+
+  it("removes a photo", async () => {
+    h.page = { headOffice: false, venues: [{ venue: abz, rows: [fav({ photoPath: "favourites/abz/old.webp" })] }] };
+    h.setPhoto.mockResolvedValueOnce("favourites/abz/old.webp");
+    wrap();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove photo" }));
+    await waitFor(() => expect(h.remove).toHaveBeenCalledWith("favourites/abz/old.webp"));
+    expect(h.setPhoto).toHaveBeenCalledWith({ data: { submissionId: "f1", path: null } });
+    expect(screen.getByTestId("photo-Bramble Twist")).toHaveTextContent("no photo");
+  });
+
+  it("if saving it on the entry fails, the new upload is deleted and the old photo stays", async () => {
+    h.page = { headOffice: false, venues: [{ venue: abz, rows: [fav({ photoPath: "favourites/abz/old.webp" })] }] };
+    h.setPhoto.mockRejectedValueOnce(new Error("That photo isn't in this venue's folder."));
+    wrap();
+    fireEvent.change(await screen.findByLabelText("Photo for Bramble Twist"), { target: { files: [file] } });
+    await waitFor(() => expect(h.remove).toHaveBeenCalledWith("favourites/abz/new-photo.webp"));
+    expect(h.remove).not.toHaveBeenCalledWith("favourites/abz/old.webp");
+    expect(screen.getByTestId("photo-Bramble Twist")).toHaveTextContent("favourites/abz/old.webp");
   });
 });
 

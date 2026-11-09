@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { cleanFavourite, type FavouriteInput } from "./favourites";
+import { cleanFavourite, isFavouritePhotoPath, type FavouriteInput } from "./favourites";
 import { id } from "./inventory";
 
 // Thin wrappers: the logic is in favourites.server.ts. Venue and role always come from the session there, never from what the browser sends.
@@ -31,3 +31,12 @@ export const addFavourite = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: FavouriteInput & { venueId: string }) => ({ ...cleanFavourite(d), venueId: id(d?.venueId, "venue") }))
   .handler(async ({ data, context }) => (await import("./favourites.server")).addFavouriteAs(context, data));
+
+/** Set or remove (path null) one entry's photo. */
+export const setFavouritePhoto = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: { submissionId: string; path: string | null }) => {
+    if (d?.path !== null && (typeof d?.path !== "string" || !isFavouritePhotoPath(d.path))) throw new Error("Invalid photo.");
+    return { submissionId: id(d.submissionId, "cocktail"), path: d.path };
+  })
+  .handler(async ({ data, context }) => (await import("./favourites.server")).setFavouritePhotoAs(context, data));

@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Cocktail } from "@/lib/cocktails";
-import { byVenue, cleanFavourite, favouriteCocktail, favouriteMenus, FAVOURITES_MENU, readRecipe, withFavourites, type Favourite } from "@/lib/favourites";
+import { byVenue, cleanFavourite, favouriteCocktail, favouriteMenus, favouritePhotoFolder, FAVOURITES_MENU, isFavouritePhotoPath, readRecipe, withFavourites, type Favourite } from "@/lib/favourites";
 import { initialState, normalize } from "@/lib/store";
 import { customerMenu, venueView } from "@/lib/venue";
 
 const recipe = { glass: "Coupe", method: "Shake", garnish: "Lemon twist", steps: "Shake hard", ingredients: [{ name: "Gin", amount: 50, unit: "ml" as const }, { name: "Lime Juice", amount: 20, unit: "ml" as const }] };
 const fav = (p: Partial<Favourite>): Favourite => ({
   id: "f1", venueId: "abz", venueName: "Six by Nico Aberdeen", name: "Bramble Twist", createdBy: "Sam", createdByTitle: "Head Bartender", recipe, note: null, status: "approved",
-  requesterEmail: "m@sbn.test", requesterRole: "venue_manager", createdAt: "2026-11-09T10:00:00Z", reviewerEmail: "hq@sbn.test", reviewedAt: "2026-11-09T11:00:00Z", reviewNote: null, addedDirectly: false, ...p,
+  requesterEmail: "m@sbn.test", requesterRole: "venue_manager", createdAt: "2026-11-09T10:00:00Z", reviewerEmail: "hq@sbn.test", reviewedAt: "2026-11-09T11:00:00Z", reviewNote: null, addedDirectly: false, photoPath: null, ...p,
 });
 const negroni: Cocktail = { id: "negroni", name: "Negroni", glass: "Rocks", method: "Stir", tags: [], ingredients: [{ name: "Gin", amount: 30, unit: "ml" }], steps: "", section: "Classics" };
 const bar = normalize({ ...initialState, cocktails: [negroni], sections: ["Classics"] });
@@ -69,6 +69,28 @@ describe("a venue's favourites are its own Bartenders' Favourites section", () =
     const v = venueView(withFavourites(bar, [fav({})]), favouriteMenus(["Classics"], [fav({})]), undefined, { organisationId: "org-sbn" });
     expect(v.cocktails.find((c) => c.id === "fav-f1")?.section).toBe(FAVOURITES_MENU);
     expect(v.sections).toEqual(["Classics", FAVOURITES_MENU]);
+  });
+});
+
+describe("each venue's entry has its own photo", () => {
+  const ABZ = "11111111-1111-4111-8111-111111111111", SW = "22222222-2222-4222-8222-222222222222";
+  const photo = `favourites/${ABZ}/3f2b6c1e-0a4d-4c8e-9b7a-5d6e7f8a9b0c.webp`;
+  it("is stored in that venue's own folder, and only a path there is accepted for it", () => {
+    expect(favouritePhotoFolder(ABZ)).toBe(`favourites/${ABZ}`);
+    expect(isFavouritePhotoPath(photo, ABZ)).toBe(true);
+    expect(isFavouritePhotoPath(photo, SW)).toBe(false);
+    expect(isFavouritePhotoPath(`cocktails/abc.webp`)).toBe(false);
+    expect(isFavouritePhotoPath(`favourites/${ABZ}/../x.webp`)).toBe(false);
+    expect(isFavouritePhotoPath(`favourites/${ABZ}/x.png`)).toBe(false);
+  });
+  it("goes with the drink to that venue's QR menu; the same cocktail at another venue keeps its own (or none)", () => {
+    const withPhoto = customerMenu(withFavourites(bar, [fav({ photoPath: photo })]), favouriteMenus(["Classics"], [fav({})]), "org-sbn");
+    expect(withPhoto.drinks.find((d) => d.id === "fav-f1")?.image).toBe(photo);
+    const otherVenue = customerMenu(withFavourites(bar, [fav({ id: "f7", venueId: "sw" })]), favouriteMenus(["Classics"], [fav({})]), "org-sbn");
+    expect(otherVenue.drinks.find((d) => d.name === "Bramble Twist")?.image).toBeUndefined();
+  });
+  it("a drink with no photo has none", () => {
+    expect(favouriteCocktail(fav({}))).not.toHaveProperty("image");
   });
 });
 

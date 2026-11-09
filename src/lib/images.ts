@@ -6,8 +6,9 @@ export const IMAGE_BUCKET = "cocktail-images";
 export const MAX_UPLOAD_MB = 10;
 const MAX_SIDE = 1200;
 
-/** Check type/size, shrink to max 1200px WebP in the browser, then upload. Returns the storage path. */
-export async function uploadCocktailImage(file: File): Promise<string> {
+/** Check type/size, shrink to max 1200px WebP in the browser, then upload. Returns the storage path. folder: "cocktails" for the bar's cocktails,
+ *  favouritePhotoFolder(venue) for a venue's Bartenders' Favourites (0048), which only that venue's managers and head office may write. */
+export async function uploadCocktailImage(file: File, folder = "cocktails"): Promise<string> {
   if (!/^image\/(jpeg|png|webp|gif|heic|heif)$/.test(file.type)) throw new Error("Please choose a JPG, PNG or WebP photo.");
   if (file.size > MAX_UPLOAD_MB * 1024 * 1024) throw new Error(`Photos must be under ${MAX_UPLOAD_MB} MB.`);
   const bmp = await createImageBitmap(file).catch(() => { throw new Error("That file isn't a readable image."); });
@@ -17,7 +18,7 @@ export async function uploadCocktailImage(file: File): Promise<string> {
   canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
   const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/webp", 0.82));
   if (!blob) throw new Error("Couldn't process that image.");
-  const path = `cocktails/${crypto.randomUUID()}.webp`;
+  const path = `${folder}/${crypto.randomUUID()}.webp`;
   const { error } = await supabase.storage.from(IMAGE_BUCKET).upload(path, blob, { contentType: "image/webp", cacheControl: "31536000" });
   if (error) throw new Error(error.message);
   return path;
