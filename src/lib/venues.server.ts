@@ -57,16 +57,12 @@ export async function publicMenu(token: string) {
   return { venue: v.name, sections: m.sections, currency: m.currency, menuPrices: m.menuPrices, drinks: await signImages(m.drinks), hasMoreToSip: sip.length > 0 };
 }
 
-/** The public More to Sip page behind the same token: what the venue has in stock now (moreToSip), names, selling prices and the venue menus each is on only.
- *  menus: the filters after All, every menu the venue has switched on (the bar's order), whether or not a drink is assigned to it yet. */
+/** The public More to Sip page behind the same token: what the venue has in stock now (moreToSip) by section, names and selling prices only. */
 export async function publicMoreToSip(token: string) {
   const v = await publicVenue(token);
   if (!v) return null;
-  const s = await loadState();
-  // The venue's menus as the cocktail page orders them (venueView: the bar's menu order, only those switched on here).
-  const venueMenus = s.sections.filter((m) => v.menus.includes(m));
-  const groups = await venueMoreToSip(v.id, venueMenus, readSipEdits(v.sip_removed, v.sip_added));
-  return { venue: v.name, currency: s.currency, menus: venueMenus, groups };
+  const [s, groups] = await Promise.all([loadState(), venueMoreToSip(v.id, [], readSipEdits(v.sip_removed, v.sip_added))]);
+  return { venue: v.name, currency: s.currency, groups };
 }
 
 /** A venue's More to Sip list from its own active stock rows and the shared definitions' category, override and selling price (moreToSip decides). Never the

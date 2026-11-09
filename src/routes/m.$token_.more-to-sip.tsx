@@ -1,7 +1,6 @@
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { onBarChange } from "@/lib/live";
-import { sipFilter } from "@/lib/more-to-sip";
 import { formatMoney } from "@/lib/prices";
 import { getPublicMoreToSip } from "@/lib/venues.functions";
 
@@ -42,15 +41,40 @@ function useLiveRefresh() {
   }, [router]);
 }
 
+/** A section's anchor, from its heading: stable while the heading is, unique by position. */
+const sectionId = (category: string, i: number) => `sip-${category.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}-${i}`;
+
+/** The one section selector: a dropdown styled as the cocktail page's pill, its options the page's own section headings. Choosing one scrolls there. */
+function SectionPicker({ sections }: { sections: { id: string; category: string }[] }) {
+  const [value, setValue] = useState("");
+  const go = (id: string) => {
+    setValue(id);
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    try { history.replaceState(null, "", `#${id}`); } catch { /* the address is a convenience */ }
+  };
+  return (
+    <div className="sticky top-0 z-10 -mx-4 mt-6 flex justify-center bg-background/95 px-4 py-2 backdrop-blur">
+      <label className="relative inline-flex">
+        <span className="sr-only">Jump to a section</span>
+        <select className="chip chip-on min-h-11 cursor-pointer appearance-none bg-background pl-4 pr-9 text-sm" value={value} onChange={(e) => e.target.value && go(e.target.value)}>
+          <option value="">Jump to a section…</option>
+          {sections.map((x) => <option key={x.id} value={x.id}>{x.category}</option>)}
+        </select>
+        <span aria-hidden className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-primary">▾</span>
+      </label>
+    </div>
+  );
+}
+
 function MoreToSipPage() {
   const m = Route.useLoaderData();
   const { token } = Route.useParams();
-  const [menu, setMenu] = useState("");
   useLiveRefresh();
   if (!m) return <Unavailable />;
-  // A chosen menu the venue has since switched off falls back to All.
-  const chosen = m.menus.includes(menu) ? menu : "";
-  const groups = sipFilter(m.groups, chosen);
+  // The sections as the page shows them, in order: the selector's options come from these, so they follow any change to the headings.
+  const sections = m.groups.map((g, i) => ({ ...g, id: sectionId(g.category, i) }));
   return (
     <main className="mx-auto max-w-2xl px-4 pb-16 pt-4">
       <div className="flex min-h-11">
@@ -61,17 +85,11 @@ function MoreToSipPage() {
         <h1 className="mt-2 font-display text-5xl">More to Sip</h1>
         <p className="mt-2 text-muted-foreground">{m.venue}</p>
       </header>
-      {/* The one menu selector, the cocktail page's pills: All, then every menu the venue has switched on. All is every eligible drink; a menu, those assigned to it. */}
-      {m.menus.length > 0 && (
-        <nav className="mt-6 flex flex-wrap justify-center gap-2">
-          <button className={`chip ${chosen === "" ? "chip-on" : ""}`} onClick={() => setMenu("")}>All</button>
-          {m.menus.map((x) => <button key={x} className={`chip ${chosen === x ? "chip-on" : ""}`} onClick={() => setMenu(x)}>{x}</button>)}
-        </nav>
-      )}
+      {sections.length > 1 && <SectionPicker sections={sections} />}
       <div className="mt-8 space-y-8">
-        {groups.map((g) => (
-          <section key={g.category} aria-labelledby={`sip-${g.category}`}>
-            <h2 id={`sip-${g.category}`} className="label mb-3 text-primary">{g.category}</h2>
+        {sections.map((g) => (
+          <section key={g.id} id={g.id} aria-labelledby={`${g.id}-h`} className="scroll-mt-20">
+            <h2 id={`${g.id}-h`} className="label mb-3 text-primary">{g.category}</h2>
             <ul className="space-y-2">
               {g.items.map((i) => (
                 <li key={i.name} className="panel flex items-baseline justify-between gap-3 px-4 py-3">
@@ -82,8 +100,7 @@ function MoreToSipPage() {
             </ul>
           </section>
         ))}
-        {m.groups.length === 0 && <p className="text-center text-muted-foreground">Nothing else is available right now. Please ask a member of staff.</p>}
-        {m.groups.length > 0 && groups.length === 0 && <p className="text-center text-muted-foreground">No drinks on the {chosen} menu right now. Choose All to see everything available.</p>}
+        {sections.length === 0 && <p className="text-center text-muted-foreground">Nothing else is available right now. Please ask a member of staff.</p>}
       </div>
     </main>
   );

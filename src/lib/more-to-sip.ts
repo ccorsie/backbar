@@ -86,7 +86,3 @@ export function moreToSip(rows: readonly SipSource[], venueMenus: readonly strin
   const byName = (a: string, b: string) => a.localeCompare(b, "en", { sensitivity: "base" });
   return [...groups].sort(([a], [b]) => byName(a, b)).map(([category, items]) => ({ category, items: [...items.values()].sort((a, b) => byName(a.name, b.name)) }));
 }
-
-/** The groups under one filter: "" (All) is every item; a menu is the items on it, empty categories dropped. */
-export const sipFilter = (groups: readonly SipGroup[], menu: string): SipGroup[] =>
-  !menu ? [...groups] : groups.map((g) => ({ ...g, items: g.items.filter((i) => i.menus.includes(menu)) })).filter((g) => g.items.length);

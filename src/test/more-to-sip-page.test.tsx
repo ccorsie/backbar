@@ -1,9 +1,9 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentType, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SipGroup } from "@/lib/more-to-sip";
 
-type Page = { venue: string; currency: string; menus: string[]; groups: SipGroup[] } | null;
+type Page = { venue: string; currency: string; groups: SipGroup[] } | null;
 const h = vi.hoisted(() => ({ page: null as unknown, invalidate: vi.fn(), ping: null as null | (() => void) }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
 vi.mock("@/lib/venues.functions", () => ({ getPublicMoreToSip: vi.fn() }));
@@ -24,7 +24,7 @@ const groups: SipGroup[] = [
 ];
 
 describe("More to Sip page", () => {
-  beforeEach(() => { h.page = { venue: "Test Venue", currency: "£", menus: ["Classics", "Guilty Pleasures"], groups } satisfies Page; h.invalidate.mockClear(); });
+  beforeEach(() => { h.page = { venue: "Test Venue", currency: "£", groups } satisfies Page; h.invalidate.mockClear(); });
 
   it("has a clear way back to the cocktail menu", () => {
     render(<Sip />);
@@ -40,37 +40,43 @@ describe("More to Sip page", () => {
     expect(document.body.textContent).not.toMatch(/qty|in stock|×/i);
   });
 
-  it("has the cocktail page's menu pills: All first and on, then each menu with drinks", () => {
+  it("has one section selector, a pill-styled dropdown whose options are the page's own headings, and no menu pills", () => {
     render(<Sip />);
-    const nav = screen.getByRole("navigation");
-    expect(within(nav).getAllByRole("button").map((b) => [b.textContent, b.className.includes("chip-on")])).toEqual([["All", true], ["Classics", false], ["Guilty Pleasures", false]]);
+    const select = screen.getByRole("combobox", { name: "Jump to a section" });
+    expect(select.className).toContain("chip");
+    expect(screen.getAllByRole("combobox")).toHaveLength(1);
+    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+    expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["Jump to a section…", "Beer & Cider", "Wine · Red"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((x) => x.textContent)).toEqual(["Beer & Cider", "Wine · Red"]);
   });
 
-  it("a menu pill shows only that menu's drinks, and All shows every one again", async () => {
+  it("choosing a section takes the guest to it and keeps every drink on the page", async () => {
+    const seen: string[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) { seen.push(this.id); } as typeof Element.prototype.scrollIntoView;
     render(<Sip />);
-    await act(async () => screen.getByRole("button", { name: "Classics" }).click());
-    expect(screen.getByRole("button", { name: "Classics" }).className).toContain("chip-on");
-    expect(screen.getAllByRole("listitem").map((li) => li.firstChild!.textContent)).toEqual(["Peroni"]);
-    expect(screen.queryByRole("heading", { level: 2, name: "Wine · Red" })).not.toBeInTheDocument();
-    await act(async () => screen.getByRole("button", { name: "All" }).click());
-    expect(screen.getAllByRole("listitem").map((li) => li.firstChild!.textContent)).toEqual(["Asahi", "Peroni", "Pinotage"]);
-  });
-
-  it("is one selector: All and every menu the venue has, even one with no drink assigned yet, which says so", async () => {
-    h.page = { venue: "Test Venue", currency: "£", menus: ["Classics", "Guilty Pleasures", "Christmas"], groups } satisfies Page;
-    render(<Sip />);
-    expect(screen.getAllByRole("navigation")).toHaveLength(1);
-    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-    expect(within(screen.getByRole("navigation")).getAllByRole("button").map((b) => b.textContent)).toEqual(["All", "Classics", "Guilty Pleasures", "Christmas"]);
-    await act(async () => screen.getByRole("button", { name: "Christmas" }).click());
-    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
-    expect(screen.getByText(/No drinks on the Christmas menu right now/)).toBeInTheDocument();
-    await act(async () => screen.getByRole("button", { name: "All" }).click());
+    const select = screen.getByRole("combobox", { name: "Jump to a section" }) as HTMLSelectElement;
+    const wine = [...select.options].find((o) => o.textContent === "Wine · Red")!.value;
+    await act(async () => { fireEvent.change(select, { target: { value: wine } }); });
+    expect(seen).toEqual([wine]);
+    expect(document.getElementById(wine)!.querySelector("h2")!.textContent).toBe("Wine · Red");
+    expect(select.value).toBe(wine);
     expect(screen.getAllByRole("listitem")).toHaveLength(3);
   });
 
+  it("the options follow the sections: a new heading appears, one with nothing left goes", () => {
+    h.page = { venue: "Test Venue", currency: "£", groups: [groups[0]!, { category: "Water", items: [{ name: "Still", price: null, menus: [] }] }] } satisfies Page;
+    render(<Sip />);
+    expect([...screen.getByRole("combobox").querySelectorAll("option")].map((o) => o.textContent)).toEqual(["Jump to a section…", "Beer & Cider", "Water"]);
+  });
+
+  it("has no selector with only one section", () => {
+    h.page = { venue: "Test Venue", currency: "£", groups: [groups[0]!] } satisfies Page;
+    render(<Sip />);
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  });
+
   it("says so when nothing is available", () => {
-    h.page = { venue: "Test Venue", currency: "£", menus: [], groups: [] } satisfies Page;
+    h.page = { venue: "Test Venue", currency: "£", groups: [] } satisfies Page;
     render(<Sip />);
     expect(screen.getByText(/Nothing else is available right now/)).toBeInTheDocument();
   });

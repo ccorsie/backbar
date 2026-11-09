@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { customerFacingCategory, isCustomerDrink, moreToSip, NO_SIP_EDITS, readSipEdits, sipAddHere, sipCategory, sipEditorItems, sipFilter, sipRemoveHere, type SipSource } from "@/lib/more-to-sip";
+import { customerFacingCategory, isCustomerDrink, moreToSip, NO_SIP_EDITS, readSipEdits, sipAddHere, sipCategory, sipEditorItems, sipRemoveHere, type SipSource } from "@/lib/more-to-sip";
 
 const row = (name: string, o: Partial<SipSource> = {}): SipSource =>
   ({ name, category: "Beer & Cider", onMoreToSip: null, sellPrice: null, qty: 5, minQty: null, removedAt: null, ...o });
@@ -57,12 +57,6 @@ describe("More to Sip", () => {
     ], venueMenus);
     it("each item carries only this venue's menus it's assigned to, in the venue's order, matched ignoring case and spacing", () => {
       expect(g.flatMap((x) => x.items.map((i) => [i.name, i.menus]))).toEqual([["Asahi", []], ["Peroni", ["Classics", "Guilty Pleasures"]], ["Pinotage", ["Guilty Pleasures"]]]);
-    });
-    it("All is every item; a menu is only its items, with empty categories dropped", () => {
-      expect(sipFilter(g, "")).toEqual(g);
-      expect(sipFilter(g, "Classics").flatMap((x) => x.items.map((i) => i.name))).toEqual(["Peroni"]);
-      expect(sipFilter(g, "Classics").map((x) => x.category)).toEqual(["Beer & Cider"]);
-      expect(sipFilter(g, "Guilty Pleasures").flatMap((x) => x.items.map((i) => i.name))).toEqual(["Peroni", "Pinotage"]);
     });
     it("a name listed twice keeps the menus of both", () => {
       const twice = moreToSip([row("Peroni", { sipMenus: ["Classics"] }), row("peroni", { sipMenus: ["Guilty Pleasures"] })], venueMenus);
