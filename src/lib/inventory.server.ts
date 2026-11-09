@@ -43,7 +43,9 @@ export async function getCatalogueAs(ctx: AuthContext, venueId: string): Promise
   const { scope, role } = await effectiveScope(ctx, { kind: "venue", id: venueId });
   if (scope?.kind !== "venue") return [];
   const seesRemoved = role === "admin" || role === "venue_manager" || role === "supervisor";
-  return (await readCatalogue(ctx.supabase, scope.id)).filter((r) => seesRemoved || !r.removedAt);
+  // A selling price is one of the bar's prices: only for roles that see them (seeCosts; never a User Admin, as with the price list).
+  const prices = can(role, "seeCosts");
+  return (await readCatalogue(ctx.supabase, scope.id)).filter((r) => seesRemoved || !r.removedAt).map((r) => (prices ? r : { ...r, sellPrice: null }));
 }
 
 /** Every row a venue holds, removed ones included, through the given client (so row-level security decides, including which costs come back). */

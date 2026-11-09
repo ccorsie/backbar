@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Role } from "@/lib/permissions";
 import { replaceRole } from "@/lib/staff-rules";
-import { createStaffAs, deleteUserAs, listUsersAs, setStaffRoleAs, type AuthContext } from "@/lib/users.server";
+import { createStaffAs, deleteUserAs, listUsersAs, setStaffRoleAs, setStaffVenueAs, type AuthContext } from "@/lib/users.server";
 import { getOrdersAs, reviewRequestLineAs } from "@/lib/purchasing.server";
 import { addLibraryIngredientsAs, getCatalogueAs, getIngredientsAs, getOverviewAs, importLibraryAs } from "@/lib/inventory.server";
 import { publicMenu, publicMoreToSip, submitRequestAs, venueBarFor } from "@/lib/venues.server";
@@ -680,24 +680,43 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         noRows(await db("useradmin").from("venue_members").select("*").limit(5));
       });
 
-      it("is refused catalogue prices and items, venue writes and rename", async () => {
+      it("is refused catalogue prices and items, direct staff links and rename", async () => {
         const item = (await svc.from("venue_ingredients").select("id").eq("venue_id", venueId.one).limit(1).single()).data!.id;
         await fails(db("useradmin").rpc("update_venue_ingredient", { _vi: item, _fields: { price: 1 } }));
         await fails(db("useradmin").rpc("remove_venue_ingredient", { _vi: item }));
         const anyDef = (await svc.from("ingredients").select("id").limit(1).single()).data!.id;
         await fails(db("useradmin").rpc("rename_ingredient", { _id: anyDef, _name: `req ua rename ${run}` }));
         await fails(db("useradmin").rpc("update_ingredient", { _id: anyDef, _fields: { abv: 1 } }));
-        const [before] = await stateOf("venues", "id", venueId.one);
-        blocked(await db("useradmin").from("venues").update({ menus: ["Hacked"] }).eq("id", venueId.one).select());
-        blocked(await db("useradmin").from("venues").delete().eq("id", venueId.one).select());
-        insertDenied(await db("useradmin").from("venues").insert({ name: `Hacked ua ${run}` }));
+        // Staff links only through the server's staff rules (setStaffVenueAs), never written directly.
         insertDenied(await db("useradmin").from("venue_members").insert({ user_id: ids.get("manager0"), venue_id: venueId.one }));
+      });
+
+      it("manages venues (0042): changes a venue's menus and its own menu edits, and they're restored", async () => {
+        const [before] = await stateOf("venues", "id", venueId.one);
+        const { data, error } = await db("useradmin").from("venues").update({ menus: [...before.menus, `ua menu ${run}`], menu_removed: [{ cocktailId: "x", menu: "Classics" }] }).eq("id", venueId.one).select("id");
+        expect(error).toBeNull();
+        expect(data).toHaveLength(1);
+        await svc.from("venues").update({ menus: before.menus, menu_removed: before.menu_removed }).eq("id", venueId.one);
         expect((await stateOf("venues", "id", venueId.one))[0]).toEqual(before);
       });
 
       it("reads every venue's name for the Accounts page", async () => {
         const { data } = await db("useradmin").from("venues").select("name").in("name", [venueNames.one, venueNames.two]);
         expect(data).toHaveLength(2);
+      });
+
+      it("links venue staff to a venue and unlinks them through the staff rules, never head office accounts", async () => {
+        const target = ids.get("manager0")!;
+        try {
+          expect(await setStaffVenueAs(await ua(), { id: target, venueId: venueId.one })).toEqual({ ok: true });
+          expect((await svc.from("venue_members").select("venue_id").eq("user_id", target)).data).toEqual([{ venue_id: venueId.one }]);
+        } finally {
+          expect(await setStaffVenueAs(await ua(), { id: target, venueId: null })).toEqual({ ok: true });
+        }
+        expect((await svc.from("venue_members").select("venue_id").eq("user_id", target)).data).toEqual([]);
+        await expect(setStaffVenueAs(await ua(), { id: ids.get("admin")!, venueId: venueId.one })).rejects.toThrow();
+        await expect(setStaffVenueAs(await ua(), { id: ids.get("useradmin")!, venueId: venueId.one })).rejects.toThrow();
+        await expect(setStaffVenueAs(await as("manager1"), { id: ids.get("bartender1")!, venueId: venueId.two })).rejects.toThrow("You can only manage staff at your own venue.");
       });
 
       it("lists every account", async () => {

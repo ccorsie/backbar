@@ -223,3 +223,24 @@ describe("inviteRedirectBase", () => {
     expect(inviteRedirectBase("https://camserver.tail7e9969.ts.net", "https://my.site")).toBe("https://camserver.tail7e9969.ts.net");
   });
 });
+
+describe("Venues page staff links (setStaffVenueAs uses these rules)", () => {
+  const ua: Actor = { userId: "ua", role: "user_admin", venueId: null };
+  const sa: Actor = { userId: "sa", role: "admin", venueId: null };
+  it("head office links venue staff to any venue, or unlinks them", () => {
+    for (const actor of [sa, ua]) {
+      ok(actor, { targetId: "b", targetRole: "bartender", targetVenueId: "v1", newVenueId: "v2" });
+      ok(actor, { targetId: "m", targetRole: "venue_manager", targetVenueId: null, newVenueId: "v1" });
+      ok(actor, { targetId: "b", targetRole: "bartender", targetVenueId: "v1", newVenueId: null });
+    }
+  });
+  it("a User Admin never moves a Super Admin or another User Admin, and nobody moves their own account", () => {
+    refused(ua, { targetId: "sa2", targetRole: "admin", targetVenueId: null, newVenueId: "v1" });
+    refused(ua, { targetId: "ua2", targetRole: "user_admin", targetVenueId: null, newVenueId: "v1" });
+    refused(ua, { targetId: "ua", targetRole: "user_admin", targetVenueId: null, newVenueId: "v1" });
+    refused(sa, { targetId: "sa2", targetRole: "admin", targetVenueId: null, newVenueId: "v1" });
+  });
+  it("a Venue Manager still can't move anyone to another venue", () => {
+    refused({ userId: "m", role: "venue_manager", venueId: "v1" }, { targetId: "b", targetRole: "bartender", targetVenueId: "v1", newVenueId: "v2" });
+  });
+});

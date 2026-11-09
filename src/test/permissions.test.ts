@@ -20,6 +20,7 @@ const table: Record<Exclude<Action, "editRecipes" | ComplianceAction | "anyVenue
   placeOrders: { admin: true, venue_manager: true, supervisor: true, bartender: false, viewer: false },
   manageSuppliers: { admin: true, venue_manager: false, supervisor: false, bartender: false, viewer: false },
   editVenueSupplier: { admin: true, venue_manager: true, supervisor: false, bartender: false, viewer: false },
+  manageVenues: { admin: true, venue_manager: false, supervisor: false, bartender: false, viewer: false },
 };
 
 describe("permissions", () => {
@@ -48,10 +49,10 @@ describe("permissions", () => {
 
   // Head office (6 Nov 2026): a User Admin also sends supply requests for any venue, counts stock, reviews request lines, and has full purchasing with prices,
   // but never the catalogue (prices, items), the bar's prices, item requests (they add catalogue items), or the Super Admin's own tools.
-  it("a User Admin manages staff, edits recipes and has full purchasing and stock counts, nothing else", () => {
+  it("a User Admin manages staff and venues, edits recipes and has full purchasing and stock counts, nothing else", () => {
     const actions = [...Object.keys(table), "editRecipes", "anyVenue"] as Action[];
     expect(actions.filter((a) => can("user_admin", a)).sort()).toEqual(
-      ["anyVenue", "editRecipes", "editStock", "editVenueSupplier", "manageStaff", "manageSuppliers", "placeOrders", "reviewRequests", "seeStockPrices", "submitRequests"]);
+      ["anyVenue", "editRecipes", "editStock", "editVenueSupplier", "manageStaff", "manageSuppliers", "manageVenues", "placeOrders", "reviewRequests", "seeStockPrices", "submitRequests"]);
     for (const a of ["seeCosts", "editBar", "editCatalogue", "reviewStockItems"] as Action[]) expect(can("user_admin", a)).toBe(false);
   });
 

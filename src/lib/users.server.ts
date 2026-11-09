@@ -132,6 +132,28 @@ export async function setStaffRoleAs(ctx: AuthContext, data: { id: string; role:
   return { ok: true };
 }
 
+/** Link an account to a venue, move it to another, or (venueId null) unlink it: the Venues page's staff chips. Same rules as every staff change
+ *  (checkStaffChange): head office at any venue, never a Super Admin or (for a User Admin) another User Admin; a User Admin account never has a venue.
+ *  The venue must exist and not be archived. */
+export async function setStaffVenueAs(ctx: AuthContext, data: { id: string; venueId: string | null }) {
+  const actor = await getActor(ctx);
+  checkStaffChange(actor, {}); // refuse non-managers before any service-role read
+  const target = await loadTarget(data.id);
+  checkStaffChange(actor, { targetId: data.id, ...(target.role ? { targetRole: target.role } : {}), targetVenueId: target.venueId, newVenueId: data.venueId });
+  if (data.venueId && (target.role === "admin" || target.role === "user_admin")) throw new Error("Head office accounts aren't linked to a venue.");
+  if (data.venueId === null) {
+    const { error } = await supabaseAdmin.from("venue_members").delete().eq("user_id", data.id);
+    if (error) throw new Error(error.message);
+    return { ok: true };
+  }
+  const { data: venue, error: e1 } = await supabaseAdmin.from("venues").select("id").eq("id", data.venueId).is("deleted_at", null).maybeSingle();
+  if (e1) throw new Error(e1.message);
+  if (!venue) throw new Error("That venue wasn't found.");
+  const { error } = await supabaseAdmin.from("venue_members").upsert({ user_id: data.id, venue_id: data.venueId }, { onConflict: "user_id" });
+  if (error) throw new Error(error.message);
+  return { ok: true };
+}
+
 export async function deleteUserAs(ctx: AuthContext, data: { id: string }) {
   const actor = await getActor(ctx);
   checkStaffChange(actor, {}); // refuse non-managers before any service-role read

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Cocktail } from "@/lib/cocktails";
 
 const drink = (id: string, section: string, menus?: string[]): Cocktail => ({ id, name: id, glass: "Rocks", method: "Stir", tags: [], ingredients: [], steps: "", section, ...(menus ? { menus } : {}) });
-const h = vi.hoisted(() => ({ row: null as unknown, updates: [] as { values: unknown; id: string }[], stock: [] as unknown[] }));
+const h = vi.hoisted(() => ({ role: "admin" as string, row: null as unknown, updates: [] as { values: unknown; id: string }[], stock: [] as unknown[] }));
 const item = (ingredientId: string, name: string, category: string, o: object = {}) =>
   ({ id: `vi-${ingredientId}`, venueId: "v1", ingredientId, name, category, abv: null, substitutes: [], ingredientBottleMl: null, product: null, bottleMl: null, unit: null, qty: 4, minQty: null, parQty: null, countedAt: null, removedAt: null, onMoreToSip: null, sellPrice: null, sipMenus: [], ...o });
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
@@ -29,7 +29,7 @@ vi.mock("@/integrations/supabase/client", () => ({
 }));
 vi.mock("@tanstack/react-router", async (real) => ({
   ...(await real<typeof import("@tanstack/react-router")>()),
-  createFileRoute: () => (opts: object) => ({ ...opts, useRouteContext: () => ({ isAdmin: true }), useParams: () => ({ id: "v1" }) }),
+  createFileRoute: () => (opts: object) => ({ ...opts, useRouteContext: () => ({ role: h.role }), useParams: () => ({ id: "v1" }) }),
   Link: ({ children, to: _to, ...p }: { children: ReactNode; to: string }) => <a {...p}>{children}</a>,
 }));
 
@@ -45,6 +45,7 @@ const cards = () => screen.queryAllByRole("heading", { level: 2 }).map((x) => x.
 describe("venue Edit Menu page filters", () => {
   beforeEach(() => {
     h.row = { id: "v1", name: "Test One", menus: ["Classics", "Guilty Pleasures"], organisation_id: null, active: true, public_token: "t", menu_removed: [], menu_added: [] };
+    h.role = "admin";
     h.updates = [];
     h.stock = [
       item("i-peroni", "Peroni", "Beer & Cider", { sipMenus: ["Guilty Pleasures"], sellPrice: 5.5 }), item("i-foamer", "Foamer", "Other", { onMoreToSip: false }),
@@ -115,5 +116,25 @@ describe("venue Edit Menu page filters", () => {
     expect(within(card).queryByText("Peroni")).not.toBeInTheDocument();
     await act(async () => screen.getByRole("button", { name: "Guilty Pleasures (2)" }).click());
     expect(within(await other()).getByText("Peroni")).toBeInTheDocument();
+  });
+
+  it("a User Admin manages every venue's menu here too, with no prices shown", async () => {
+    h.role = "user_admin";
+    await show();
+    expect(screen.getByRole("heading", { level: 2, name: "Classics" })).toBeInTheDocument();
+    const card = await other();
+    expect(await within(card).findByText("Peroni")).toBeInTheDocument();
+    expect(within(card).getByText("Peroni").closest("li")).not.toHaveTextContent("£");
+    await act(async () => within(within(card).getByText("Peroni").closest("li")!).getByRole("button", { name: "Remove" }).click());
+    expect(h.updates).toEqual([{ id: "v1", values: { sip_removed: ["i-peroni"], sip_added: [] } }]);
+  });
+
+  it("other roles can't open it", async () => {
+    for (const role of ["venue_manager", "supervisor", "bartender", "viewer"]) {
+      h.role = role;
+      const { unmount } = render(<QueryClientProvider client={new QueryClient()}><Page /></QueryClientProvider>);
+      expect(screen.getByText("Only head office can manage venues.")).toBeInTheDocument();
+      unmount();
+    }
   });
 });

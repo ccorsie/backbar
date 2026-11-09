@@ -12,6 +12,7 @@ import { formatMoney, shownPrice } from "@/lib/prices";
 import { getCatalogue } from "@/lib/inventory.functions";
 import type { CatalogueRow } from "@/lib/inventory";
 import { readSipEdits, sipAddHere, sipCategory, sipEditorItems, sipRemoveHere, type VenueSipEdits } from "@/lib/more-to-sip";
+import { can } from "@/lib/permissions";
 import { useStore } from "@/lib/store";
 import { addHere, placementsAt, readEdits, removeHere, type MenuVenue, type VenueMenuEdits } from "@/lib/venue-menu";
 
@@ -24,14 +25,16 @@ export const Route = createFileRoute("/_authenticated/venues_/$id/menu")({
 type Row = { id: string; name: string; menus: string[]; organisation_id: string | null; active: boolean; public_token: string; menu_removed: unknown; menu_added: unknown; sip_removed: unknown; sip_added: unknown };
 
 function VenueMenuPage() {
-  const { isAdmin } = Route.useRouteContext();
+  const { role } = Route.useRouteContext();
+  // Head office (Super Admin, User Admin): every venue's menu. Prices only for roles that see the bar's prices (never a User Admin).
+  const manages = can(role, "manageVenues"), prices = can(role, "seeCosts");
   const { id } = Route.useParams();
   const s = useStore();
   const qc = useQueryClient();
   // The menu filter, as on the Cocktails page: "" is All. It only narrows what is shown; every add and remove still saves to this venue alone.
   const [selected, setSelected] = useState("");
   const venue = useQuery({
-    queryKey: ["venues", id], enabled: isAdmin,
+    queryKey: ["venues", id], enabled: manages,
     queryFn: async () => {
       const { data, error } = await supabase.from("venues").select("id, name, menus, organisation_id, active, public_token, menu_removed, menu_added, sip_removed, sip_added").eq("id", id).is("deleted_at", null).maybeSingle();
       if (error) throw error;
@@ -40,7 +43,7 @@ function VenueMenuPage() {
   });
   // The venue's stock list, as the Ingredients and Stock pages read it (same records and query key, so a stock change re-reads it here too).
   const catalogueFn = useServerFn(getCatalogue);
-  const stock = useQuery({ queryKey: ["inventory", "catalogue", id], enabled: isAdmin, queryFn: () => catalogueFn({ data: { venueId: id } }) });
+  const stock = useQuery({ queryKey: ["inventory", "catalogue", id], enabled: manages, queryFn: () => catalogueFn({ data: { venueId: id } }) });
   // Each change saves straight away, like the menu chips on the Venues page, and tells open screens (and this venue's staff) to re-read.
   const save = useMutation({
     mutationFn: async ({ values }: { values: { menu_removed: VenueMenuEdits["removed"]; menu_added: VenueMenuEdits["added"] } | { sip_removed: string[]; sip_added: string[] }; done: string }) => {
@@ -52,7 +55,7 @@ function VenueMenuPage() {
   });
 
   const back = <Link to="/venues" className="text-sm text-muted-foreground hover:text-primary">← Venues</Link>;
-  if (!isAdmin) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Only the bar admin can manage venues.</p></main>;
+  if (!manages) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Only head office can manage venues.</p></main>;
   if (venue.isLoading) return <main className="mx-auto max-w-4xl px-5 py-10">{back}<p className="mt-6 text-muted-foreground">Loading…</p></main>;
   if (venue.isError) return <main className="mx-auto max-w-4xl px-5 py-10">{back}<p className="panel mt-6 text-destructive">Couldn't load this venue. {(venue.error as Error).message} <button className="underline" onClick={() => void venue.refetch()}>Try again</button></p></main>;
   const v = venue.data;
@@ -89,9 +92,9 @@ function VenueMenuPage() {
       {menus.length === 0 && <p className="panel text-muted-foreground">This venue has no menus switched on. Tick its menus on the <Link to="/venues" className="text-primary underline">Venues</Link> page first.</p>}
       <div className="space-y-6">
         {shown.map((m) => (
-          <MenuCard key={m} menu={m} venue={at} edits={edits} cocktails={s.cocktails} priceList={s.menu} currency={s.currency} busy={save.isPending} onChange={change} />
+          <MenuCard key={m} menu={m} venue={at} edits={edits} cocktails={s.cocktails} priceList={prices ? s.menu : []} currency={s.currency} busy={save.isPending} onChange={change} />
         ))}
-        <OtherDrinksCard menu={chosen} stock={stock} edits={sipEdits} currency={s.currency} busy={save.isPending} onChange={sipChange} />
+        <OtherDrinksCard menu={chosen} stock={stock} edits={sipEdits} currency={s.currency} prices={prices} busy={save.isPending} onChange={sipChange} />
       </div>
     </main>
   );
@@ -156,8 +159,8 @@ function MenuCard({ menu, venue, edits, cocktails, priceList, currency, busy, on
 
 /** The venue's other drinks: what it has in stock now (not syrups), as its QR menu's More to Sip page lists them. Remove and Add change this venue only;
  *  the item stays on its stock list, in the brand's ingredients and at every other venue. Under a menu pill, only items assigned to that menu. */
-function OtherDrinksCard({ menu, stock, edits, currency, busy, onChange }: {
-  menu: string; stock: { data?: CatalogueRow[] | undefined; isLoading: boolean; isError: boolean; error: unknown; refetch: () => unknown }; edits: VenueSipEdits; currency: string; busy: boolean;
+function OtherDrinksCard({ menu, stock, edits, currency, prices, busy, onChange }: {
+  menu: string; prices: boolean; stock: { data?: CatalogueRow[] | undefined; isLoading: boolean; isError: boolean; error: unknown; refetch: () => unknown }; edits: VenueSipEdits; currency: string; busy: boolean;
   onChange: (next: VenueSipEdits, done: string) => void;
 }) {
   const rows = (stock.data ?? []).map((r) => ({ ...r, onMoreToSip: r.onMoreToSip ?? null, sellPrice: r.sellPrice ?? null, sipMenus: r.sipMenus ?? [] }));
@@ -165,7 +168,7 @@ function OtherDrinksCard({ menu, stock, edits, currency, busy, onChange }: {
   const items = sipEditorItems(rows, edits).filter(onMenu);
   const listed = items.filter((r) => r.listed), notListed = items.filter((r) => !r.listed);
   const line = (r: (typeof items)[number]) => (
-    <span className="min-w-0 break-words">{r.name}<span className="text-xs text-muted-foreground"> · {sipCategory(r.category)}{r.sellPrice != null ? ` · ${formatMoney(r.sellPrice, currency)}` : ""}</span></span>
+    <span className="min-w-0 break-words">{r.name}<span className="text-xs text-muted-foreground"> · {sipCategory(r.category)}{prices && r.sellPrice != null ? ` · ${formatMoney(r.sellPrice, currency)}` : ""}</span></span>
   );
   return (
     <section className="panel" aria-labelledby="other-drinks">

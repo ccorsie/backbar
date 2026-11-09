@@ -4,11 +4,14 @@ export type Role = (typeof ROLES)[number];
 
 export const roleLabel: Record<Role, string> = { admin: "Super Admin", user_admin: "User Admin", venue_manager: "Venue Manager", supervisor: "Supervisor", bartender: "Bartender", viewer: "Viewer" };
 
-export type Action = "anyVenue" | "submitRequests" | "seeCosts" | "seeStockPrices" | "reviewStockItems" | "manageStaff" | "editBar" | "editRecipes" | "editStock" | "reviewRequests" | "editCatalogue" | "placeOrders" | "manageSuppliers" | "editVenueSupplier" | "seeAllCompliance" | "manageCompliance" | "completeCompliance" | "complianceTemplates" | "signOffChecklists" | "enableChecklists" | "seeNotifications";
+export type Action = "anyVenue" | "manageVenues" | "submitRequests" | "seeCosts" | "seeStockPrices" | "reviewStockItems" | "manageStaff" | "editBar" | "editRecipes" | "editStock" | "reviewRequests" | "editCatalogue" | "placeOrders" | "manageSuppliers" | "editVenueSupplier" | "seeAllCompliance" | "manageCompliance" | "completeCompliance" | "complianceTemplates" | "signOffChecklists" | "enableChecklists" | "seeNotifications";
 
 const allowed: Record<Action, readonly Role[]> = {
   /** Head office (Super Admin, User Admin): no venue of their own, so stock, purchasing, requests, the basket and "View as venue" work through the venue dropdown, at every venue. */
   anyVenue: ["admin", "user_admin"],
+  /** The Venues page: add, rename, deactivate, archive or delete venues, switch their menus on or off, each venue's Edit Menu and its staff links
+   *  (through checkStaffChange). Every venue and every menu, now and in future. A User Admin still sees no prices there (seeCosts). */
+  manageVenues: ["admin", "user_admin"],
   /** Send a supply request (the basket): staff for their own venue; head office for the venue they choose. */
   submitRequests: ["admin", "user_admin", "venue_manager", "supervisor", "bartender"],
   /** The bar's prices: recipe costs, wine prices, the price list and the library's reference prices. A User Admin never sees these (bar_state_for_editing). */

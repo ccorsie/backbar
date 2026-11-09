@@ -270,15 +270,16 @@ describe.skipIf(!url || !key || !seed || !secret)("the app on the inventory reco
       expect((await service().from("venue_members").select("user_id").eq("user_id", member)).data).toEqual([]);
       expect((await service().from("venue_ingredients").select("id").eq("venue_id", v)).data).toHaveLength(1);
     });
-    it("an empty venue is deleted, and only the Super Admin can remove one", async () => {
+    it("an empty venue is deleted, and only head office can remove one", async () => {
       const v = await tmpVenue("Empty");
-      await fails(removeVenueAs(await as("manager1"), { venueId: v }), "Only the Super Admin can manage venues.");
+      await fails(removeVenueAs(await as("manager1"), { venueId: v }), "Only head office can manage venues.");
       expect(await removeVenueAs(await as("admin"), { venueId: v })).toBe("deleted");
       expect((await service().from("venues").select("id").eq("id", v)).data).toEqual([]);
     });
-    it("the Add venue form lists organisations for the Super Admin only", async () => {
+    it("the Add venue form lists organisations for head office only", async () => {
       expect((await listOrganisationsAs(await as("admin"))).map((o) => o.name)).toEqual(expect.arrayContaining([LIBRARY_ORGANISATION]));
-      await fails(listOrganisationsAs(await as("manager1")), "Only the Super Admin can manage venues.");
+      expect((await listOrganisationsAs(await as("useradmin"))).map((o) => o.name)).toEqual(expect.arrayContaining([LIBRARY_ORGANISATION]));
+      await fails(listOrganisationsAs(await as("manager1")), "Only head office can manage venues.");
     });
     it("Add venue needs an existing organisation, checked on the server, and the Super Admin", async () => {
       const admin = await as("admin");
@@ -289,8 +290,15 @@ describe.skipIf(!url || !key || !seed || !secret)("the app on the inventory reco
       await fails(addVenueAs(admin, { name: nm("No org"), organisationId: undefined as unknown as string }), "Invalid organisation.");
       await fails(addVenueAs(admin, { name: nm("No org"), organisationId: "" }), "Invalid organisation.");
       await fails(addVenueAs(admin, { name: nm("Unknown org"), organisationId: crypto.randomUUID() }), "Choose an organisation that exists.");
-      await fails(addVenueAs(await as("manager1"), { name: nm("By manager"), organisationId: orgA }), "Only the Super Admin can manage venues.");
+      await fails(addVenueAs(await as("manager1"), { name: nm("By manager"), organisationId: orgA }), "Only head office can manage venues.");
       for (const n of ["No org", "Unknown org", "By manager"]) await none(nm(n));
+    });
+    it("a User Admin adds and removes venues like the Super Admin (manageVenues, 0042)", async () => {
+      const ua = await as("useradmin");
+      const v = await addVenueAs(ua, { name: nm("Added by UA"), organisationId: orgA });
+      expect((await service().from("venues").select("name, organisation_id").eq("id", v).single()).data).toEqual({ name: nm("Added by UA"), organisation_id: orgA });
+      expect(await removeVenueAs(ua, { venueId: v })).toBe("deleted");
+      expect((await service().from("venues").select("id").eq("id", v)).data).toEqual([]);
     });
   });
 

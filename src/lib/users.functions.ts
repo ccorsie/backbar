@@ -38,3 +38,13 @@ export const deleteUser = createServerFn({ method: "POST" })
     return { ...d, id: d.id.toLowerCase() };
   })
   .handler(async ({ data, context }) => (await import("./users.server")).deleteUserAs(context, data));
+
+/** The Venues page's staff chips: link an account to a venue, move it, or unlink it (venueId null). Checked by checkStaffChange on the server. */
+export const setStaffVenue = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: { id: string; venueId: string | null }) => {
+    if (!UUID.test(d?.id ?? "")) throw new Error("Invalid account.");
+    if (d.venueId !== null && !UUID.test(d.venueId ?? "")) throw new Error("Invalid venue.");
+    return { id: d.id.toLowerCase(), venueId: d.venueId === null ? null : d.venueId.toLowerCase() };
+  })
+  .handler(async ({ data, context }) => (await import("./users.server")).setStaffVenueAs(context, data));

@@ -117,19 +117,25 @@ export async function submitRequestAs(ctx: AuthContext, data: { lines: BasketLin
   return { id: saved as string, duplicate: false };
 }
 
-/** Super Admin: every organisation, for the Add venue form. */
+/** Head office (manageVenues: Super Admin, User Admin), checked from the session. */
+async function assertManagesVenues(ctx: AuthContext) {
+  if (!can(await myRole(ctx.supabase), "manageVenues")) throw new Error("Only head office can manage venues.");
+}
+
+/** Head office: every organisation, for the Add venue form. */
 export async function listOrganisationsAs(ctx: AuthContext): Promise<{ id: string; name: string }[]> {
-  if ((await myRole(ctx.supabase)) !== "admin") throw new Error("Only the Super Admin can manage venues.");
+  await assertManagesVenues(ctx);
   const { data, error } = await ctx.supabase.from("organisations").select("id, name").order("name");
   if (error) throw new Error(error.message);
   return data;
 }
 
-/** Super Admin: removes a venue. One holding inventory, any request or any compliance check is archived (hidden, QR switched off, history and the database's links kept), and its staff are unlinked only once that has succeeded. An empty venue is deleted, which unlinks its staff with it. */
+/** Head office: removes a venue. One holding inventory, any request or any compliance check is archived (hidden, QR switched off, history and the database's links kept), and its staff are unlinked only once that has succeeded. An empty venue is deleted, which unlinks its staff with it. */
 export async function removeVenueAs(ctx: AuthContext, d: { venueId: string }): Promise<"archived" | "deleted"> {
-  if ((await myRole(ctx.supabase)) !== "admin") throw new Error("Only the Super Admin can manage venues.");
+  await assertManagesVenues(ctx);
+  // Counted with the service key, after the role check: what decides archive or delete must be every row, whatever the caller's own read policies show.
   const count = async (table: string) => {
-    const { count: n, error } = await ctx.supabase.from(table).select("id", { count: "exact", head: true }).eq("venue_id", d.venueId);
+    const { count: n, error } = await (supabaseAdmin as any).from(table).select("id", { count: "exact", head: true }).eq("venue_id", d.venueId);
     if (error) throw new Error(`Couldn't check the venue's ${table.replace(/_/g, " ")}: ${error.message}`);
     return n ?? 0;
   };
@@ -139,7 +145,8 @@ export async function removeVenueAs(ctx: AuthContext, d: { venueId: string }): P
     const { data, error } = await ctx.supabase.from("venues").update({ active: false, deleted_at: new Date().toISOString(), public_token: crypto.randomUUID() }).eq("id", d.venueId).select("id");
     if (error) throw new Error(error.message);
     if (!data?.length) throw new Error("That venue wasn't found.");
-    const { error: unlink } = await ctx.supabase.from("venue_members").delete().eq("venue_id", d.venueId);
+    // Staff links have no write policy for a User Admin, so the unlink of an archived venue's staff uses the service key, after the checks above.
+    const { error: unlink } = await supabaseAdmin.from("venue_members").delete().eq("venue_id", d.venueId);
     if (unlink) throw new Error(`The venue is archived, but its staff couldn't be unlinked: ${unlink.message}`);
     return "archived";
   }
@@ -150,9 +157,9 @@ export async function removeVenueAs(ctx: AuthContext, d: { venueId: string }): P
   return "deleted";
 }
 
-/** Super Admin: adds a venue in an existing organisation, checked here on the server (the database can't require one until Plan B1 Task 9, while old code may still insert). */
+/** Head office: adds a venue in an existing organisation, checked here on the server (the database can't require one until Plan B1 Task 9, while old code may still insert). */
 export async function addVenueAs(ctx: AuthContext, d: { name: string; organisationId: string }): Promise<string> {
-  if ((await myRole(ctx.supabase)) !== "admin") throw new Error("Only the Super Admin can manage venues.");
+  await assertManagesVenues(ctx);
   const name = text(d?.name, "Venue name");
   const organisationId = id(d?.organisationId, "organisation");
   const { data: org, error: e1 } = await ctx.supabase.from("organisations").select("id").eq("id", organisationId).maybeSingle();

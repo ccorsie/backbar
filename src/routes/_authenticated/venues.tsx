@@ -7,7 +7,8 @@ import { PageTitle } from "@/components/AppNav";
 import { meta } from "@/lib/meta";
 import { supabase } from "@/integrations/supabase/client";
 import { useStore } from "@/lib/store";
-import { listUsers } from "@/lib/users.functions";
+import { listUsers, setStaffVenue } from "@/lib/users.functions";
+import { can } from "@/lib/permissions";
 import { addVenue, listOrganisations, removeVenue } from "@/lib/venues.functions";
 import { VenueQr } from "@/components/VenueQr";
 import { announceBarChange } from "@/lib/live";
@@ -21,41 +22,42 @@ export const Route = createFileRoute("/_authenticated/venues")({
 type Venue = { id: string; name: string; active: boolean; menus: string[]; public_token: string; organisation_id: string | null };
 
 function Venues() {
-  const { isAdmin } = Route.useRouteContext();
+  const { role } = Route.useRouteContext();
+  // Head office (Super Admin, User Admin): every venue and every menu. The server and database check the same permission.
+  const manages = can(role, "manageVenues");
   const s = useStore();
   const qc = useQueryClient();
   const list = useServerFn(listUsers);
   const orgsFn = useServerFn(listOrganisations);
   const removeFn = useServerFn(removeVenue);
+  const staffVenueFn = useServerFn(setStaffVenue);
   const addFn = useServerFn(addVenue);
   // Server functions throw; run expects a { error } result like the direct table writes.
   const viaServer = (fn: () => Promise<unknown>) => async () => { try { await fn(); return { error: null }; } catch (e) { return { error: { message: (e as Error).message } }; } };
   const [name, setName] = useState("");
   const [org, setOrg] = useState("");
-  const orgs = useQuery({ queryKey: ["organisations"], enabled: isAdmin, queryFn: () => orgsFn() });
+  const orgs = useQuery({ queryKey: ["organisations"], enabled: manages, queryFn: () => orgsFn() });
   const [toDelete, setToDelete] = useState<Venue | null>(null);
   const venues = useQuery({
-    queryKey: ["venues"], enabled: isAdmin,
+    queryKey: ["venues"], enabled: manages,
     queryFn: async () => {
       const { data, error } = await supabase.from("venues").select("id, name, active, menus, public_token, organisation_id").is("deleted_at", null).order("name");
       if (error) throw error;
       return data as Venue[];
     },
   });
-  const members = useQuery({
-    queryKey: ["venue_members"], enabled: isAdmin,
-    queryFn: async () => (await supabase.from("venue_members").select("user_id, venue_id")).data ?? [],
-  });
-  const users = useQuery({ queryKey: ["users"], queryFn: () => list(), enabled: isAdmin });
-  const refresh = () => { qc.invalidateQueries({ queryKey: ["venues"] }); qc.invalidateQueries({ queryKey: ["venue_members"] }); };
+  const users = useQuery({ queryKey: ["users"], queryFn: () => list(), enabled: manages });
+  // Each account's venue comes with the account list (listUsers, read by the server's staff rules), so head office never reads staff links directly.
+  const refresh = () => { qc.invalidateQueries({ queryKey: ["venues"] }); qc.invalidateQueries({ queryKey: ["users"] }); };
   const run = useMutation({
     mutationFn: async (fn: () => PromiseLike<{ error: { message: string } | null }>) => { const { error } = await fn(); if (error) throw new Error(error.message); },
     onSuccess: () => { refresh(); void announceBarChange(); }, onError: (e: Error) => toast.error(e.message),
   });
 
-  if (!isAdmin) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Only the bar admin can manage venues.</p></main>;
+  if (!manages) return <main className="mx-auto max-w-3xl px-5 py-10"><p className="text-muted-foreground">Only head office can manage venues.</p></main>;
 
-  const viewers = (users.data ?? []).filter((u) => u.role !== "admin");
+  // Staff who can be linked to a venue: never a head office account (Super Admin, User Admin), which has no venue.
+  const viewers = (users.data ?? []).filter((u) => u.role !== "admin" && u.role !== "user_admin");
   return (
     <main className="mx-auto max-w-4xl px-5 py-10">
       <PageTitle title="Venues" sub="Each venue sees only the menus you tick, and its staff can send you supply requests." />
@@ -93,11 +95,11 @@ function Venues() {
             <p className="label mt-4">Staff accounts</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {viewers.map((u) => {
-                const at = members.data?.find((m) => m.user_id === u.id)?.venue_id;
+                const at = u.venueId;
                 const here = at === v.id;
                 return (
                   <button key={u.id} className={`chip ${here ? "chip-on" : ""}`} title={at && !here ? "Currently at another venue — clicking moves them here" : ""}
-                    onClick={() => run.mutate(() => here ? supabase.from("venue_members").delete().eq("user_id", u.id) : supabase.from("venue_members").upsert({ user_id: u.id, venue_id: v.id }))}>
+                    onClick={() => run.mutate(viaServer(() => staffVenueFn({ data: { id: u.id, venueId: here ? null : v.id } })))}>
                     {here ? "✓ " : at ? "↪ " : ""}{u.email}
                   </button>
                 );

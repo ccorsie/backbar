@@ -16,7 +16,7 @@ export function navSections(role: Role): NavSection[] {
   // Compliance: every role's own section; brand templates for head office (Super Admin, User Admin).
   const compliance: NavSection = { label: "Compliance", links: [L("/compliance", "Checks"), ...(can(role, "complianceTemplates") ? [L("/compliance/templates", "Templates")] : [])] };
   // User Admin: head office. Recipes, stock counts, the basket and requests, purchasing, accounts and compliance at every venue.
-  // No bar prices (Price list, Planner), Ingredients (the catalogue), Shopping or Venues.
+  // Venues too (manageVenues): every venue and its menus. No bar prices (Price list, Planner), Ingredients (the catalogue) or Shopping.
   if (role === "user_admin") {
     return [
       { label: "Home", links: [L("/home", "Home")] },
@@ -24,7 +24,7 @@ export function navSections(role: Role): NavSection[] {
       { label: "Stock & orders", links: [L("/stock", "Stock"), L("/basket", "Basket"), L("/requests", "Venue requests")] },
       purchasing,
       compliance,
-      { label: "Admin", links: [L("/users", "Accounts"), L("/data", "Import / Export")] },
+      { label: "Admin", links: [L("/venues", "Venues"), L("/users", "Accounts"), L("/data", "Import / Export")] },
     ];
   }
   const sections: NavSection[] =
