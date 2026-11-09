@@ -288,6 +288,13 @@
       "when": 1793700033000,
       "tag": "0042_user_admin_venues",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1793700034000,
+      "tag": "0043_user_admin_full_access",
+      "breakpoints": true
     }
   ]
 }

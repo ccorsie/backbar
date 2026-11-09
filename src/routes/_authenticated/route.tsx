@@ -6,7 +6,7 @@ import { AppNav } from "@/components/AppNav";
 import { hasPendingSave, loadBar, useAccess } from "@/lib/store";
 import { onBarChange } from "@/lib/live";
 import { myRole } from "@/lib/venue";
-import { can } from "@/lib/permissions";
+import { can, hasFullAccess } from "@/lib/permissions";
 
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
@@ -14,7 +14,8 @@ export const Route = createFileRoute("/_authenticated")({
     const { data } = await supabase.auth.getUser();
     if (!data.user) throw redirect({ to: "/auth" });
     const role = await myRole(supabase);
-    return { user: data.user, role, isAdmin: role === "admin" };
+    // isAdmin: full access (Super Admin, User Admin). Account rules on the Users page check the Super Admin itself.
+    return { user: data.user, role, isAdmin: hasFullAccess(role) };
   },
   component: Layout,
 });

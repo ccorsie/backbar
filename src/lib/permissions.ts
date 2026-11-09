@@ -53,7 +53,14 @@ const allowed: Record<Action, readonly Role[]> = {
   seeNotifications: ["admin", "user_admin", "venue_manager", "supervisor", "bartender"],
 };
 
-export const can = (role: Role, action: Action): boolean => allowed[action].includes(role);
+/** Full access: every page and action at every venue, prices included, and any action added later, since can() lets these through whatever its own
+ *  list says. The Super Admin, and the User Admin since 0043 (9 Nov 2026), which the database matches (has_role(_, 'admin') includes it). Accounts are
+ *  the exception: assignableRoles, canManageRole and checkStaffChange still tell the two apart, so a User Admin never changes a Super Admin or another
+ *  User Admin. */
+export const FULL_ACCESS: readonly Role[] = ["admin", "user_admin"];
+export const hasFullAccess = (role: Role): boolean => FULL_ACCESS.includes(role);
+
+export const can = (role: Role, action: Action): boolean => hasFullAccess(role) || allowed[action].includes(role);
 
 const VENUE_ROLES: Role[] = ["venue_manager", "supervisor", "bartender", "viewer"];
 const assignable: Record<Role, Role[]> = {

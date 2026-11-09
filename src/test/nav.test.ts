@@ -30,17 +30,8 @@ describe("navSections", () => {
   it("viewer has no Basket and no Purchasing", () => {
     expect(shape("viewer")).toEqual([["Home", ["Home"]], ["Bar", staffBar], ["Stock & orders", ["Stock", "Requests"]], compliance]);
   });
-  it("user_admin edits recipes, venues and accounts, and has stock, the basket, requests and purchasing, with no ingredients or price list", () => {
-    expect(shape("user_admin")).toEqual([
-      ["Home", ["Home"]],
-      ["Bar", ["Cocktails", "Wines", "Collections"]],
-      ["Stock & orders", ["Stock", "Basket", "Venue requests"]],
-      purchasing,
-      headOffice,
-      ["Admin", ["Venues", "Accounts", "Import / Export"]],
-    ]);
-    const to = navSections("user_admin").flatMap((s) => s.links.map((l) => l.to));
-    for (const p of ["/ingredients", "/menu", "/planner", "/shopping", "/calculators"]) expect(to).not.toContain(p);
+  it("user_admin has full access (0043): exactly the Super Admin's sections and pages", () => {
+    expect(shape("user_admin")).toEqual(shape("admin"));
   });
   it("only Supervisor and above get a link to orders or suppliers", () => {
     const reaches = (role: Parameters<typeof navSections>[0]) => navSections(role).some((s) => s.links.some((l) => l.to === "/orders" || l.to === "/suppliers"));

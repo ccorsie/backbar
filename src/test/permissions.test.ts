@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { assignableRoles, can, canManageRole, ROLES, roleLabel, type Action, type Role } from "@/lib/permissions";
+import { assignableRoles, can, canManageRole, ROLES, roleLabel, type Action, type Role, hasFullAccess } from "@/lib/permissions";
 
 type OldRole = Exclude<Role, "user_admin">;
 const OLD_ROLES: OldRole[] = ["admin", "venue_manager", "supervisor", "bartender", "viewer"];
@@ -49,11 +49,14 @@ describe("permissions", () => {
 
   // Head office (6 Nov 2026): a User Admin also sends supply requests for any venue, counts stock, reviews request lines, and has full purchasing with prices,
   // but never the catalogue (prices, items), the bar's prices, item requests (they add catalogue items), or the Super Admin's own tools.
-  it("a User Admin manages staff and venues, edits recipes and has full purchasing and stock counts, nothing else", () => {
-    const actions = [...Object.keys(table), "editRecipes", "anyVenue"] as Action[];
-    expect(actions.filter((a) => can("user_admin", a)).sort()).toEqual(
-      ["anyVenue", "editRecipes", "editStock", "editVenueSupplier", "manageStaff", "manageSuppliers", "manageVenues", "placeOrders", "reviewRequests", "seeStockPrices", "submitRequests"]);
-    for (const a of ["seeCosts", "editBar", "editCatalogue", "reviewStockItems"] as Action[]) expect(can("user_admin", a)).toBe(false);
+  it("a User Admin has full access (0043): every action the Super Admin has, and any added later", () => {
+    const every = [...Object.keys(table), "editRecipes", "anyVenue", "seeAllCompliance", "manageCompliance", "completeCompliance", "complianceTemplates", "signOffChecklists", "enableChecklists", "seeNotifications"] as Action[];
+    for (const a of every) expect(can("user_admin", a), a).toBe(true);
+    expect(hasFullAccess("user_admin")).toBe(true);
+    expect(hasFullAccess("admin")).toBe(true);
+    for (const r of ["venue_manager", "supervisor", "bartender", "viewer"] as const) expect(hasFullAccess(r)).toBe(false);
+    // A made-up future action, not on any list: full access still includes it.
+    expect(can("user_admin", "someFutureAction" as Action)).toBe(true);
   });
 
   it("anyVenue (the venue dropdowns) is head office's only", () => {
@@ -85,8 +88,8 @@ describe("permissions", () => {
     expect(can("bartender", "seeCosts")).toBe(false);
     expect(can("venue_manager", "seeCosts")).toBe(true);
     expect(can("venue_manager", "editBar")).toBe(false);
-    expect(can("user_admin", "seeCosts")).toBe(false);
-    expect(can("user_admin", "editBar")).toBe(false);
+    expect(can("user_admin", "seeCosts")).toBe(true);
+    expect(can("user_admin", "editBar")).toBe(true);
   });
 
   it("limits assignable roles: only a Super Admin gives User Admin", () => {

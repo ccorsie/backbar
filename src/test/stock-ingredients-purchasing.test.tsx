@@ -117,7 +117,8 @@ describe("Stock", () => {
     fireEvent.change(par, { target: { value: "9" } });
     fireEvent.blur(par, { target: { value: "9" } });
     await waitFor(() => expect(pur.setStockPar).toHaveBeenCalledWith({ data: { venueIngredientId: "vi1", par: 9 } }));
-    expect(screen.queryByRole("button", { name: "Add item" })).not.toBeInTheDocument();
+    // Full access (0043): it adds items directly, as the Super Admin does.
+    expect(screen.getByRole("button", { name: "Add item" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Request item" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Add Gin to basket" }));
     expect(JSON.parse(localStorage.getItem(`backbar-basket-u1-${V1}`)!).lines).toEqual([{ kind: "ingredient", id: "Gin", qty: 1 }]);

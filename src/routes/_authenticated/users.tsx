@@ -19,7 +19,9 @@ export const Route = createFileRoute("/_authenticated/users")({
 type VenueOption = { id: string; name: string; active: boolean };
 
 function Users() {
-  const { isAdmin, role, user } = Route.useRouteContext();
+  const { role, user } = Route.useRouteContext();
+  // Accounts keep their own rules (checkStaffChange): only the Super Admin itself manages head office accounts, so this page checks that role, not full access.
+  const isAdmin = role === "admin";
   const allowed = can(role, "manageStaff");
   // Head office (Super Admin, User Admin) works across every venue; a Venue Manager only at their own.
   const anyVenue = isAdmin || role === "user_admin";

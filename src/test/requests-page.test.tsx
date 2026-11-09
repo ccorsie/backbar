@@ -173,14 +173,22 @@ describe("Order now", () => {
     expect(screen.getByText(/Vodka has no supplier yet/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Link a supplier on Ingredients" })).toHaveAttribute("href", "/ingredients");
   });
-  it("a User Admin, who can't link suppliers, is told who can", async () => {
+  it("a User Admin, with full access (0043), links the missing supplier on Ingredients itself", async () => {
     fns.getRequestLines.mockImplementation(async () => lines().map((l) => ((l as { id?: string }).id === "l3" ? { ...l, supplierId: null, supplierName: null } : l)));
     context.role = "user_admin";
     show();
     await openRequest();
     expect(screen.getByText(/Vodka has no supplier yet/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Link a supplier on Ingredients" })).toBeInTheDocument();
+  });
+
+  it("a Supervisor, who can't link suppliers, is still told who can", async () => {
+    fns.getRequestLines.mockImplementation(async () => lines().map((l) => ((l as { id?: string }).id === "l3" ? { ...l, supplierId: null, supplierName: null } : l)));
+    context.role = "supervisor";
+    show();
+    await openRequest();
+    expect(screen.getByText(/Vodka has no supplier yet/)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Link a supplier on Ingredients" })).not.toBeInTheDocument();
-    expect(screen.getByText(/Ask the Super Admin or the venue's Venue Manager to link one on Ingredients/)).toBeInTheDocument();
   });
   it("isn't offered once the approved lines are on an order", async () => {
     fns.getRequestLines.mockImplementation(async () => lines().map((l) => ((l as { id?: string }).id === "l3" ? { ...l, status: "ordered", orderLineId: "ol1" } : l)));

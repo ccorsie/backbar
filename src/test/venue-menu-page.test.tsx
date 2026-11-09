@@ -118,13 +118,13 @@ describe("venue Edit Menu page filters", () => {
     expect(within(await other()).getByText("Peroni")).toBeInTheDocument();
   });
 
-  it("a User Admin manages every venue's menu here too, with no prices shown", async () => {
+  it("a User Admin manages every venue's menu here too, with prices (full access, 0043)", async () => {
     h.role = "user_admin";
     await show();
     expect(screen.getByRole("heading", { level: 2, name: "Classics" })).toBeInTheDocument();
     const card = await other();
     expect(await within(card).findByText("Peroni")).toBeInTheDocument();
-    expect(within(card).getByText("Peroni").closest("li")).not.toHaveTextContent("£");
+    expect(within(card).getByText("Peroni").closest("li")).toHaveTextContent("£5.50");
     await act(async () => within(within(card).getByText("Peroni").closest("li")!).getByRole("button", { name: "Remove" }).click());
     expect(h.updates).toEqual([{ id: "v1", values: { sip_removed: ["i-peroni"], sip_added: [] } }]);
   });

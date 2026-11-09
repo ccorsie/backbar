@@ -1,6 +1,6 @@
 import type { Ingredient } from "./cocktails";
 import { DENIED_MESSAGE, LIBRARY_MISSING_MESSAGE, LIBRARY_ORGANISATION, libraryIngredients, mapInventoryError, normName, venueIngredients, type CatalogueRow, type DefinitionRow, type OverviewRow, type VenueScope } from "./inventory";
-import { can, type Role } from "./permissions";
+import { can, hasFullAccess, type Role } from "./permissions";
 import { venueStock, type VenueStock } from "./stock";
 import type { AuthContext } from "./users.server";
 import { myRole } from "./venue";
@@ -42,7 +42,7 @@ const sipOverride = (x: unknown): boolean | null => (typeof x === "boolean" ? x 
 export async function getCatalogueAs(ctx: AuthContext, venueId: string): Promise<CatalogueRow[]> {
   const { scope, role } = await effectiveScope(ctx, { kind: "venue", id: venueId });
   if (scope?.kind !== "venue") return [];
-  const seesRemoved = role === "admin" || role === "venue_manager" || role === "supervisor";
+  const seesRemoved = hasFullAccess(role) || role === "venue_manager" || role === "supervisor";
   // A selling price is one of the bar's prices: only for roles that see them (seeCosts; never a User Admin, as with the price list).
   const prices = can(role, "seeCosts");
   return (await readCatalogue(ctx.supabase, scope.id)).filter((r) => seesRemoved || !r.removedAt).map((r) => (prices ? r : { ...r, sellPrice: null }));
@@ -219,7 +219,7 @@ export const addIngredientDefinitionAs = (ctx: AuthContext, d: { organisationId:
 /** recipeEditor: the recipe editor's names-only path, open to a User Admin too. Everything else here (bulk import with prices) is Super Admin only. */
 async function libraryFor(ctx: AuthContext, recipeEditor = false) {
   const role = await myRole(ctx.supabase);
-  if (role !== "admin" && !(recipeEditor && can(role, "editRecipes"))) throw new Error(DENIED_MESSAGE);
+  if (!hasFullAccess(role) && !(recipeEditor && can(role, "editRecipes"))) throw new Error(DENIED_MESSAGE);
   const org = await findLibraryOrganisation(ctx.supabase);
   return { org, known: new Map((await readDefinitions(ctx.supabase, org)).map((d) => [normName(d.name), d])) };
 }

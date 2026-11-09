@@ -1,4 +1,4 @@
-import { can, roleLabel, type Role } from "@/lib/permissions";
+import { can, hasFullAccess, roleLabel, type Role } from "@/lib/permissions";
 
 /** Pages the top bar can link to. A union (not `string`) so `<Link to>` type-checks. */
 export type NavTo = "/home" | "/cocktails" | "/wines" | "/ingredients" | "/collections" | "/planner" | "/menu" | "/calculators" | "/stock" | "/shopping" | "/requests" | "/basket" | "/orders" | "/suppliers" | "/venues" | "/users" | "/data" | "/compliance" | "/compliance/templates";
@@ -15,20 +15,9 @@ export function navSections(role: Role): NavSection[] {
   const purchasing: NavSection = { label: "Purchasing", links: can(role, "placeOrders") ? [L("/orders", "Orders"), L("/suppliers", "Suppliers")] : [] };
   // Compliance: every role's own section; brand templates for head office (Super Admin, User Admin).
   const compliance: NavSection = { label: "Compliance", links: [L("/compliance", "Checks"), ...(can(role, "complianceTemplates") ? [L("/compliance/templates", "Templates")] : [])] };
-  // User Admin: head office. Recipes, stock counts, the basket and requests, purchasing, accounts and compliance at every venue.
-  // Venues too (manageVenues): every venue and its menus. No bar prices (Price list, Planner), Ingredients (the catalogue) or Shopping.
-  if (role === "user_admin") {
-    return [
-      { label: "Home", links: [L("/home", "Home")] },
-      { label: "Bar", links: [L("/cocktails", "Cocktails"), L("/wines", "Wines"), L("/collections", "Collections")] },
-      { label: "Stock & orders", links: [L("/stock", "Stock"), L("/basket", "Basket"), L("/requests", "Venue requests")] },
-      purchasing,
-      compliance,
-      { label: "Admin", links: [L("/venues", "Venues"), L("/users", "Accounts"), L("/data", "Import / Export")] },
-    ];
-  }
   const sections: NavSection[] =
-    role === "admin"
+    // Full access (Super Admin, User Admin): every section and page.
+    hasFullAccess(role)
       ? [
           { label: "Bar", links: [L("/cocktails", "Cocktails"), L("/wines", "Wines"), L("/ingredients", "Ingredients"), L("/collections", "Collections"), L("/planner", "Planner"), L("/menu", "Price list"), L("/calculators", "Calculators")] },
           { label: "Stock & orders", links: [L("/stock", "Stock"), L("/shopping", "Shopping"), L("/basket", "Basket"), L("/requests", "Venue requests")] },

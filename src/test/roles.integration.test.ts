@@ -584,47 +584,31 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
       const ua = () => as("useradmin");
       const fails = async (p: PromiseLike<{ error: { code?: string } | null }>) => expect((await p).error?.code).toBe(RLS);
 
-      it("has no venue, and has_venue_role gives it nothing anywhere", async () => {
+      // Full access since 0043: has_role(_, 'admin') includes a User Admin, so it reads and writes what the Super Admin does. Accounts stay protected.
+      it("has no venue of its own, but has_venue_role lets it act at every venue, as the Super Admin", async () => {
         expect((await db("useradmin").rpc("my_venue_id")).data).toBeNull();
-        for (const v of ["one", "two"] as const) expect((await db("useradmin").rpc("has_venue_role", { _venue: venueId[v], _roles: ["venue_manager", "supervisor", "bartender", "viewer"] })).data).toBe(false);
+        expect((await db("useradmin").rpc("my_role")).data).toBe("user_admin");
+        for (const v of ["one", "two"] as const) expect((await db("useradmin").rpc("has_venue_role", { _venue: venueId[v], _roles: ["venue_manager"] })).data).toBe(true);
       });
 
-      it("reads the bar through bar_state_for_editing with no price, cost, supplier or item code; staff are refused it", async () => {
-        const r = await db("useradmin").rpc("bar_state_for_editing");
-        ok(r);
-        const doc = r.data as any;
-        expect(doc.cocktails.map((c: { id: string }) => c.id)).toContain(TEST_COCKTAIL.id);
-        expect(doc.wines.map((w: { id: string }) => w.id)).toContain(TEST_WINE.id);
-        expect(doc.wines.every((w: { price: unknown }) => w.price === null)).toBe(true);
-        expect(doc.menu).toEqual([]);
-        expect(doc.currency).toBe(TEST_CURRENCY);
-        expect(doc.menuName).toBe(TEST_MENU_NAME);
-        const allowed = ["cocktails", "wines", "sections", "collections", "shelf", "shopping", "favs", "ratings", "notes", "menuName", "currency", "menu"];
-        expect(Object.keys(doc).filter((k) => !allowed.includes(k))).toEqual([]);
-        const json = JSON.stringify(doc);
-        for (const m of TEST_COST_MARKERS) expect(json).not.toContain(m);
-        noRows(await db("useradmin").from("bar_state").select("*"));
+      it("reads the whole bar, prices included, directly and through bar_state_for_editing; staff are still refused", async () => {
+        const doc = (await db("useradmin").rpc("bar_state_for_editing")).data as any;
+        expect(doc.menu).toEqual(TEST_PRICE_LIST);
+        expect(doc.wines.find((w: { id: string }) => w.id === TEST_WINE.id).price).toBe(TEST_WINE.price);
+        const { data, error } = await db("useradmin").from("bar_state").select("data").eq("id", 1).single();
+        expect(error).toBeNull();
+        expect((data as any).data.menu).toEqual(TEST_PRICE_LIST);
         for (const k of ["manager1", "bartender1", "viewer1"]) await fails(db(k).rpc("bar_state_for_editing"));
-        expect(((await db("admin").rpc("bar_state_for_editing")).data as any).wines.find((w: { id: string }) => w.id === TEST_WINE.id).price).toBe(TEST_WINE.price);
       });
 
-      it("saves the bar through save_bar_state, and the stored wine prices and price list survive whatever it sends", async () => {
+      it("saves the bar with prices through save_bar_state, as the Super Admin; it's restored", async () => {
         const before = (await stateOf("bar_state", "id", 1))[0].data;
-        const edit = ((await db("useradmin").rpc("bar_state_for_editing")).data) as any;
-        const newWine = { ...TEST_WINE, id: `ua-wine-${run}`, price: 99.99 };
-        expect(before.menu).toEqual(TEST_PRICE_LIST);
-        const sent = { ...edit, uaWrite: run, currency: "$", menuName: "Hacked", menu: [{ cocktailId: TEST_COCKTAIL.id, price: 1 }], wines: [...edit.wines.map((w: object) => ({ ...w, price: 0.01 })), newWine] };
+        const sent = { ...before, uaWrite: run, menu: [{ cocktailId: TEST_COCKTAIL.id, menu: "Classics", price: 12.34 }] };
         try {
-          blocked(await db("useradmin").from("bar_state").update({ data: sent }).eq("id", 1).select());
           ok(await db("useradmin").rpc("save_bar_state", { _data: sent }));
           const after = (await stateOf("bar_state", "id", 1))[0].data;
           expect(after.uaWrite).toBe(run);
-          expect(after.menu).toEqual(TEST_PRICE_LIST);
-          expect(after.currency).toBe(TEST_CURRENCY);
-          expect(after.menuName).toBe(TEST_MENU_NAME);
-          expect(after.wines.find((w: { id: string }) => w.id === TEST_WINE.id).price).toBe(TEST_WINE.price);
-          expect(after.wines.find((w: { id: string }) => w.id === TEST_TWO_WINE.id).price).toBe(TEST_TWO_WINE.price);
-          expect(after.wines.find((w: { id: string }) => w.id === newWine.id).price).toBeNull();
+          expect(after.menu).toEqual(sent.menu);
         } finally {
           ok(await db("admin").rpc("save_bar_state", { _data: before }));
         }
@@ -646,25 +630,16 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         }
       });
 
-      it("reads the library's definitions with no price, adds a new name as a definition only, and can't add one with a price or elsewhere", async () => {
+      it("reads the library with reference prices and adds a definition with a price, as the Super Admin", async () => {
         const lib = await getIngredientsAs(await ua());
-        expect(lib.length).toBeGreaterThan(0);
-        // The recipe library comes without prices from the server (no seeCosts). That is an app and server rule: the database (0033) lets a User Admin read reference prices.
-        expect(lib.every((i) => i.price === null)).toBe(true);
-        const name = `req ua ${run}`;
-        expect(await addLibraryIngredientsAs(await ua(), { names: [name] })).toEqual([name]);
-        const { data: def, error } = await svc.from("ingredients").select("id, organisations!inner(name)").eq("name", name).single();
-        expect(error).toBeNull();
-        expect((def as any).organisations.name).toBe("Six by Nico");
-        expect((await svc.from("ingredient_costs").select("ingredient_id").eq("ingredient_id", def!.id)).data).toEqual([]);
+        expect(lib.some((i) => i.price !== null)).toBe(true);
         const libOrg = (await svc.from("organisations").select("id").eq("name", "Six by Nico").single()).data!.id;
-        const otherOrg = (await svc.from("organisations").select("id").eq("name", "Test Org A").single()).data!.id;
-        await fails(db("useradmin").rpc("add_ingredient_definition", { _org: libOrg, _name: `req ua priced ${run}`, _reference_price: 1 }));
-        await fails(db("useradmin").rpc("add_ingredient_definition", { _org: otherOrg, _name: `req ua other ${run}` }));
-        await expect(importLibraryAs(await ua(), { rows: [{ name: `req ua csv ${run}`, category: "Other", abv: null, price: 1, bottleMl: null }] })).rejects.toThrow();
+        const r = await db("useradmin").rpc("add_ingredient_definition", { _org: libOrg, _name: `req ua priced ${run}`, _reference_price: 1 });
+        ok(r);
+        expect((await svc.from("ingredient_costs").select("reference_price").eq("ingredient_id", r.data as string).single()).data?.reference_price).toBe(1);
       });
 
-      it("reads stock, costs, purchasing and requests at every venue (0033), but never venue members", async () => {
+      it("reads stock, costs, purchasing, requests and staff links at every venue, as the Super Admin", async () => {
         for (const t of ["venue_ingredients", "venue_ingredient_costs", "ingredient_costs", "stock_movements", "suppliers", "purchase_orders", "venue_request_lines", "venue_requests"]) {
           const { data, error } = await db("useradmin").from(t).select("*").limit(5);
           expect(error, t).toBeNull();
@@ -674,20 +649,26 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
           const cat = await getCatalogueAs(await ua(), venueId[v]);
           expect(cat.find((r) => r.name === TEST_INGREDIENT.name)?.price, v).toBe(TEST_INGREDIENT.price);
         }
-        const all = (await getOverviewAs(await ua(), { kind: "all" })).rows;
-        expect([...new Set(all.map((r) => r.venueId))]).toEqual(expect.arrayContaining([venueId.one, venueId.two]));
         expect((await getOrdersAs(await ua(), { kind: "all" })).length).toBeGreaterThan(0);
-        noRows(await db("useradmin").from("venue_members").select("*").limit(5));
+        // Reading staff links comes with full access (has_venue_role includes it); writing them stays the Super Admin's alone (is_super_admin).
+        const { data: links, error: linkErr } = await db("useradmin").from("venue_members").select("user_id").limit(5);
+        expect(linkErr).toBeNull();
+        expect(links!.length).toBeGreaterThan(0);
       });
 
-      it("is refused catalogue prices and items, direct staff links and rename", async () => {
+      it("edits catalogue prices and definitions like the Super Admin (restored), but still never writes staff links directly", async () => {
         const item = (await svc.from("venue_ingredients").select("id").eq("venue_id", venueId.one).limit(1).single()).data!.id;
-        await fails(db("useradmin").rpc("update_venue_ingredient", { _vi: item, _fields: { price: 1 } }));
-        await fails(db("useradmin").rpc("remove_venue_ingredient", { _vi: item }));
-        const anyDef = (await svc.from("ingredients").select("id").limit(1).single()).data!.id;
-        await fails(db("useradmin").rpc("rename_ingredient", { _id: anyDef, _name: `req ua rename ${run}` }));
-        await fails(db("useradmin").rpc("update_ingredient", { _id: anyDef, _fields: { abv: 1 } }));
-        // Staff links only through the server's staff rules (setStaffVenueAs), never written directly.
+        const cost = (await svc.from("venue_ingredient_costs").select("price").eq("venue_ingredient_id", item).maybeSingle()).data?.price ?? null;
+        const def = (await svc.from("venue_ingredients").select("ingredient_id, ingredients(abv)").eq("id", item).single()).data as any;
+        try {
+          ok(await db("useradmin").rpc("update_venue_ingredient", { _vi: item, _fields: { price: 1.23 } }));
+          expect((await svc.from("venue_ingredient_costs").select("price").eq("venue_ingredient_id", item).single()).data?.price).toBe(1.23);
+          ok(await db("useradmin").rpc("update_ingredient", { _id: def.ingredient_id, _fields: { abv: 1 } }));
+        } finally {
+          await svc.from("venue_ingredient_costs").update({ price: cost }).eq("venue_ingredient_id", item);
+          await svc.from("ingredients").update({ abv: def.ingredients?.abv ?? null }).eq("id", def.ingredient_id);
+        }
+        // Staff links only through the server's staff rules (setStaffVenueAs), never written directly (0043 keeps that policy to the Super Admin).
         insertDenied(await db("useradmin").from("venue_members").insert({ user_id: ids.get("manager0"), venue_id: venueId.one }));
       });
 
@@ -884,8 +865,8 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         expect(b.state!).not.toHaveProperty("stock");
         expect(b.state!.wines.map((w) => w.id).sort()).toEqual([TEST_TWO_WINE.id, TEST_WINE.id].sort());
       });
-      // "View as venue" (head office only): exactly what that venue's staff see. A User Admin gets no price, as a Bartender; the Super Admin gets the costs.
-      it.each(["one", "two"] as const)("the User Admin views Test %s as its staff see it, with no price, supplier or item code", async (v) => {
+      // "View as venue" (head office only): exactly what that venue's staff see, with the costs, for the Super Admin and (full access, 0043) the User Admin.
+      it.each(["one", "two"] as const)("the User Admin views Test %s as its staff see it, with its costs", async (v) => {
         const b = await venueBarFor(await as("useradmin"), venueId[v]);
         expect(b.role).toBe("user_admin");
         expect(b.venue).toEqual({ id: venueId[v], name: venueNames[v] });
@@ -893,7 +874,7 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
         expect(stockNames(b)).toEqual(expect.arrayContaining([TEST_INGREDIENT.name, v === "one" ? TEST_ONE_ITEM.name : TEST_TWO_ITEM.name]));
         expect(stockNames(b)).not.toContain(v === "one" ? TEST_TWO_ITEM.name : TEST_ONE_ITEM.name);
         expect(b.state!.wines.map((w) => w.id).sort()).toEqual(v === "one" ? [TEST_WINE.id] : [TEST_TWO_WINE.id, TEST_WINE.id].sort());
-        noCosts(b);
+        if (v === "two") expect(b.state!.venueStock!.rows.find((r) => r.name === TEST_TWO_ITEM.name)?.price).toBe(22.22);
       });
       it("the Super Admin views Test Two with its costs", async () => {
         const b = await venueBarFor(await as("admin"), venueId.two);
