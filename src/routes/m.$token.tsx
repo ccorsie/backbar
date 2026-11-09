@@ -43,6 +43,18 @@ function groups(drinks: CustomerDrink[]) {
   return out;
 }
 
+/** A drink's ingredients and, only when one is set, its garnish, each on its own labelled line (wrapping cleanly on a phone). */
+function DrinkLines({ d, className }: { d: Pick<CustomerDrink, "ingredients" | "garnish">; className: string }) {
+  const garnish = d.garnish.trim();
+  if (!d.ingredients.length && !garnish) return null;
+  return (
+    <div className={`${className} space-y-0.5 break-words text-sm text-muted-foreground`}>
+      {d.ingredients.length > 0 && <p><span className="font-medium text-foreground/80">Ingredients:</span> {d.ingredients.join(", ")}</p>}
+      {garnish && <p><span className="font-medium text-foreground/80">Garnish:</span> {garnish}</p>}
+    </div>
+  );
+}
+
 /** A course heading: the menu's aperitifs, a numbered course, or the rest when the menu has courses. */
 const courseTitle = (course: string | null) => (course === "Aperitif" ? "Aperitifs" : course);
 
@@ -95,7 +107,7 @@ function CustomerMenu() {
                           {d.nonAlcoholic && <p className="label mt-1 text-primary">Non-alcoholic</p>}
                           {alts.length > 0 && <p className="label mt-1 text-primary">Non-alcoholic option available</p>}
                           {d.glass && <p className="label mt-1 text-glass">{d.glass} glass</p>}
-                          <p className="mt-2 text-sm text-muted-foreground">{d.ingredients.join(", ")}{d.garnish ? ` · garnish: ${d.garnish}` : ""}</p>
+                          <DrinkLines d={d} className="mt-2" />
                         </div>
                       </div>
                       {alts.map((a) => (
@@ -105,7 +117,7 @@ function CustomerMenu() {
                             <h5 className="font-display text-xl">{a.name}</h5>
                             {price(a)}
                           </div>
-                          <p className="mt-1 text-sm text-muted-foreground">{a.ingredients.join(", ")}{a.garnish ? ` · garnish: ${a.garnish}` : ""}</p>
+                          <DrinkLines d={a} className="mt-1" />
                         </div>
                       ))}
                     </li>

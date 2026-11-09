@@ -116,3 +116,37 @@ describe("QR menu More to Sip button", () => {
     expect(screen.queryByRole("link", { name: /More to Sip/ })).not.toBeInTheDocument();
   });
 });
+
+describe("QR menu ingredients and garnish", () => {
+  beforeEach(() => {
+    h.menu = {
+      venue: "Test Venue", sections: ["Classics"], currency: "£", menuPrices: {},
+      drinks: [
+        { ...drink("Negroni", "Classics", 11), ingredients: ["Gin", "Campari", "Sweet Vermouth"], garnish: "Orange peel", hasAlternative: true },
+        { ...drink("Negroni (Non-Alc)", "Classics", 8), nonAlcoholic: true, alternativeFor: "Negroni", ingredients: ["Botanical spirit", "Bitter aperitivo"], garnish: "Lemon twist" },
+        { ...drink("Daiquiri", "Classics", 10), ingredients: ["Rum", "Lime", "Sugar"], garnish: "  " },
+      ],
+    };
+  });
+
+  it("puts the ingredients and the garnish on their own labelled lines", () => {
+    render(<Page />);
+    const lines = [...card("Negroni").querySelectorAll("p")].map((p) => p.textContent);
+    expect(lines).toContain("Ingredients: Gin, Campari, Sweet Vermouth");
+    expect(lines).toContain("Garnish: Orange peel");
+    expect(card("Negroni").textContent).not.toMatch(/· garnish/i);
+  });
+
+  it("has no garnish line when none is set", () => {
+    render(<Page />);
+    expect(within(card("Daiquiri")).getByText("Ingredients:").parentElement).toHaveTextContent("Ingredients: Rum, Lime, Sugar");
+    expect(within(card("Daiquiri")).queryByText("Garnish:")).not.toBeInTheDocument();
+  });
+
+  it("the non-alcoholic option in the same card gets the same two lines", () => {
+    render(<Page />);
+    const option = card("Negroni").querySelector('[aria-label="Non-alcoholic option: Negroni (Non-Alc)"]')!;
+    const lines = [...option.querySelectorAll("p")].map((p) => p.textContent);
+    expect(lines).toEqual(expect.arrayContaining(["Ingredients: Botanical spirit, Bitter aperitivo", "Garnish: Lemon twist"]));
+  });
+});
