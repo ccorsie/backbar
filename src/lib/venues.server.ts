@@ -38,14 +38,28 @@ async function signImages<T extends { image?: string | undefined; imageUrl?: str
   return items.map((i) => ({ ...i, image: undefined, imageUrl: i.image ? map.get(i.image) : undefined }) as T);
 }
 
-/** Public customer menu behind a venue's QR code. Only active, non-deleted venues; only safe fields: the selling prices from the price list (each drink's,
- *  or a flat menu's), never costs, ingredient or wine prices, suppliers or stock quantities. moreToSip: the ticked items this venue has in stock (see moreToSip). */
-export async function publicMenu(token: string) {
+/** The venue behind a QR token: only an active, non-deleted one. */
+async function publicVenue(token: string) {
   const { data: v } = await supabaseAdmin.from("venues").select("id, name, menus, organisation_id, active, deleted_at").eq("public_token", token).maybeSingle();
-  if (!v || !v.active || v.deleted_at) return null;
+  return !v || !v.active || v.deleted_at ? null : v;
+}
+
+/** Public customer menu behind a venue's QR code. Only active, non-deleted venues; only safe fields: the selling prices from the price list (each drink's,
+ *  or a flat menu's), never costs, ingredient or wine prices, suppliers or stock quantities. hasMoreToSip: the More to Sip page has something to list. */
+export async function publicMenu(token: string) {
+  const v = await publicVenue(token);
+  if (!v) return null;
   const [s, sip] = await Promise.all([loadState(), venueMoreToSip(v.id)]);
   const m = customerMenu(s, v.menus, v.organisation_id);
-  return { venue: v.name, sections: m.sections, currency: m.currency, menuPrices: m.menuPrices, drinks: await signImages(m.drinks), moreToSip: sip };
+  return { venue: v.name, sections: m.sections, currency: m.currency, menuPrices: m.menuPrices, drinks: await signImages(m.drinks), hasMoreToSip: sip.length > 0 };
+}
+
+/** The public More to Sip page behind the same token: what the venue has in stock now (moreToSip), names and selling prices only. */
+export async function publicMoreToSip(token: string) {
+  const v = await publicVenue(token);
+  if (!v) return null;
+  const [s, groups] = await Promise.all([loadState(), venueMoreToSip(v.id)]);
+  return { venue: v.name, currency: s.currency, groups };
 }
 
 /** A venue's More to Sip list from its own active stock rows and the shared definitions' category, override and selling price (moreToSip decides). Never the

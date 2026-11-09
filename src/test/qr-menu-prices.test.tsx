@@ -1,17 +1,17 @@
-import { act, render, screen, within } from "@testing-library/react";
-import type { ComponentType } from "react";
+import { render, screen, within } from "@testing-library/react";
+import type { ComponentType, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { SipGroup } from "@/lib/more-to-sip";
 import type { CustomerDrink } from "@/lib/venue";
 
-type Menu = { venue: string; sections: string[]; currency: string; menuPrices: Record<string, number>; drinks: CustomerDrink[]; moreToSip?: SipGroup[] };
+type Menu = { venue: string; sections: string[]; currency: string; menuPrices: Record<string, number>; drinks: CustomerDrink[]; hasMoreToSip?: boolean };
 const h = vi.hoisted(() => ({ menu: null as unknown as Menu }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
 vi.mock("@/lib/venues.functions", () => ({ getPublicMenu: vi.fn() }));
 vi.mock("@/components/CocktailImage", () => ({ CocktailImage: () => <div /> }));
 vi.mock("@tanstack/react-router", async (real) => ({
   ...(await real<typeof import("@tanstack/react-router")>()),
-  createFileRoute: () => (opts: object) => ({ ...opts, useLoaderData: () => h.menu }),
+  createFileRoute: () => (opts: object) => ({ ...opts, useLoaderData: () => h.menu, useParams: () => ({ token: "tok" }) }),
+  Link: ({ to, params, children, ...p }: { to: string; params: { token: string }; children: ReactNode }) => <a href={to.replace("$token", params.token)} {...p}>{children}</a>,
 }));
 
 import { Route } from "@/routes/m.$token";
@@ -98,36 +98,21 @@ describe("QR menu non-alcoholic options", () => {
   });
 });
 
-describe("QR menu More to Sip", () => {
-  const sip: SipGroup[] = [{ category: "Beer & Cider", items: [{ name: "Peroni", price: 5.5 }, { name: "Asahi", price: null }] }];
+describe("QR menu More to Sip button", () => {
   beforeEach(() => {
-    h.menu = { venue: "Test Venue", sections: ["Classics"], currency: "£", menuPrices: {}, drinks: [drink("Negroni", "Classics", 11)], moreToSip: sip };
+    h.menu = { venue: "Test Venue", sections: ["Classics"], currency: "£", menuPrices: {}, drinks: [drink("Negroni", "Classics", 11)], hasMoreToSip: true };
   });
 
-  it("has no switch when the venue has nothing to list", () => {
-    h.menu.moreToSip = [];
+  it("links to the More to Sip page and keeps the cocktail menu as it is, with no toggle", () => {
     render(<Page />);
-    expect(screen.queryByRole("switch", { name: "More to Sip" })).not.toBeInTheDocument();
-  });
-
-  it("is off at first and keeps the cocktail menu as it is", () => {
-    render(<Page />);
-    expect(screen.getByRole("switch", { name: "More to Sip" })).toHaveAttribute("aria-checked", "false");
-    expect(screen.queryByRole("heading", { level: 2, name: "More to Sip" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /More to Sip/ })).toHaveAttribute("href", "/m/tok/more-to-sip");
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(card("Negroni")).toBeInTheDocument();
   });
 
-  it("switched on, lists what's available with prices only where set, and the cocktails stay", async () => {
+  it("has no button when the venue has nothing to list", () => {
+    h.menu.hasMoreToSip = false;
     render(<Page />);
-    const sw = screen.getByRole("switch", { name: "More to Sip" });
-    await act(async () => sw.click());
-    expect(sw).toHaveAttribute("aria-checked", "true");
-    const section = screen.getByRole("heading", { level: 2, name: "More to Sip" }).closest("section")!;
-    expect(within(section).getByText("Available now")).toBeInTheDocument();
-    expect(within(section).getByText("Peroni").closest("li")).toHaveTextContent("£5.50");
-    expect(within(section).getByText("Asahi").closest("li")).not.toHaveTextContent(/£|—/);
-    expect(card("Negroni")).toBeInTheDocument();
-    await act(async () => sw.click());
-    expect(screen.queryByRole("heading", { level: 2, name: "More to Sip" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /More to Sip/ })).not.toBeInTheDocument();
   });
 });

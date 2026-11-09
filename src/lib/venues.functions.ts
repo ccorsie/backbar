@@ -10,6 +10,13 @@ export const getPublicMenu = createServerFn({ method: "GET" })
     return d;
   })
   .handler(async ({ data }) => (await import("./venues.server")).publicMenu(data.token));
+/** The More to Sip page behind a QR code: the same token rule as getPublicMenu. */
+export const getPublicMoreToSip = createServerFn({ method: "GET" })
+  .inputValidator((d: { token: string }) => {
+    if (!/^[0-9a-f-]{36}$/i.test(d?.token ?? "")) throw new Error("Menu not found");
+    return d;
+  })
+  .handler(async ({ data }) => (await import("./venues.server")).publicMoreToSip(data.token));
 
 /** Venue users get only their own menus, worked out on the server. venueId: head office only ("View as venue", the basket); anyone else naming one is refused. */
 export const getVenueBar = createServerFn({ method: "POST" })

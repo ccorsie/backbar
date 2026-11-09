@@ -160,10 +160,10 @@ function DefinitionEditor({ id, name, category, abv, bottleMl, referencePrice, s
       <label><span className="label">Bottle ml</span><input type="number" className="field mt-1 w-full" defaultValue={bottleMl ?? ""} onBlur={(e) => num(e.target.value) !== bottleMl && void upd({ bottle_ml: num(e.target.value) })} /></label>
       <label><span className="label">ABV %</span><input type="number" className="field mt-1 w-full" defaultValue={abv ?? ""} onBlur={(e) => num(e.target.value) !== abv && void upd({ abv: num(e.target.value) })} /></label>
       <label><span className="label">Substitutes</span><input className="field mt-1 w-full" defaultValue={substitutes.join(", ")} onBlur={(e) => { const subs = e.target.value.split(",").map((x) => x.trim()).filter(Boolean); if (subs.join(",") !== substitutes.join(",")) void upd({ substitutes: subs }); }} /></label>
-      {/* Automatic follows the category (customerFacingCategory); the override is for a sellable item in a mixed category (Diet Coke in Mixers) or the reverse. */}
+      {/* Automatic lists everything but syrups (customerFacingCategory); Never hides an item guests don't order (bitters, foamer), Always shows a syrup. */}
       <label className="col-span-2"><span className="label">More to Sip (QR menu, while in stock)</span>
         <select className="field mt-1 w-full" defaultValue={onMoreToSip === null ? "auto" : onMoreToSip ? "on" : "off"} onChange={(e) => void sip(e.target.value === "auto" ? null : e.target.value === "on", sellPrice)}>
-          <option value="auto">Automatic: {customerFacingCategory(category) ? "listed (customer drink category)" : "not listed (ingredient or mixed category)"}</option>
+          <option value="auto">Automatic: {customerFacingCategory(category) ? "listed while in stock" : "not listed (syrups)"}</option>
           <option value="on">Always list it</option>
           <option value="off">Never list it</option>
         </select>

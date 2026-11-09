@@ -41,6 +41,7 @@ import { Route as AuthenticatedOrdersNewRouteImport } from './routes/_authentica
 import { Route as AuthenticatedWinesIndexRouteImport } from './routes/_authenticated/wines.index'
 import { Route as AuthenticatedWinesIdRouteImport } from './routes/_authenticated/wines.$id'
 import { Route as ApiPublicHealthRouteImport } from './routes/api/public/health'
+import { Route as MTokenMoreToSipRouteImport } from './routes/m.$token_.more-to-sip'
 import { Route as AuthenticatedComplianceChecklistListIdRouteImport } from './routes/_authenticated/compliance.checklist.$listId'
 
 const IndexRoute = IndexRouteImport.update({
@@ -211,6 +212,11 @@ const ApiPublicHealthRoute = ApiPublicHealthRouteImport.update({
   path: '/api/public/health',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MTokenMoreToSipRoute = MTokenMoreToSipRouteImport.update({
+  id: '/m/$token_/more-to-sip',
+  path: '/m/$token/more-to-sip',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthenticatedComplianceChecklistListIdRoute =
   AuthenticatedComplianceChecklistListIdRouteImport.update({
     id: '/compliance/checklist/$listId',
@@ -246,6 +252,7 @@ export interface FileRoutesByFullPath {
   '/orders/new': typeof AuthenticatedOrdersNewRoute
   '/wines/$id': typeof AuthenticatedWinesIdRoute
   '/api/public/health': typeof ApiPublicHealthRoute
+  '/m/$token/more-to-sip': typeof MTokenMoreToSipRoute
   '/cocktails/': typeof AuthenticatedCocktailsIndexRoute
   '/compliance/': typeof AuthenticatedComplianceIndexRoute
   '/orders/': typeof AuthenticatedOrdersIndexRoute
@@ -280,6 +287,7 @@ export interface FileRoutesByTo {
   '/orders/new': typeof AuthenticatedOrdersNewRoute
   '/wines/$id': typeof AuthenticatedWinesIdRoute
   '/api/public/health': typeof ApiPublicHealthRoute
+  '/m/$token/more-to-sip': typeof MTokenMoreToSipRoute
   '/cocktails': typeof AuthenticatedCocktailsIndexRoute
   '/compliance': typeof AuthenticatedComplianceIndexRoute
   '/orders': typeof AuthenticatedOrdersIndexRoute
@@ -316,6 +324,7 @@ export interface FileRoutesById {
   '/_authenticated/orders/new': typeof AuthenticatedOrdersNewRoute
   '/_authenticated/wines/$id': typeof AuthenticatedWinesIdRoute
   '/api/public/health': typeof ApiPublicHealthRoute
+  '/m/$token_/more-to-sip': typeof MTokenMoreToSipRoute
   '/_authenticated/cocktails/': typeof AuthenticatedCocktailsIndexRoute
   '/_authenticated/compliance/': typeof AuthenticatedComplianceIndexRoute
   '/_authenticated/orders/': typeof AuthenticatedOrdersIndexRoute
@@ -352,6 +361,7 @@ export interface FileRouteTypes {
     | '/orders/new'
     | '/wines/$id'
     | '/api/public/health'
+    | '/m/$token/more-to-sip'
     | '/cocktails/'
     | '/compliance/'
     | '/orders/'
@@ -386,6 +396,7 @@ export interface FileRouteTypes {
     | '/orders/new'
     | '/wines/$id'
     | '/api/public/health'
+    | '/m/$token/more-to-sip'
     | '/cocktails'
     | '/compliance'
     | '/orders'
@@ -421,6 +432,7 @@ export interface FileRouteTypes {
     | '/_authenticated/orders/new'
     | '/_authenticated/wines/$id'
     | '/api/public/health'
+    | '/m/$token_/more-to-sip'
     | '/_authenticated/cocktails/'
     | '/_authenticated/compliance/'
     | '/_authenticated/orders/'
@@ -435,6 +447,7 @@ export interface RootRouteChildren {
   SetPasswordRoute: typeof SetPasswordRoute
   MTokenRoute: typeof MTokenRoute
   ApiPublicHealthRoute: typeof ApiPublicHealthRoute
+  MTokenMoreToSipRoute: typeof MTokenMoreToSipRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -663,6 +676,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHealthRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/m/$token_/more-to-sip': {
+      id: '/m/$token_/more-to-sip'
+      path: '/m/$token/more-to-sip'
+      fullPath: '/m/$token/more-to-sip'
+      preLoaderRoute: typeof MTokenMoreToSipRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_authenticated/compliance/checklist/$listId': {
       id: '/_authenticated/compliance/checklist/$listId'
       path: '/compliance/checklist/$listId'
@@ -744,6 +764,7 @@ const rootRouteChildren: RootRouteChildren = {
   SetPasswordRoute: SetPasswordRoute,
   MTokenRoute: MTokenRoute,
   ApiPublicHealthRoute: ApiPublicHealthRoute,
+  MTokenMoreToSipRoute: MTokenMoreToSipRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

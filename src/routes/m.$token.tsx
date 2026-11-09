@@ -1,7 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useState } from "react";
 import { CocktailImage } from "@/components/CocktailImage";
-import type { SipGroup } from "@/lib/more-to-sip";
 import { formatMoney } from "@/lib/prices";
 import type { CustomerDrink } from "@/lib/venue";
 import { getPublicMenu } from "@/lib/venues.functions";
@@ -47,52 +46,11 @@ function groups(drinks: CustomerDrink[]) {
 /** A course heading: the menu's aperitifs, a numbered course, or the rest when the menu has courses. */
 const courseTitle = (course: string | null) => (course === "Aperitif" ? "Aperitifs" : course);
 
-/** The More to Sip switch: a large target (44px tall) that reads as on or off on any screen. */
-function SipSwitch({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <button type="button" role="switch" aria-checked={on} onClick={() => onChange(!on)}
-      className={`chip inline-flex min-h-11 items-center gap-2 px-4 ${on ? "chip-on" : ""}`}>
-      <span aria-hidden className={`relative inline-block h-5 w-9 shrink-0 rounded-full border border-current transition-colors ${on ? "bg-primary/30" : ""}`}>
-        <span className={`absolute top-0.5 h-3.5 w-3.5 rounded-full bg-current transition-all ${on ? "left-[1.1rem]" : "left-0.5"}`} />
-      </span>
-      More to Sip
-    </button>
-  );
-}
-
-/** Drinks served as they are, from the venue's stock: what's available now, never how much is left. */
-function MoreToSip({ groups, currency }: { groups: SipGroup[]; currency: string }) {
-  const ref = useRef<HTMLElement>(null);
-  useEffect(() => { ref.current?.scrollIntoView?.({ behavior: "smooth", block: "start" }); }, []);
-  return (
-    <section ref={ref} aria-labelledby="more-to-sip" className="scroll-mt-4 space-y-6">
-      <div className="text-center">
-        <h2 id="more-to-sip" className="font-display text-3xl text-primary">More to Sip</h2>
-        <p className="label mt-1">Available now</p>
-      </div>
-      {groups.map((g) => (
-        <div key={g.category}>
-          <h3 className="label mb-3 text-primary">{g.category}</h3>
-          <ul className="panel divide-y divide-border p-0">
-            {g.items.map((i) => (
-              <li key={i.name} className="flex items-baseline justify-between gap-3 px-4 py-3">
-                <span className="min-w-0 break-words font-display text-xl">{i.name}</span>
-                {i.price != null && <span className="shrink-0 font-display text-xl text-primary">{formatMoney(i.price, currency)}</span>}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-    </section>
-  );
-}
-
 function CustomerMenu() {
   const m = Route.useLoaderData();
   const [section, setSection] = useState("");
-  const [sip, setSip] = useState(false);
+  const { token } = Route.useParams();
   if (!m) return <Unavailable />;
-  const sipGroups: SipGroup[] = m.moreToSip ?? [];
   const drinks = m.drinks.filter((d) => !section || d.section === section);
   // Prices from the price list: a flat-priced menu shows its one price under its name; otherwise each drink shows its own. Unset prices aren't shown.
   const menuPrice = (section: string) => m.menuPrices[section];
@@ -100,7 +58,9 @@ function CustomerMenu() {
   return (
     <main className="mx-auto max-w-2xl px-4 pb-16 pt-4">
       {/* Top right, on its own row so it never covers the venue name on a phone. Only when the venue has something to list. */}
-      <div className="flex min-h-11 justify-end">{sipGroups.length > 0 && <SipSwitch on={sip} onChange={setSip} />}</div>
+      <div className="flex min-h-11 justify-end">
+        {m.hasMoreToSip && <Link to="/m/$token/more-to-sip" params={{ token }} className="chip inline-flex min-h-11 items-center gap-2 px-4">More to Sip <span aria-hidden>→</span></Link>}
+      </div>
       <header className="mt-2 text-center">
         <p className="label text-primary">Cocktail menu</p>
         <h1 className="mt-2 font-display text-5xl">{m.venue}</h1>
@@ -156,7 +116,6 @@ function CustomerMenu() {
           </section>
         ))}
         {drinks.length === 0 && <p className="text-center text-muted-foreground">No drinks on the menu right now.</p>}
-        {sip && sipGroups.length > 0 && <MoreToSip groups={sipGroups} currency={m.currency} />}
       </div>
     </main>
   );

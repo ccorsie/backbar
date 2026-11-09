@@ -9,9 +9,9 @@ describe("More to Sip", () => {
     const g = moreToSip([row("Peroni", { qty: 12 }), row("Asahi", { qty: 1, minQty: 6 })]);
     expect(g).toEqual([{ category: "Beer & Cider", items: [{ name: "Asahi", price: null }, { name: "Peroni", price: null }] }]);
   });
-  it("leaves out Out of stock, Not counted, removed and unticked items", () => {
+  it("leaves out Out of stock, Not counted, removed, syrups and items set to Never", () => {
     expect(moreToSip([
-      row("Out", { qty: 0 }), row("Uncounted", { qty: null }), row("Removed", { removedAt: "2026-11-08T10:00:00Z" }), row("Lime Juice", { category: "Juices" }), row("Unticked beer", { onMoreToSip: false }),
+      row("Out", { qty: 0 }), row("Uncounted", { qty: null }), row("Removed", { removedAt: "2026-11-08T10:00:00Z" }), row("Orgeat", { category: "Syrups" }), row("Never beer", { onMoreToSip: false }),
     ])).toEqual([]);
   });
   it("uses the selling price when one is set, never a guess", () => {
@@ -19,29 +19,28 @@ describe("More to Sip", () => {
     expect(g[0]!.items).toEqual([{ name: "Asahi", price: null }, { name: "Peroni", price: 5.5 }]);
   });
   it("groups by category in name order and gives nothing but names and prices", () => {
-    const g = moreToSip([row("Diet Coke", { category: "Mixers", onMoreToSip: true }), row("Pinotage", { category: "Wine / Red" }), row("Peroni"), row("Water", { category: null, onMoreToSip: true })]);
+    const g = moreToSip([row("Diet Coke", { category: "Mixers" }), row("Pinotage", { category: "Wine / Red" }), row("Peroni"), row("Water", { category: null })]);
     expect(g.map((x) => x.category)).toEqual(["Beer & Cider", "Mixers", "Other", "Wine · Red"]);
     expect(JSON.stringify(g)).not.toMatch(/qty|min|5/);
   });
-  it("lists customer-drink categories automatically and never cocktail ingredients, with no tick needed", () => {
+  it("lists every in-stock item automatically except syrups, with no tick needed", () => {
     const g = moreToSip([
-      row("Peroni"), row("Pinotage", { category: "Wine / Red" }), row("Still Water", { category: "Water" }),
-      row("Lime Juice", { category: "Juices" }), row("Simple Syrup", { category: "Syrups" }), row("Gin", { category: "Spirits / Gin" }),
-      row("Soda Water", { category: "Mixers" }), row("Sweet Vermouth", { category: "Wine / Fortified" }), row("Mint", { category: null }),
+      row("Peroni"), row("Pinotage", { category: "Wine / Red" }), row("Diet Coke", { category: "Mixers" }), row("Beefeater", { category: "Spirits / Gin" }),
+      row("Orgeat", { category: "Syrups" }), row("Peach syrup", { category: "syrups" }), row("Mint", { category: null }),
     ]);
-    expect(g.flatMap((x) => x.items.map((i) => i.name))).toEqual(["Peroni", "Still Water", "Pinotage"]);
+    expect(g.flatMap((x) => x.items.map((i) => i.name))).toEqual(["Peroni", "Diet Coke", "Mint", "Beefeater", "Pinotage"]);
   });
   it("the override wins over the category both ways", () => {
-    expect(isCustomerDrink({ onMoreToSip: true, category: "Mixers" })).toBe(true);
-    expect(isCustomerDrink({ onMoreToSip: false, category: "Beer & Cider" })).toBe(false);
-    expect(isCustomerDrink({ onMoreToSip: null, category: "Mixers" })).toBe(false);
-    expect(moreToSip([row("Diet Coke", { category: "Mixers", onMoreToSip: true }), row("Peroni", { onMoreToSip: false })]).flatMap((x) => x.items.map((i) => i.name))).toEqual(["Diet Coke"]);
+    expect(isCustomerDrink({ onMoreToSip: true, category: "Syrups" })).toBe(true);
+    expect(isCustomerDrink({ onMoreToSip: false, category: "Bitters" })).toBe(false);
+    expect(isCustomerDrink({ onMoreToSip: null, category: "Syrups" })).toBe(false);
+    expect(moreToSip([row("Orgeat", { category: "Syrups", onMoreToSip: true }), row("Foamer", { category: "Other", onMoreToSip: false })]).flatMap((x) => x.items.map((i) => i.name))).toEqual(["Orgeat"]);
   });
-  it("matches the categories ignoring case and spacing", () => {
-    expect(customerFacingCategory("wine/red")).toBe(true);
-    expect(customerFacingCategory(" Beer & Cider ")).toBe(true);
-    expect(customerFacingCategory("Wine / Circus matching")).toBe(false);
-    expect(customerFacingCategory(null)).toBe(false);
+  it("matches syrups ignoring case and spacing, sub-categories included", () => {
+    expect(customerFacingCategory(" syrups ")).toBe(false);
+    expect(customerFacingCategory("Syrups / Fruit")).toBe(false);
+    expect(customerFacingCategory("Mixers")).toBe(true);
+    expect(customerFacingCategory(null)).toBe(true);
   });
   it("lists a name once", () => {
     expect(moreToSip([row("Peroni"), row("peroni ")])[0]!.items).toHaveLength(1);

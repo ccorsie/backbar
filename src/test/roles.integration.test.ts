@@ -8,7 +8,7 @@ import { replaceRole } from "@/lib/staff-rules";
 import { createStaffAs, deleteUserAs, listUsersAs, setStaffRoleAs, type AuthContext } from "@/lib/users.server";
 import { getOrdersAs, reviewRequestLineAs } from "@/lib/purchasing.server";
 import { addLibraryIngredientsAs, getCatalogueAs, getIngredientsAs, getOverviewAs, importLibraryAs } from "@/lib/inventory.server";
-import { publicMenu, submitRequestAs, venueBarFor } from "@/lib/venues.server";
+import { publicMenu, publicMoreToSip, submitRequestAs, venueBarFor } from "@/lib/venues.server";
 import { TEST_CURRENCY, TEST_MENU_NAME, TEST_PRICE_LIST } from "./rbac-fixtures";
 import { isTestProjectUrl, PUBLIC_MENU_FORBIDDEN, SEED_SUPPLIERS, seedSupplierKey, TEST_COCKTAIL, TEST_COST_MARKERS, TEST_INGREDIENT, TEST_ONE_ITEM, TEST_RECIPE_SUPPLIER, TEST_TWO_ITEM, TEST_TWO_WINE, TEST_WINE, testAccounts, testPassword, venueNames, type TestAccount, type TestVenue } from "./rbac-fixtures";
 
@@ -991,9 +991,7 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
       const tokenOf = async (v: TestVenue) => (await stateOf("venues", "id", venueId[v]))[0].public_token as string;
       it("gives a test venue's drinks with their price list price and no costs or stock", async () => {
         const m = await publicMenu(await tokenOf("one"));
-        expect(Object.keys(m!).sort()).toEqual(["currency", "drinks", "menuPrices", "moreToSip", "sections", "venue"]);
-        // Nothing is ticked for More to Sip in the seed, so nothing is listed.
-        expect(m!.moreToSip).toEqual([]);
+        expect(Object.keys(m!).sort()).toEqual(["currency", "drinks", "hasMoreToSip", "menuPrices", "sections", "venue"]);
         expect(m!.venue).toBe(venueNames.one);
         expect(m!.drinks.map((d) => [d.id, d.price])).toEqual([[TEST_COCKTAIL.id, TEST_PRICE_LIST[0]!.price]]);
         expect([m!.currency, m!.menuPrices]).toEqual([TEST_CURRENCY, {}]);
@@ -1004,6 +1002,17 @@ describe.skipIf(!url || !key || !seed || !secret)("role-based access on the test
       it("gives nothing for an inactive venue or an unknown token", async () => {
         expect(await publicMenu(await tokenOf("three"))).toBeNull();
         expect(await publicMenu(crypto.randomUUID())).toBeNull();
+      });
+      it("More to Sip gives the venue's in-stock items by name and selling price only, never another venue's or a quantity", async () => {
+        const m = await publicMoreToSip(await tokenOf("one"));
+        expect(Object.keys(m!).sort()).toEqual(["currency", "groups", "venue"]);
+        for (const g of m!.groups) for (const i of g.items) expect(Object.keys(i).sort()).toEqual(["name", "price"]);
+        expect((await publicMenu(await tokenOf("one")))!.hasMoreToSip).toBe(m!.groups.length > 0);
+        const json = JSON.stringify(m);
+        for (const s of [...PUBLIC_MENU_FORBIDDEN, TEST_TWO_ITEM.name]) expect(json).not.toContain(s);
+        expect(json).not.toMatch(/qty|min_qty|supplier|itemcode|cost/i);
+        expect(await publicMoreToSip(await tokenOf("three"))).toBeNull();
+        expect(await publicMoreToSip(crypto.randomUUID())).toBeNull();
       });
     });
   });
