@@ -24,6 +24,8 @@ function VenueMenuPage() {
   const { id } = Route.useParams();
   const s = useStore();
   const qc = useQueryClient();
+  // The menu filter, as on the Cocktails page: "" is All. It only narrows what is shown; every add and remove still saves to this venue alone.
+  const [selected, setSelected] = useState("");
   const venue = useQuery({
     queryKey: ["venues", id], enabled: isAdmin,
     queryFn: async () => {
@@ -54,6 +56,11 @@ function VenueMenuPage() {
   // The venue's menus as its QR menu orders them: the bar's menu order, only those switched on here.
   const menus = s.sections.filter((m) => v.menus.includes(m));
   const change = (next: VenueMenuEdits, done: string) => save.mutate({ edits: next, done });
+  // Counts are what this venue lists (its edits included). A menu switched off since it was chosen falls back to All.
+  const count = (m: string) => s.cocktails.filter((c) => placementsAt(c, at).includes(m)).length;
+  const all = s.cocktails.filter((c) => placementsAt(c, at).some((m) => menus.includes(m))).length;
+  const chosen = menus.includes(selected) ? selected : "";
+  const shown = chosen ? [chosen] : menus;
 
   return (
     <main className="mx-auto max-w-4xl px-5 py-10">
@@ -61,9 +68,18 @@ function VenueMenuPage() {
       <PageTitle title={`${v.name} menu`} sub="Add or remove drinks for this venue only. The drinks stay in the bar's list and on other venues' menus." >
         {v.active && <a className="btn-ghost" href={`/m/${v.public_token}`} target="_blank" rel="noreferrer">Open menu</a>}
       </PageTitle>
+      {menus.length > 0 && (
+        <div className="mb-6 flex flex-wrap items-center gap-2" role="group" aria-label="Menus">
+          <span className="label mr-1">Menus</span>
+          <button className={`chip ${chosen === "" ? "chip-on" : ""}`} aria-pressed={chosen === ""} onClick={() => setSelected("")}>All ({all})</button>
+          {menus.map((m) => (
+            <button key={m} className={`chip ${chosen === m ? "chip-on" : ""}`} aria-pressed={chosen === m} onClick={() => setSelected(m)}>{m} ({count(m)})</button>
+          ))}
+        </div>
+      )}
       {menus.length === 0 && <p className="panel text-muted-foreground">This venue has no menus switched on. Tick its menus on the <Link to="/venues" className="text-primary underline">Venues</Link> page first.</p>}
       <div className="space-y-6">
-        {menus.map((m) => (
+        {shown.map((m) => (
           <MenuCard key={m} menu={m} venue={at} edits={edits} cocktails={s.cocktails} priceList={s.menu} currency={s.currency} busy={save.isPending} onChange={change} />
         ))}
       </div>
