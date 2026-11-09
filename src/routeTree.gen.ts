@@ -43,6 +43,7 @@ import { Route as AuthenticatedWinesIdRouteImport } from './routes/_authenticate
 import { Route as ApiPublicHealthRouteImport } from './routes/api/public/health'
 import { Route as MTokenMoreToSipRouteImport } from './routes/m.$token_.more-to-sip'
 import { Route as AuthenticatedComplianceChecklistListIdRouteImport } from './routes/_authenticated/compliance.checklist.$listId'
+import { Route as AuthenticatedVenuesIdMenuRouteImport } from './routes/_authenticated/venues_.$id.menu'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -223,6 +224,12 @@ const AuthenticatedComplianceChecklistListIdRoute =
     path: '/compliance/checklist/$listId',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedVenuesIdMenuRoute =
+  AuthenticatedVenuesIdMenuRouteImport.update({
+    id: '/venues_/$id/menu',
+    path: '/venues/$id/menu',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -258,6 +265,7 @@ export interface FileRoutesByFullPath {
   '/orders/': typeof AuthenticatedOrdersIndexRoute
   '/wines/': typeof AuthenticatedWinesIndexRoute
   '/compliance/checklist/$listId': typeof AuthenticatedComplianceChecklistListIdRoute
+  '/venues/$id/menu': typeof AuthenticatedVenuesIdMenuRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -293,6 +301,7 @@ export interface FileRoutesByTo {
   '/orders': typeof AuthenticatedOrdersIndexRoute
   '/wines': typeof AuthenticatedWinesIndexRoute
   '/compliance/checklist/$listId': typeof AuthenticatedComplianceChecklistListIdRoute
+  '/venues/$id/menu': typeof AuthenticatedVenuesIdMenuRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -330,6 +339,7 @@ export interface FileRoutesById {
   '/_authenticated/orders/': typeof AuthenticatedOrdersIndexRoute
   '/_authenticated/wines/': typeof AuthenticatedWinesIndexRoute
   '/_authenticated/compliance/checklist/$listId': typeof AuthenticatedComplianceChecklistListIdRoute
+  '/_authenticated/venues_/$id/menu': typeof AuthenticatedVenuesIdMenuRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -367,6 +377,7 @@ export interface FileRouteTypes {
     | '/orders/'
     | '/wines/'
     | '/compliance/checklist/$listId'
+    | '/venues/$id/menu'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -402,6 +413,7 @@ export interface FileRouteTypes {
     | '/orders'
     | '/wines'
     | '/compliance/checklist/$listId'
+    | '/venues/$id/menu'
   id:
     | '__root__'
     | '/'
@@ -438,6 +450,7 @@ export interface FileRouteTypes {
     | '/_authenticated/orders/'
     | '/_authenticated/wines/'
     | '/_authenticated/compliance/checklist/$listId'
+    | '/_authenticated/venues_/$id/menu'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -690,6 +703,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedComplianceChecklistListIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/venues_/$id/menu': {
+      id: '/_authenticated/venues_/$id/menu'
+      path: '/venues/$id/menu'
+      fullPath: '/venues/$id/menu'
+      preLoaderRoute: typeof AuthenticatedVenuesIdMenuRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
   }
 }
 
@@ -721,6 +741,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedOrdersIndexRoute: typeof AuthenticatedOrdersIndexRoute
   AuthenticatedWinesIndexRoute: typeof AuthenticatedWinesIndexRoute
   AuthenticatedComplianceChecklistListIdRoute: typeof AuthenticatedComplianceChecklistListIdRoute
+  AuthenticatedVenuesIdMenuRoute: typeof AuthenticatedVenuesIdMenuRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -752,6 +773,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedWinesIndexRoute: AuthenticatedWinesIndexRoute,
   AuthenticatedComplianceChecklistListIdRoute:
     AuthenticatedComplianceChecklistListIdRoute,
+  AuthenticatedVenuesIdMenuRoute: AuthenticatedVenuesIdMenuRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =

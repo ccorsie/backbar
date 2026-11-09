@@ -132,6 +132,8 @@ export type Database = {
           created_at: string
           deleted_at: string | null
           id: string
+          menu_added: Json
+          menu_removed: Json
           menus: string[]
           name: string
           organisation_id: string | null
@@ -142,6 +144,8 @@ export type Database = {
           created_at?: string
           deleted_at?: string | null
           id?: string
+          menu_added?: Json
+          menu_removed?: Json
           menus?: string[]
           name: string
           organisation_id?: string | null
@@ -152,6 +156,8 @@ export type Database = {
           created_at?: string
           deleted_at?: string | null
           id?: string
+          menu_added?: Json
+          menu_removed?: Json
           menus?: string[]
           name?: string
           organisation_id?: string | null

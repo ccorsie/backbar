@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -87,7 +87,9 @@ function Venues() {
               })}
             </div>
             <p className="label mt-4">Customer menu QR code</p>
-            {v.active ? <VenueQr name={v.name} token={v.public_token} /> : <p className="mt-2 text-sm text-muted-foreground">Switched off while the venue is deactivated.</p>}
+            {/* Edit opens this venue's own menu edits; it sits beside Print, and stays available while the venue is deactivated. */}
+            {v.active ? <VenueQr name={v.name} token={v.public_token} afterPrint={<EditMenu id={v.id} />} />
+              : <div className="mt-2 flex flex-wrap items-center gap-2"><p className="text-sm text-muted-foreground">Switched off while the venue is deactivated.</p><EditMenu id={v.id} /></div>}
             <p className="label mt-4">Staff accounts</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {viewers.map((u) => {
@@ -123,3 +125,6 @@ function Venues() {
     </main>
   );
 }
+
+/** Opens the venue's edit-menu page: its own additions and removals, shown on its QR menu. */
+const EditMenu = ({ id }: { id: string }) => <Link to="/venues/$id/menu" params={{ id }} className="btn-ghost">Edit</Link>;

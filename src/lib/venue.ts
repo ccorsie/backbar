@@ -1,8 +1,9 @@
 import type { State } from "./store";
-import { APERITIFS, alternativePairs, courseOf, isNonAlcoholic, menuOrder, menusOf, sectionsAt, servesAt } from "./cocktails";
+import { APERITIFS, alternativePairs, courseOf, isNonAlcoholic, menuOrder, menusOf } from "./cocktails";
 import { pricingOf, shownPrice } from "./prices";
 import { can, ROLES, type Role } from "./permissions";
 import { isInStock, type VenueStock } from "./stock";
+import { placementsAt, venueCopy, type VenueMenuEdits } from "./venue-menu";
 import { poursAt, STOCK_WINES, wineLabel, wineOrigin } from "./wines";
 
 export type BasketLine = { kind: "cocktail" | "ingredient" | "wine"; id: string; qty: number };
@@ -18,10 +19,12 @@ export const venueLocation = (name: string) => name.replace(/^Six by Nico\s+/i, 
  *  the wines poured at its site or held on its own stock list, and that stock list. Prices and ingredient suppliers and item codes only when opts.costs is true.
  *  s.ingredients and opts.stock come from the venue's own inventory records (see loadInventory); a stock wine shows only when its item is active on that list.
  *  Supplier names on recipe lines stay visible to every role. */
-export function venueView(s: State, menus: string[], venue?: { id: string; name: string }, opts: { costs?: boolean; stock?: VenueStock | null; organisationId?: string | null | undefined } = {}): State {
+export function venueView(s: State, menus: string[], venue?: { id: string; name: string }, opts: { costs?: boolean; stock?: VenueStock | null; organisationId?: string | null | undefined; edits?: VenueMenuEdits | undefined } = {}): State {
   const costs = opts.costs === true;
-  // Which drinks: servesAt (its menus and, when limited, its restaurants). A drink limited to some restaurants needs the venue's organisation.
-  const cocktails = s.cocktails.filter((c) => servesAt(c, { menus, organisationId: opts.organisationId }));
+  // Which drinks: where the bar's assignments list them (its menus and, when limited, its restaurants), with this venue's own edits (placementsAt). A drink
+  // limited to some restaurants needs the venue's organisation. An edited drink's copy carries the menus it's listed under here (venueCopy).
+  const at = { menus, organisationId: opts.organisationId, edits: opts.edits };
+  const cocktails = s.cocktails.filter((c) => placementsAt(c, at).length > 0).map((c) => venueCopy(c, at));
   const used = new Set(cocktails.flatMap((c) => c.ingredients.map((r) => r.name)));
   const own = venue ? (opts.stock ?? null) : null;
   const held = new Set(own?.rows.map((r) => r.name) ?? []);
@@ -106,9 +109,11 @@ export type CustomerMenu = { sections: string[]; drinks: CustomerDrink[]; curren
 /** The venue's menus in order, each with its own drinks: aperitifs first (that menu's Aperitifs course), then its courses. A drink on two of the venue's
  *  menus is listed under each, at that menu's price. There is no separate Aperitifs menu: an aperitif served by restaurant whose own menus are all off
  *  at this venue isn't listed, since it has no menu (or price) here. */
-export function customerMenu(s: State, menus: string[], organisationId?: string | null): CustomerMenu {
-  const v = venueView(s, menus, undefined, { organisationId });
-  const placed = v.cocktails.flatMap((c) => sectionsAt(c, { menus, organisationId }).filter((m) => m !== APERITIFS || menusOf(c).includes(APERITIFS)).map((section) => ({ ...c, section })));
+export function customerMenu(s: State, menus: string[], organisationId?: string | null, edits?: VenueMenuEdits): CustomerMenu {
+  const v = venueView(s, menus, undefined, { organisationId, edits });
+  // Placed by the bar's original drink (its own menus), so a venue copy's rewritten menus never count twice; the venue's edits apply once, here.
+  const original = new Map(s.cocktails.map((c) => [c.id, c]));
+  const placed = v.cocktails.flatMap((c) => placementsAt(original.get(c.id) ?? c, { menus, organisationId, edits }).filter((m) => m !== APERITIFS || menusOf(original.get(c.id) ?? c).includes(APERITIFS)).map((section) => ({ ...c, section })));
   const sections = v.sections;
   const drinks = menuOrder(placed, sections);
   const pairs = alternativePairs(drinks);
