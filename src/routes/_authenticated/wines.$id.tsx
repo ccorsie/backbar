@@ -1,9 +1,8 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { meta } from "@/lib/meta";
-import { CocktailImage } from "@/components/CocktailImage";
 import { deleteCocktailImage } from "@/lib/images";
-import { CourseHeader, WineCourseCard } from "@/components/WineCourses";
+import { CourseHeader, WineCourseCard, WinePhoto } from "@/components/WineCourses";
 import { editsRecipes, useAccess, money, pct, setState, toggleIn, useStore, useVenue } from "@/lib/store";
 import { venueLocation } from "@/lib/venue";
 import { stockStatusLabel } from "@/lib/stock";
@@ -41,7 +40,7 @@ function Detail() {
     <main className="safe-x mx-auto max-w-5xl py-8 sm:py-10">
       <Link to="/wines" className="no-print text-sm text-muted-foreground hover:text-primary">← All wines</Link>
       <div className="mt-4 flex flex-wrap items-start justify-between gap-4">
-        <CocktailImage c={w} className="aspect-square w-full max-w-56" />
+        <WinePhoto wine={w} className="h-48 w-28 shrink-0 sm:h-72 sm:w-40" />
         <div className="flex-1">
           <h1 className="font-display text-4xl [overflow-wrap:anywhere] sm:text-5xl md:text-6xl">{w.name}</h1>
           <p className="label mt-2">{[isArchived(w) ? "Archived" : "", w.section === STOCK_WINES ? w.section : `${w.section} menu`, w.producer, wineOrigin(w), w.tags.join(", ")].filter(Boolean).join(" · ")}</p>
@@ -69,7 +68,7 @@ function Detail() {
           return (
             <div key={p.course}>
               <CourseHeader course={p.course} dish={p.dish} id={`course-${p.course}`} />
-              <WineCourseCard wine={w} pairing={p} showName={false} here={location ? pairingAt(p, location) && !w.elsewhere : null} />
+              <WineCourseCard wine={w} pairing={p} showName={false} showPhoto={false} here={location ? pairingAt(p, location) && !w.elsewhere : null} />
               {others.length > 0 && (
                 <div className="mt-3 rounded-lg border border-border/70 p-4">
                   <p className="label">Also on this course</p>

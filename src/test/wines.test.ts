@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { initialState, normalize, type State } from "@/lib/store";
 import { customerMenu, snapshotBasket, venueView } from "@/lib/venue";
-import { ALL_LOCATIONS, courseGroups, isArchived, poursAt, readText, trainingOf, pouredSummary, wineCourses, wineLabel, wineLocations, wineToMarkdown, type Wine } from "@/lib/wines";
+import { ALL_LOCATIONS, cheatSheet, courseGroups, isArchived, poursAt, readText, trainingOf, pouredSummary, wineCourses, wineLabel, wineLocations, wineAnchor, wineToMarkdown, type Wine } from "@/lib/wines";
 
 const { wines } = JSON.parse(readFileSync("supabase/seed/six-by-nico-wines.json", "utf8")) as { wines: Wine[] };
 const bar: State = normalize({ ...initialState, wines, sections: ["Classics", "American Murder Mystery", "Guilty Pleasures"] });
@@ -225,5 +225,34 @@ describe("other sites' wines at a venue", () => {
       expect(json).not.toContain(t.summary!.slice(0, 40));
     }
     expect(json).not.toMatch(/sbn-wine|atTable|whyItMatches|training/);
+  });
+});
+
+describe("Christmas Carol bottle photos and cheat sheet", () => {
+  it("every wine has its own photo in storage's wines/ folder, and the file is in the seed", () => {
+    for (const w of xmas) {
+      expect(w.image, w.name).toBe(`wines/${w.id}.webp`);
+      expect(existsSync(`supabase/seed/wine-images/${w.id}.webp`), w.name).toBe(true);
+    }
+    expect(new Set(xmas.map((w) => w.image)).size).toBe(8);
+  });
+  it("lists the cheat sheet in course order, the pack's order within a course, each jumping to its card", () => {
+    const sheet = cheatSheet(xmas);
+    expect(sheet.map((e) => [e.course, e.wine.name])).toEqual([
+      ["02", "Gavi DOCG 'Aureliana'"], ["03", "White Zinfandel"], ["03", "Zweigelt 'Haus & Hof'"], ["03", "Beaujolais AOP"],
+      ["04", "Fiano 'Corridore'"], ["05", "Murets de Mez"], ["06", "Lambrusco Dolce"], ["06", "Brachetto d'Acqui 'Il Furetto'"],
+    ]);
+    for (const e of sheet) {
+      expect(e.anchor).toBe(wineAnchor(e.wine.id, e.course));
+      expect(e.summary).toBe(e.wine.pairings[0]!.training!.summary);
+    }
+  });
+  it("leaves out wines with no summary (AMM)", () => {
+    expect(cheatSheet(wines)).toEqual([]);
+  });
+  it("the guest QR menu carries no wine photo or cheat sheet text", () => {
+    const json = JSON.stringify(customerMenu(normalize({ ...initialState, wines: xmas, sections: ["Classics", XMAS] }), [XMAS]));
+    expect(json).not.toMatch(/wines\/sbn-wine|wine-images/);
+    for (const e of cheatSheet(xmas)) expect(json).not.toContain(e.summary.slice(0, 40));
   });
 });

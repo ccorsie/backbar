@@ -133,3 +133,20 @@ export function courseGroups(wines: Wine[], location?: string | null) {
     .sort((a, b) => a.course.localeCompare(b.course, undefined, { numeric: true }))
     .map((g) => ({ ...g, entries: g.entries.map((e, i) => [e, i] as const).sort(([a, i], [b, j]) => Number(b.here === true) - Number(a.here === true) || i - j).map(([e]) => e) }));
 }
+
+/** The page anchor of a wine's card on one course, for the cheat sheet's jump links. */
+export const wineAnchor = (wineId: string, course: string) => `wine-${wineId}-${course}`;
+
+/** A menu's Quick Wine Cheat Sheet: each wine once, at its first course, in course order and the list's own order within a course (the pack's),
+ *  with the summary stored on that pairing. Wines without a summary aren't listed. */
+export function cheatSheet(wines: Wine[]) {
+  const seen = new Set<string>();
+  return courseGroups(wines).flatMap((g) =>
+    g.entries.flatMap(({ wine, pairing }) => {
+      const summary = trainingOf(pairing).summary;
+      if (!summary || seen.has(wine.id)) return [];
+      seen.add(wine.id);
+      return [{ wine, course: g.course, summary, anchor: wineAnchor(wine.id, g.course) }];
+    }),
+  );
+}

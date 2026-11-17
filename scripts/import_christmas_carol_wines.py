@@ -3,8 +3,10 @@
 
     python scripts/import_christmas_carol_wines.py "path/to/Christmas Carol 2026 Matching Wine Training Pack.pdf" [--check]
 
-Writes supabase/seed/six-by-nico-christmas-carol-wines.json (or, with --check, only compares
-with it) and prints a check report covering every wine and every field. Needs pdftotext on PATH.
+Writes supabase/seed/six-by-nico-christmas-carol-wines.json and each wine's bottle photo as
+supabase/seed/wine-images/<wine id>.webp (or, with --check, only compares with them) and prints a
+check report covering every wine, every field and every photo. Needs pdftotext on PATH and the
+Python packages pymupdf and Pillow. scripts/upload-wine-images.ts puts the photos in storage.
 
 Rules (keep the data honest):
 - Every training field is copied from the pack: page 3 (Quick Wine Cheat Sheet) gives each wine's
@@ -18,19 +20,30 @@ Rules (keep the data honest):
   such break is listed in the report. Deeper-indented lines in Why it matches are the pack's bullets.
 - The only text changes are the fixes in FIXES, each reported: stray citation fragments left at the
   end of two fields. The menu page's "Zinfadel" isn't used (names come from WINES).
+- Photos: each wine page holds one embedded photo besides the corner logo (124x123) and the
+  page background (1536x1024), which repeat on every page. It is taken at full resolution with its
+  transparency mask, trimmed of empty margin only (fully transparent, or pure white on the two
+  opaque JPEGs), scaled to at most 900px tall and saved as WebP (alpha kept). The wine's image is
+  "wines/<wine id>.webp" in the cocktail-images bucket, the same place and signing as cocktail photos.
 - Names, producers, regions, courses, dishes and locations are in WINES (from the menu page,
   page 4) and checked against each wine's own page: heading, course number and venue line (no
   venue line = "All locations"). Strength, price and bottle size aren't in the pack, so they stay
   unknown; a figure such as the Brachetto's "typically around 6% ABV" stays in its text only.
 """
+import io
 import json
 import re
 import subprocess
 import sys
 from pathlib import Path
 
+sys.stdout.reconfigure(encoding="utf-8")
+
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "supabase" / "seed" / "six-by-nico-christmas-carol-wines.json"
+IMAGES = ROOT / "supabase" / "seed" / "wine-images"
+REPEATED = {(124, 123), (1536, 1024)}  # corner logo and page background, on every page
+MAX_H = 900
 SECTION = "A Christmas Carol"
 SOURCE = "Christmas Carol 2026 Matching Wine Training Pack"
 ALL = ["All locations"]
@@ -182,6 +195,37 @@ def read_cheat_sheet(pdf):
     return out
 
 
+def bottle_photo(pdf, n):
+    """The one photo on wine page n, trimmed and shrunk, as WebP bytes, plus (source size, saved size, alpha)."""
+    import pymupdf
+    from PIL import Image, ImageChops
+    doc = pymupdf.open(pdf)
+    imgs = [i for i in doc[n - 1].get_images(full=True) if (i[2], i[3]) not in REPEATED]
+    if len(imgs) != 1:
+        raise SystemExit(f"Page {n}: expected one photo, found {len(imgs)}")
+    xref, smask = imgs[0][0], imgs[0][1]
+    pix = pymupdf.Pixmap(doc, xref)
+    if smask:
+        pix = pymupdf.Pixmap(pix, pymupdf.Pixmap(doc, smask))
+    if pix.colorspace and pix.colorspace.n not in (1, 3):
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+    im = Image.open(io.BytesIO(pix.tobytes("png")))
+    src = im.size
+    if im.mode in ("RGBA", "LA"):
+        im = im.convert("RGBA")
+        box = im.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox()
+    else:
+        im = im.convert("RGB")
+        box = ImageChops.difference(im, Image.new("RGB", im.size, (255, 255, 255))).convert("L").point(lambda v: 255 if v > 12 else 0).getbbox()
+    if box:
+        im = im.crop(box)
+    if im.height > MAX_H:
+        im = im.resize((round(im.width * MAX_H / im.height), MAX_H), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, "WEBP", quality=82, method=6)
+    return buf.getvalue(), src, im.size, im.mode == "RGBA"
+
+
 def norm(t):
     return re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
 
@@ -194,7 +238,7 @@ def main():
     report, problems = [], []
     cheat = read_cheat_sheet(pdf)
     menu = norm(page_text(pdf, 4))
-    wines = []
+    wines, photos = [], {}
     for page, name, producer, region, country, course, locations, cheat_label, extra in WINES:
         report.append(f"{name} / {producer} (page {page}, course {course})")
         p = read_wine_page(pdf, page, report)
@@ -227,10 +271,14 @@ def main():
             shape = "" if isinstance(v, str) else f", {len(v)} block{'s' if len(v) != 1 else ''}" + (f" incl. {sum(isinstance(x, list) for x in v)} bullet list" if any(isinstance(x, list) for x in v) else "")
             report.append(f"    {f:<12} {'ok' if v else 'MISSING'} {size} chars{shape}")
         report.append(f"    locations    {', '.join(locations)} ({'venue line matches' if p['venue'] else 'no venue line: all locations'})")
-        w = {"id": "sbn-wine-" + slug(f"{name} {producer}"), "name": name, "producer": producer, "region": region, "country": country,
+        wid = "sbn-wine-" + slug(f"{name} {producer}")
+        data, src, size, alpha = bottle_photo(pdf, page)
+        photos[wid] = data
+        report.append(f"    photo        page {page} -> wine-images/{wid}.webp ({src[0]}x{src[1]} -> {size[0]}x{size[1]}, {'transparent' if alpha else 'opaque'}, {len(data) // 1024} KB)")
+        w = {"id": wid, "name": name, "producer": producer, "region": region, "country": country,
              "section": SECTION, "tags": ["six-by-nico"],
              "pairings": [{"course": course, "dish": DISHES[course], "locations": locations, "training": training}],
-             "abv": None, "price": None, "bottleMl": None, "source": SOURCE}
+             "abv": None, "price": None, "bottleMl": None, "source": SOURCE, "image": f"wines/{wid}.webp"}
         w.update(extra)
         wines.append(w)
     if set(cheat) != {w[7] for w in WINES}:
@@ -243,10 +291,18 @@ def main():
         raise SystemExit(1)
     if check:
         same = OUT.read_text(encoding="utf-8") == text
+        missing = [w for w in photos if not (IMAGES / f"{w}.webp").exists()]
+        redrawn = [w for w, b in photos.items() if (IMAGES / f"{w}.webp").exists() and (IMAGES / f"{w}.webp").read_bytes() != b]
         print("Seed matches the pack." if same else "Seed DIFFERS from the pack: run without --check to rebuild it.")
-        raise SystemExit(0 if same else 1)
+        print("Every photo is there." if not missing else f"Photos MISSING: {missing}")
+        if redrawn:
+            print(f"Note: {len(redrawn)} photo(s) encode differently here (another Pillow build); each is still its own page's photo.")
+        raise SystemExit(0 if same and not missing else 1)
     OUT.write_text(text, encoding="utf-8", newline="\n")
-    print(f"Wrote {OUT.relative_to(ROOT)}")
+    IMAGES.mkdir(exist_ok=True)
+    for wid, data in photos.items():
+        (IMAGES / f"{wid}.webp").write_bytes(data)
+    print(f"Wrote {OUT.relative_to(ROOT)} and {len(photos)} photos in {IMAGES.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

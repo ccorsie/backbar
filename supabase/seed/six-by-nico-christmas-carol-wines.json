@@ -45,6 +45,7 @@
       "price": null,
       "bottleMl": null,
       "source": "Christmas Carol 2026 Matching Wine Training Pack",
+      "image": "wines/sbn-wine-gavi-docg-aureliana-vite-colte.webp",
       "stockItem": "Gavi DOCG, Aureliana, Vite Colte"
     },
     {
@@ -94,7 +95,8 @@
       "abv": null,
       "price": null,
       "bottleMl": null,
-      "source": "Christmas Carol 2026 Matching Wine Training Pack"
+      "source": "Christmas Carol 2026 Matching Wine Training Pack",
+      "image": "wines/sbn-wine-white-zinfandel-stallion-s-leap.webp"
     },
     {
       "id": "sbn-wine-zweigelt-haus-hof-hannes-reeh",
@@ -145,7 +147,8 @@
       "abv": null,
       "price": null,
       "bottleMl": null,
-      "source": "Christmas Carol 2026 Matching Wine Training Pack"
+      "source": "Christmas Carol 2026 Matching Wine Training Pack",
+      "image": "wines/sbn-wine-zweigelt-haus-hof-hannes-reeh.webp"
     },
     {
       "id": "sbn-wine-beaujolais-aop-calvet",
@@ -194,6 +197,7 @@
       "price": null,
       "bottleMl": null,
       "source": "Christmas Carol 2026 Matching Wine Training Pack",
+      "image": "wines/sbn-wine-beaujolais-aop-calvet.webp",
       "stockItem": "Beaujolais, Calvet"
     },
     {
@@ -246,7 +250,8 @@
       "abv": null,
       "price": null,
       "bottleMl": null,
-      "source": "Christmas Carol 2026 Matching Wine Training Pack"
+      "source": "Christmas Carol 2026 Matching Wine Training Pack",
+      "image": "wines/sbn-wine-fiano-corridore-i-favati.webp"
     },
     {
       "id": "sbn-wine-murets-de-mez-les-marmandais",
@@ -292,7 +297,8 @@
       "abv": null,
       "price": null,
       "bottleMl": null,
-      "source": "Christmas Carol 2026 Matching Wine Training Pack"
+      "source": "Christmas Carol 2026 Matching Wine Training Pack",
+      "image": "wines/sbn-wine-murets-de-mez-les-marmandais.webp"
     },
     {
       "id": "sbn-wine-lambrusco-dolce-medici-ermete",
@@ -340,7 +346,8 @@
       "abv": null,
       "price": null,
       "bottleMl": null,
-      "source": "Christmas Carol 2026 Matching Wine Training Pack"
+      "source": "Christmas Carol 2026 Matching Wine Training Pack",
+      "image": "wines/sbn-wine-lambrusco-dolce-medici-ermete.webp"
     },
     {
       "id": "sbn-wine-brachetto-d-acqui-il-furetto-vite-colte",
@@ -393,7 +400,8 @@
       "abv": null,
       "price": null,
       "bottleMl": null,
-      "source": "Christmas Carol 2026 Matching Wine Training Pack"
+      "source": "Christmas Carol 2026 Matching Wine Training Pack",
+      "image": "wines/sbn-wine-brachetto-d-acqui-il-furetto-vite-colte.webp"
     }
   ]
 }

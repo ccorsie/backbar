@@ -1,4 +1,3 @@
-import { CocktailImage } from "@/components/CocktailImage";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { PageTitle } from "@/components/AppNav";
@@ -7,7 +6,7 @@ import { meta } from "@/lib/meta";
 import { editsRecipes, money, normalize, pct, useAccess, useStore, useVenue } from "@/lib/store";
 import { isArchived, poursAt, pouredSummary, STOCK_WINES, wineCourses, wineLocations, wineOrigin } from "@/lib/wines";
 import { venueLocation } from "@/lib/venue";
-import { WineCourseList } from "@/components/WineCourses";
+import { WineCourseList, WinePhoto } from "@/components/WineCourses";
 
 export const Route = createFileRoute("/_authenticated/wines/")({
   // Head office's "View as venue": venue:<id>, or none for the whole bar.
@@ -132,7 +131,7 @@ function Index() {
           return (
             <Link key={w.id} to="/wines/$id" params={{ id: w.id }}
               className={`rounded-lg border border-border bg-card p-5 transition hover:border-primary/60 hover:shadow-glow ${w.elsewhere ? "opacity-70" : ""}`}>
-              <CocktailImage c={w} className="-mx-5 -mt-5 mb-4 aspect-[16/9] rounded-b-none" />
+              <WinePhoto wine={w} className="-mx-5 -mt-5 mb-4 h-48 rounded-b-none" />
               <div className="flex items-start justify-between gap-2">
                 <h2 className="font-display text-2xl">{w.name}</h2>
                 {s.favs.includes(w.id) && <span className="text-primary">★</span>}
