@@ -4,7 +4,7 @@ import { pricingOf, shownPrice } from "./prices";
 import { can, ROLES, type Role } from "./permissions";
 import { isInStock, type VenueStock } from "./stock";
 import { placementsAt, venueCopy, type VenueMenuEdits } from "./venue-menu";
-import { poursAt, STOCK_WINES, wineLabel, wineOrigin } from "./wines";
+import { isArchived, poursAt, STOCK_WINES, wineLabel, wineOrigin } from "./wines";
 
 export type BasketLine = { kind: "cocktail" | "ingredient" | "wine"; id: string; qty: number };
 export type RequestItem = { kind: "cocktail" | "ingredient" | "wine"; id: string; name: string; qty: number; detail: string };
@@ -32,10 +32,17 @@ export function venueView(s: State, menus: string[], venue?: { id: string; name:
   return {
     ...base,
     cocktails,
+    // A menu wine poured only at other sites still comes, marked elsewhere, so staff can see what each site pours on a course; it can't be
+    // requested (snapshotBasket) and the pages show it after their own.
     wines: s.wines.filter((w) => {
+      if (isArchived(w)) return false;
       if (w.section === STOCK_WINES) return !!w.stockItem && held.has(w.stockItem);
-      return menus.includes(w.section || "Classics") && (!venue || poursAt(w, venueLocation(venue.name)));
-    }).map((w) => ({ ...w, price: costs ? w.price : null })),
+      return menus.includes(w.section || "Classics");
+    }).map((w) => {
+      const { elsewhere: _e, ...rest } = w;
+      const away = !!venue && w.section !== STOCK_WINES && !poursAt(w, venueLocation(venue.name));
+      return { ...rest, ...(away ? { elsewhere: true } : {}), price: costs ? w.price : null };
+    }),
     ingredients: s.ingredients.filter((i) => used.has(i.name)).map((i) => {
       if (costs) return i;
       const { supplier: _s, itemCode: _c, ...rest } = i;
@@ -78,7 +85,8 @@ export function snapshotBasket(view: State, lines: BasketLine[]): RequestItem[] 
       return { kind: "cocktail", id: c.id, name: c.name, qty, detail: `${c.section} · ${c.glass}` };
     }
     if (l.kind === "wine") {
-      const w = view.wines.find((x) => x.id === l.id);
+      // A wine poured only at other sites is shown for reference, never requested from here.
+      const w = view.wines.find((x) => x.id === l.id && !x.elsewhere);
       if (!w) throw new Error("A wine in your basket is no longer on your menu.");
       return { kind: "wine", id: w.id, name: wineLabel(w), qty, detail: `${w.section} · ${wineOrigin(w)}` };
     }

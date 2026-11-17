@@ -1,0 +1,399 @@
+{
+  "wines": [
+    {
+      "id": "sbn-wine-gavi-docg-aureliana-vite-colte",
+      "name": "Gavi DOCG 'Aureliana'",
+      "producer": "Vite Colte",
+      "region": "Piemonte",
+      "country": "Italy",
+      "section": "A Christmas Carol",
+      "tags": [
+        "six-by-nico"
+      ],
+      "pairings": [
+        {
+          "course": "02",
+          "dish": "King Edward Roast Potato, Ham Hough, Cranberry Ketchup & “Bread Sauce”",
+          "locations": [
+            "All locations"
+          ],
+          "training": {
+            "summary": "fresh, crisp Italian white from Piemonte with citrus, green fruit and floral notes; the acidity refreshes against the rich ham hough and potato while the clean fruit works with the cranberry.",
+            "atTable": "This is a fresh and crisp Italian Gavi from Piemonte. It has bright citrus and green-fruit character with a lovely clean acidity. That freshness works really well with the rich ham hough and roast potato, while the fruit and acidity help lift the cranberry ketchup.",
+            "where": [
+              "Piemonte, Northern Italy"
+            ],
+            "who": [
+              "Vite Colte is the producer behind Aureliana. The winery is based in Barolo, Piemonte."
+            ],
+            "grape": [
+              "Gavi DOCG is made from the Cortese grape."
+            ],
+            "howMade": [
+              "The grapes are gently pressed and fermented at around 15-16°C for approximately ten days. The wine is then kept cool and receives a short period of bottle ageing. Aureliana is matured on its lees in stainless-steel tanks, helping retain its freshness and clean fruit character."
+            ],
+            "taste": [
+              "Fresh, crisp and clean, with citrus, green fruit, floral notes and a subtle herbal character. Vite Colte describes the palate as balanced with crisp acidity and ripe-fruit character."
+            ],
+            "whyItMatches": [
+              "The dish has several rich elements: roast potato, ham hough and bread sauce. The wine's acidity is the key. It refreshes the palate after the richness of the dish, while its clean fruit character works naturally with the sweet-tart cranberry ketchup."
+            ]
+          }
+        }
+      ],
+      "abv": null,
+      "price": null,
+      "bottleMl": null,
+      "source": "Christmas Carol 2026 Matching Wine Training Pack",
+      "stockItem": "Gavi DOCG, Aureliana, Vite Colte"
+    },
+    {
+      "id": "sbn-wine-white-zinfandel-stallion-s-leap",
+      "name": "White Zinfandel",
+      "producer": "Stallion's Leap",
+      "region": "California",
+      "country": "USA",
+      "section": "A Christmas Carol",
+      "tags": [
+        "six-by-nico"
+      ],
+      "pairings": [
+        {
+          "course": "03",
+          "dish": "Chicken Liver Parfait, Cherry, Amaretto, Toasted Almond Crème & Chervil",
+          "locations": [
+            "Edinburgh",
+            "Merchant City",
+            "Aberdeen"
+          ],
+          "training": {
+            "summary": "bright, fruity Californian rosé with sweet red-fruit character, especially strawberry and redcurrant; the fruitiness works with the cherry and amaretto while a little sweetness complements the richness of the parfait.",
+            "atTable": "This is a bright and fruity Californian White Zinfandel. You'll get lots of fresh strawberry and redcurrant character, with a gentle sweetness. That fruit works beautifully with the cherry and amaretto, while the freshness balances the richness of the chicken liver parfait.",
+            "where": [
+              "California is one of the world's major wine-producing regions, with a warm climate that allows grapes such as Zinfandel to develop ripe, expressive fruit flavours."
+            ],
+            "who": [
+              "Stallion's Leap - a brand focused on easy drinking wines full of sun-kissed energy"
+            ],
+            "grape": [
+              "Zinfandel is a red grape variety, but when it is made as a White Zinfandel it produces a pale rosé-style wine with bright fruit character."
+            ],
+            "howMade": [
+              "The wine is made in a lighter style than a traditional red Zinfandel, allowing the fresh fruit character to remain prominent."
+            ],
+            "taste": [
+              "Bright, fruity and refreshing, with strawberry and redcurrant flavours and a gentle sweetness."
+            ],
+            "whyItMatches": [
+              "Chicken liver parfait is rich and creamy. The fruit and freshness of the wine stop the dish from feeling too heavy.",
+              "The cherry and amaretto also create a natural bridge with the wine's ripe red-fruit character."
+            ]
+          }
+        }
+      ],
+      "abv": null,
+      "price": null,
+      "bottleMl": null,
+      "source": "Christmas Carol 2026 Matching Wine Training Pack"
+    },
+    {
+      "id": "sbn-wine-zweigelt-haus-hof-hannes-reeh",
+      "name": "Zweigelt 'Haus & Hof'",
+      "producer": "Hannes Reeh",
+      "region": "Burgenland",
+      "country": "Austria",
+      "section": "A Christmas Carol",
+      "tags": [
+        "six-by-nico"
+      ],
+      "pairings": [
+        {
+          "course": "03",
+          "dish": "Chicken Liver Parfait, Cherry, Amaretto, Toasted Almond Crème & Chervil",
+          "locations": [
+            "Birmingham",
+            "Leeds",
+            "Deansgate",
+            "Bristol",
+            "Cardiff"
+          ],
+          "training": {
+            "summary": "juicy, fresh Austrian red with red-berry fruit and gentle spice; its bright fruit works with the cherry while the soft structure complements the chicken liver parfait. Hannes Reeh describes the Haus & Hof Zweigelt as fruity and spicy.",
+            "atTable": "This is a juicy Austrian red made from Zweigelt. It's fresh and fruit-driven, with red-berry character and a gentle spicy note. The cherry in the dish really brings out that fruit, while the wine has enough freshness to keep the rich chicken liver parfait balanced.",
+            "where": [
+              "Burgenland is one of Austria's major wine regions and is particularly well known for red varieties including Zweigelt."
+            ],
+            "who": [
+              "Hannes Reeh's winery is based in Andau. The Haus & Hof range is designed around approachable, straightforward wines"
+            ],
+            "grape": [
+              "Zweigelt is an Austrian red grape variety known for juicy red-fruit flavours and fresh, approachable reds."
+            ],
+            "howMade": [
+              "The Haus & Hof wines are designed to emphasise varietal character and easy drinking. Hannes Reeh uses different maturation methods across the range; fresh styles are kept in stainless steel while some reds receive oak maturation."
+            ],
+            "taste": [
+              "Juicy red fruit, fresh acidity and gentle spice. It is approachable rather than heavily tannic."
+            ],
+            "whyItMatches": [
+              "The cherry in the dish mirrors the wine's red-fruit character.",
+              "The wine's freshness also gives the rich chicken liver parfait a lift, while its gentle structure works with the toasted almond and savoury elements."
+            ]
+          }
+        }
+      ],
+      "abv": null,
+      "price": null,
+      "bottleMl": null,
+      "source": "Christmas Carol 2026 Matching Wine Training Pack"
+    },
+    {
+      "id": "sbn-wine-beaujolais-aop-calvet",
+      "name": "Beaujolais AOP",
+      "producer": "Calvet",
+      "region": "Burgundy",
+      "country": "France",
+      "section": "A Christmas Carol",
+      "tags": [
+        "six-by-nico"
+      ],
+      "pairings": [
+        {
+          "course": "03",
+          "dish": "Chicken Liver Parfait, Cherry, Amaretto, Toasted Almond Crème & Chervil",
+          "locations": [
+            "Canary Wharf",
+            "Fitzrovia",
+            "Oxford"
+          ],
+          "training": {
+            "summary": "light, fruity French red made from Gamay, with cherry, raspberry and fresh acidity; the juicy red-fruit character works with the cherry and the freshness stops the parfait from feeling too rich.",
+            "atTable": "This is a light and fruity Beaujolais from a region in the south of Burgundy, made from Gamay. You'll get fresh cherry and raspberry flavours with a lovely touch of acidity. That fresh fruit works with the cherry in the dish, while the acidity keeps the rich chicken liver parfait feeling balanced.",
+            "where": [
+              "Beaujolais sits in the southern part of Burgundy and is particularly associated with the Gamay grape."
+            ],
+            "who": [
+              "Calvet produces this approachable Beaujolais, designed around bright red-fruit character."
+            ],
+            "grape": [
+              "Gamay is the signature red grape of Beaujolais."
+            ],
+            "howMade": [
+              "The grapes undergo a short whole-bunch fermentation/maceration, a traditional approach in Beaujolais that helps create the wine's fresh, fruity style."
+            ],
+            "taste": [
+              "Light to medium-bodied, juicy and fruity, with cherry and raspberry character and refreshing acidity."
+            ],
+            "whyItMatches": [
+              "The wine has a natural affinity with the cherry component of the dish. Its light body and acidity also provide contrast to the rich chicken liver parfait, while the red-fruit character complements the amaretto."
+            ]
+          }
+        }
+      ],
+      "abv": null,
+      "price": null,
+      "bottleMl": null,
+      "source": "Christmas Carol 2026 Matching Wine Training Pack",
+      "stockItem": "Beaujolais, Calvet"
+    },
+    {
+      "id": "sbn-wine-fiano-corridore-i-favati",
+      "name": "Fiano 'Corridore'",
+      "producer": "I Favati",
+      "region": "Campania",
+      "country": "Italy",
+      "section": "A Christmas Carol",
+      "tags": [
+        "six-by-nico"
+      ],
+      "pairings": [
+        {
+          "course": "04",
+          "dish": "Roasted Ling, Cauliflower, Salted Lemon & Hazelnut Espuma",
+          "locations": [
+            "All locations"
+          ],
+          "training": {
+            "summary": "fresh, aromatic Campanian white made from Fiano; citrus, ripe fruit and a rounded texture work with the roasted ling, while the acidity and freshness lift the cauliflower and salted lemon.",
+            "atTable": "This is a fresh and aromatic white from Campania in southern Italy, made from Fiano. It has ripe fruit and citrus character with a lovely freshness. That acidity works with the salted lemon and keeps the hazelnut espuma balanced, while the texture of the wine works really well with the roasted ling.",
+            "where": [
+              "Fiano is one of Campania's most important white grape varieties, particularly associated with the inland Irpinia area."
+            ],
+            "who": [
+              "I Favati is a Campanian producer based in Irpinia. The Corridore range was created as a fresh, approachable expression of the estate's wines."
+            ],
+            "grape": [
+              "Corridore is made from 100% Fiano."
+            ],
+            "howMade": [
+              "The wine is produced to retain the fresh, expressive character of the Fiano grape rather than becoming overly heavy or oaked."
+            ],
+            "taste": [
+              "Fresh, aromatic and textured, with citrus, ripe fruit and subtle floral/almond-like character."
+            ],
+            "whyItMatches": [
+              "The dish has three important elements for the pairing:",
+              [
+                "Ling brings delicate roasted fish flavour.",
+                "Salted lemon brings acidity and citrus.",
+                "Hazelnut espuma brings richness and texture."
+              ],
+              "Fiano sits comfortably between these elements. Its freshness works with the lemon, while its texture gives enough weight for the roasted fish and hazelnut."
+            ]
+          }
+        }
+      ],
+      "abv": null,
+      "price": null,
+      "bottleMl": null,
+      "source": "Christmas Carol 2026 Matching Wine Training Pack"
+    },
+    {
+      "id": "sbn-wine-murets-de-mez-les-marmandais",
+      "name": "Murets de Mez",
+      "producer": "Les Marmandais!",
+      "region": "Marmande",
+      "country": "France",
+      "section": "A Christmas Carol",
+      "tags": [
+        "six-by-nico"
+      ],
+      "pairings": [
+        {
+          "course": "05",
+          "dish": "Chicken, Duck & Turkey Ballotine, Salt Baked Celeriac, Spiced Date, Winter Cabbage & Spiced Jus",
+          "locations": [
+            "All locations"
+          ],
+          "training": {
+            "summary": "soft, fruity Bordeaux red with plum, blackberry and gentle spice; supple tannins and dark fruit complement the chicken, duck and turkey while standing up to the spiced jus. The Six by Nico wine listing gives the blend as 60% Merlot, 30% Cabernet Sauvignon and 10% Cabernet Franc.",
+            "atTable": "This is a smooth and elegant red blend from Marmande in Bordeaux, made from Merlot, Cabernet Sauvignon and Cabernet Franc. It has lovely red-fruit character, soft roasted notes and a silky, rounded texture. The supple fruit works beautifully with the rich poultry ballotine, while the wine's gentle structure complements the spiced jus, roasted celeriac and sweetness of the date.",
+            "where": [
+              "Marmande, in Bordeaux, South-West France, close to the Garonne River."
+            ],
+            "who": [
+              "Les Marmandais is a cooperative formed in 2003 from two local wineries, now representing over 100 winegrowers and around 800 hectares."
+            ],
+            "grape": [
+              "Merlot (60%), Cabernet Sauvignon (30%) and Cabernet Franc (10%)."
+            ],
+            "howMade": [
+              "The grapes are machine harvested by parcel and vinified separately. The wines are then blended and aged for 6 months in steel tanks, followed by 3 months in bottle."
+            ],
+            "taste": [
+              "Supple, silky and rounded, with elegant red-fruit character, soft roasted notes and gentle structure. Clean, balanced and easy to drink."
+            ],
+            "whyItMatches": [
+              "The rich poultry ballotine works naturally with the wine's soft fruit and rounded texture. Its gentle structure complements the spiced jus and roasted celeriac, while the ripe fruit works particularly well with the sweetness of the spiced date."
+            ]
+          }
+        }
+      ],
+      "abv": null,
+      "price": null,
+      "bottleMl": null,
+      "source": "Christmas Carol 2026 Matching Wine Training Pack"
+    },
+    {
+      "id": "sbn-wine-lambrusco-dolce-medici-ermete",
+      "name": "Lambrusco Dolce",
+      "producer": "Medici Ermete",
+      "region": "Emilia-Romagna",
+      "country": "Italy",
+      "section": "A Christmas Carol",
+      "tags": [
+        "six-by-nico"
+      ],
+      "pairings": [
+        {
+          "course": "06",
+          "dish": "Chocolate Orange Mousseline, Liquid Gold, Buttermilk Sorbet, Dulce De Leche & Caramelised Gold Aero",
+          "locations": [
+            "Edinburgh",
+            "Merchant City",
+            "Aberdeen"
+          ],
+          "training": {
+            "summary": "sweet, lightly sparkling red from Emilia-Romagna with fresh red fruit and floral character; sweetness works with the chocolate and caramel while the bubbles and freshness stop the dessert from becoming heavy. Medici Ermete describes its Dolce Lambrusco as sweet, fruity, fresh and lively.",
+            "atTable": "This is a sweet, lightly sparkling Lambrusco from Emilia-Romagna. It's fruity, fresh and lively, with red-fruit and floral character. The sweetness works with the chocolate, caramel and dulce de leche, while the gentle fizz keeps the dessert feeling fresh rather than heavy.",
+            "where": [
+              "Lambrusco is closely associated with Emilia-Romagna, particularly the area around Reggio Emilia and Modena."
+            ],
+            "who": [
+              "Medici Ermete is a long-established producer based in Reggio Emilia, with vineyards across the main Lambrusco-growing areas."
+            ],
+            "grape": [
+              "Lambrusco Salamino and Lambrusco Marani - Lambrusco is a family of grapes not simply a wine!"
+            ],
+            "howMade": [
+              "The Dolce style is a sweet, lightly sparkling red made using tank fermentation, preserving the fresh fruit character and lively sparkle."
+            ],
+            "taste": [
+              "Sweet, fruity, fresh and lively, with fine bubbles and floral/red-fruit character."
+            ],
+            "whyItMatches": [
+              "Desserts need a wine that is at least as sweet as the dessert or the wine can taste thin and sour. Here, the sweetness works with the chocolate, caramel and dulce de leche. The sparkle and acidity provide the important contrast, refreshing the palate after each rich mouthful."
+            ]
+          }
+        }
+      ],
+      "abv": null,
+      "price": null,
+      "bottleMl": null,
+      "source": "Christmas Carol 2026 Matching Wine Training Pack"
+    },
+    {
+      "id": "sbn-wine-brachetto-d-acqui-il-furetto-vite-colte",
+      "name": "Brachetto d'Acqui 'Il Furetto'",
+      "producer": "Vite Colte",
+      "region": "Piemonte",
+      "country": "Italy",
+      "section": "A Christmas Carol",
+      "tags": [
+        "six-by-nico"
+      ],
+      "pairings": [
+        {
+          "course": "06",
+          "dish": "Chocolate Orange Mousseline, Liquid Gold, Buttermilk Sorbet, Dulce De Leche & Caramelised Gold Aero",
+          "locations": [
+            "Birmingham",
+            "Leeds",
+            "Deansgate",
+            "Bristol",
+            "Cardiff",
+            "Canary Wharf",
+            "Fitzrovia",
+            "Oxford"
+          ],
+          "training": {
+            "summary": "lightly sparkling, sweet Piemonte red with strawberry, fresh fruit and floral aromas; the sweetness and freshness complement the chocolate orange, dulce de leche and caramel without overwhelming the dessert. The wine is made from Brachetto and is typically around 6% ABV.",
+            "atTable": "This is a sweet, lightly sparkling red from Piemonte made from the Brachetto grape. It has lovely strawberry and fresh-fruit aromas with a floral character. The sweetness works with the chocolate, caramel and dulce de leche, while the freshness keeps the dessert light and finishes the meal nicely.",
+            "where": [
+              "Brachetto d'Acqui comes from Piemonte in northwest Italy and is traditionally made as a sweet, aromatic red sparkling wine."
+            ],
+            "who": [
+              "Vite Colte produces Brachetto d'Acqui 'Il Furetto' as part of its Piemonte sparkling and sweet wine range."
+            ],
+            "grape": [
+              "Brachetto - almost always made into sweet sparkling wine"
+            ],
+            "howMade": [
+              "It is made in a lightly sparkling, sweet style designed to preserve the grape's fresh floral and red-fruit aromas."
+            ],
+            "taste": [
+              "Light, sweet and aromatic, with strawberry, fresh red fruit and pink-flower character. It is typically around 6% ABV."
+            ],
+            "whyItMatches": [
+              "The wine's strawberry and floral character gives the chocolate orange dessert a fresh fruit dimension. The sweetness matches the dulce de leche, caramel and chocolate, while its light, lively character prevents the final course from feeling too heavy."
+            ]
+          }
+        }
+      ],
+      "abv": null,
+      "price": null,
+      "bottleMl": null,
+      "source": "Christmas Carol 2026 Matching Wine Training Pack"
+    }
+  ]
+}

@@ -145,9 +145,9 @@ describe("venue stock access", () => {
     expect(view(aberdeen, []).wines.map((w) => w.name)).toEqual(["House Red"]);
     expect(view(leeds, []).wines).toEqual([]);
   });
-  it("a venue sees course wines poured at its own site, on a ticked menu", () => {
-    expect(view(leeds, ["AMM"]).wines.map((w) => w.name)).toEqual(["Course Red"]);
-    expect(view(aberdeen, ["AMM"]).wines.map((w) => w.name)).toEqual(["House Red"]);
+  it("a venue sees course wines poured at its own site, on a ticked menu, and other sites' marked elsewhere", () => {
+    expect(view(leeds, ["AMM"]).wines.map((w) => [w.name, !!w.elsewhere])).toEqual([["Course Red", false]]);
+    expect(view(aberdeen, ["AMM"]).wines.map((w) => [w.name, !!w.elsewhere])).toEqual([["House Red", false], ["Course Red", true]]);
     expect(view(leeds, []).wines).toEqual([]);
   });
   it("staff can request a wine from their own stock list, but not another venue's", () => {
@@ -165,7 +165,7 @@ describe("venue stock access", () => {
     const stocked = { ...bar, ingredients: bar.ingredients.map((i) => ({ ...i, supplier: "Tan&Ns", itemCode: "X-1" })) };
     const v = venueView(stocked, ["Classics", "AMM"], aberdeen, { costs: true, stock: venueStock(catalogue.aberdeen, { costs: true }) });
     expect(v.ingredients[0]?.price).not.toBeNull();
-    expect(v.wines.map((w) => w.price)).toEqual([7]);
+    expect(v.wines.filter((w) => !w.elsewhere).map((w) => w.price)).toEqual([7]);
     expect(v.ingredients[0]).toMatchObject({ supplier: "Tan&Ns", itemCode: "X-1" });
     expect(JSON.stringify(v.venueStock)).not.toMatch(/Tan&Ns|X-1/);
     const staff = venueView(stocked, ["Classics", "AMM"], aberdeen, { costs: false, stock: venueStock(catalogue.aberdeen, { costs: false }) });

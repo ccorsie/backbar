@@ -149,10 +149,10 @@ function BasketView({ state: s, venueName, venueId }: { state: State; venueName:
             {s.ingredients.map((i) => <li key={i.name} className="flex items-center justify-between py-2"><span>{i.name} <span className="text-xs text-muted-foreground">{i.category}</span></span><button className="chip" aria-label={`Add ${i.name}`} onClick={() => add("ingredient", i.name)}>+ Add</button></li>)}
           </ul>
         </section>
-        {s.wines.length > 0 && <section className="panel">
+        {s.wines.some((w) => !w.elsewhere) && <section className="panel">
           <h2 className="font-display text-2xl">Wines</h2>
           <ul className="mt-3 divide-y divide-border">
-            {s.wines.map((w) => <li key={w.id} className="flex items-center justify-between py-2"><span>{wineLabel(w)} <span className="text-xs text-muted-foreground">{w.section}</span></span><button className="chip" aria-label={`Add ${wineLabel(w)}`} onClick={() => add("wine", w.id)}>+ Add</button></li>)}
+            {s.wines.filter((w) => !w.elsewhere).map((w) => <li key={w.id} className="flex items-center justify-between py-2"><span>{wineLabel(w)} <span className="text-xs text-muted-foreground">{w.section}</span></span><button className="chip" aria-label={`Add ${wineLabel(w)}`} onClick={() => add("wine", w.id)}>+ Add</button></li>)}
           </ul>
         </section>}
       </div>

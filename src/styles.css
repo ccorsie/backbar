@@ -154,6 +154,8 @@
   .btn-ghost { @apply inline-flex items-center justify-center gap-1 rounded-md border border-border px-3 py-2 text-sm text-foreground transition hover:border-primary/60 hover:text-primary; }
   .field { @apply rounded-md border border-input bg-card px-3 py-2 text-sm text-foreground outline-none focus:border-primary; }
   .panel { @apply rounded-lg border border-border bg-card p-5; }
+  /* Side gutters that clear an iPhone's notch and rounded corners in landscape (env() is 0 elsewhere): at least 1.25rem. */
+  .safe-x { padding-left: max(1.25rem, env(safe-area-inset-left)); padding-right: max(1.25rem, env(safe-area-inset-right)); }
   .chip { @apply rounded-full border border-border px-3 py-1 text-xs text-muted-foreground transition hover:border-primary/60; }
   .chip-on { @apply border-primary bg-primary/15 text-primary; }
   .label { @apply text-xs uppercase tracking-wider text-muted-foreground; }

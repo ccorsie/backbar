@@ -14,7 +14,9 @@ import type { Wine } from "../src/lib/wines";
 
 type Seed = { venue: { name: string; menus: string[] }; sections: string[]; cocktails: Cocktail[]; ingredients: Ingredient[] };
 const seed = JSON.parse(readFileSync(new URL("../supabase/seed/six-by-nico.json", import.meta.url), "utf8")) as Seed;
-const { wines } = JSON.parse(readFileSync(new URL("../supabase/seed/six-by-nico-wines.json", import.meta.url), "utf8")) as { wines: Wine[] };
+const readWines = (file: string) => (JSON.parse(readFileSync(new URL(`../supabase/seed/${file}`, import.meta.url), "utf8")) as { wines: Wine[] }).wines;
+// American Murder Mystery's list, then A Christmas Carol's (Nov 2026 – Jan 2027, from its matching wine training pack).
+const wines = [...readWines("six-by-nico-wines.json"), ...readWines("six-by-nico-christmas-carol-wines.json")];
 
 const known = new Set(initialState.ingredients.map((i) => i.name));
 const state = {
